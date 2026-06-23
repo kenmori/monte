@@ -118,6 +118,49 @@ class MarketDataCatalogTests(unittest.TestCase):
                 ).exists()
             )
 
+    def test_lighter_events_classify_into_symbol_instrument(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market_data"
+            catalog_root = root / "catalog"
+            lighter_config = root / "lighter-market-data.json"
+            lighter_config.write_text(
+                json.dumps({"markets": [{"base": "MON", "symbol": "MONUSDCP"}]}),
+                encoding="utf-8",
+            )
+            self._write_avro(
+                market_data_root
+                / "lighter"
+                / "events"
+                / "MONUSDCP"
+                / "2026"
+                / "06"
+                / "23"
+                / "100_200.avro",
+                b"lighter",
+            )
+
+            summary = build_catalog(
+                market_data_root=market_data_root,
+                catalog_root=catalog_root,
+                config_paths=[lighter_config],
+                include_default_configs=False,
+            )
+
+            self.assertEqual(summary.cataloged_segments, 1)
+            manifest = json.loads(
+                (
+                    catalog_root
+                    / "LIGHTER"
+                    / "MONUSDCP"
+                    / "default"
+                    / "2026-06-23"
+                    / "manifest.json"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(manifest["instrument_id"], "LIGHTER.MONUSDCP")
+            self.assertEqual(manifest["segments"][0]["source_stream"], "events")
+
     def test_closed_only_skips_active_files(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

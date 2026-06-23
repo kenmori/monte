@@ -15,6 +15,12 @@ Kuru and Perpl are not covered here because they have chain/RPC historical
 backfill paths. For the exchanges above, missed runtime means missed data unless
 another independent capture process was running.
 
+Lighter is a hybrid. Its live order book and trade capture is websocket-based
+and is configured exactly like the exchanges above, so it is documented here.
+Unlike the live-only exchanges, Lighter also has a REST time-range backfill path
+that can recover trades for a missed window (see
+[Data Backfill](../../docs/operations/data-backfill.md)).
+
 ## Capture Contract
 
 Each live writer:
@@ -82,6 +88,7 @@ Checked-in canonical configs live under
 | Coinbase | `coinbase_market_data_writer` | `COINBASE_MARKET_DATA_CONFIG` | [config/coinbase-market-data.json](config/coinbase-market-data.json) |
 | Hyperliquid | `hyperliquid_market_data_writer` | `HYPERLIQUID_MARKET_DATA_CONFIG` | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json) |
 | OKX | `okx_market_data_writer` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
+| Lighter | `lighter_market_data_writer` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
 
 ### Binance
 
@@ -284,6 +291,57 @@ Output:
 
 ```text
 MARKET_DATA_ROOT/okx/<category>/events/<inst_id>/YYYY/MM/DD/START_STOP.avro
+```
+
+### Lighter
+
+Config shape:
+
+```json
+{
+  "websocket_url": "wss://mainnet.zklighter.elliot.ai/stream",
+  "rest_url": "https://mainnet.zklighter.elliot.ai",
+  "markets": [
+    { "base": "MON", "symbol": "MONUSDCP" },
+    { "base": "BTC", "symbol": "BTCUSDCP" }
+  ]
+}
+```
+
+Each market resolves its numeric Lighter market index from `base` through
+`/api/v1/orderBooks` at startup. Set `market_id` explicitly to skip resolution.
+`symbol` is the canonical instrument symbol used for the output partition and
+replay (`LIGHTER.<symbol>`); a base that is not listed is skipped with a warning.
+
+Optional top-level config fields:
+
+- `websocket_url`
+- `rest_url`
+
+Env overrides:
+
+- `LIGHTER_WS_URL`
+- `LIGHTER_REST_URL`
+- `LIGHTER_REQUEST_TIMEOUT_SECS`
+
+Defaults:
+
+- websocket: `wss://mainnet.zklighter.elliot.ai/stream`
+- REST base: `https://mainnet.zklighter.elliot.ai`
+
+The writer subscribes per market to:
+
+- `order_book/{market_id}`
+- `trade/{market_id}`
+
+Setting `WRITE_START_NS` and `WRITE_END_NS` switches the writer into a bounded
+REST trades backfill for that window instead of live capture; see
+[Data Backfill](../../docs/operations/data-backfill.md).
+
+Output:
+
+```text
+MARKET_DATA_ROOT/lighter/events/<symbol>/YYYY/MM/DD/START_STOP.avro
 ```
 
 ## Build And Smoke Test

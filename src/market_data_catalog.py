@@ -79,6 +79,7 @@ class MarketConfigIndex:
         self.coinbase_by_product: dict[str, str] = {}
         self.okx_by_category_inst_id: dict[tuple[str, str], str] = {}
         self.perpl_by_id: dict[str, str] = {}
+        self.lighter_by_symbol: dict[str, str] = {}
 
     @classmethod
     def from_paths(cls, paths: list[Path]) -> "MarketConfigIndex":
@@ -102,6 +103,8 @@ class MarketConfigIndex:
             self._load_okx(data)
         elif "perpl" in name:
             self._load_perpl(data)
+        elif "lighter" in name:
+            self._load_lighter(data)
 
     def _load_kuru(self, data: JsonObject) -> None:
         for market in _markets(data):
@@ -142,6 +145,13 @@ class MarketConfigIndex:
             symbol = market.get("symbol")
             if market_id is not None and isinstance(symbol, str):
                 self.perpl_by_id[str(market_id)] = normalize_symbol(symbol)
+
+    def _load_lighter(self, data: JsonObject) -> None:
+        for market in _markets(data):
+            symbol = market.get("symbol") or market.get("base")
+            if isinstance(symbol, str):
+                normalized = normalize_symbol(symbol)
+                self.lighter_by_symbol[normalized] = normalized
 
 
 def build_catalog(
@@ -255,6 +265,11 @@ def classify_partition(
         coin = prefix[2].strip().upper()
         instrument = config_index.hyperliquid_by_coin.get(coin, normalize_symbol(coin))
         return _key("HYPERLIQUID", instrument), "events"
+
+    if exchange == "lighter" and len(prefix) >= 3 and prefix[1] == "events":
+        symbol = normalize_symbol(prefix[2])
+        instrument = config_index.lighter_by_symbol.get(symbol, symbol)
+        return _key("LIGHTER", instrument), "events"
 
     if exchange == "binance" and len(prefix) >= 4 and prefix[2] == "events":
         category = _binance_category(prefix[1])

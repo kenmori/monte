@@ -105,6 +105,78 @@ class MarketDataBackfillTests(unittest.TestCase):
             self.assertEqual(plan.writer_env["PERPL_MARKET_DATA_CONFIG"], "/repo/crates/historical_data/config/perpl-market-data.json")
             self.assertNotIn("FOLLOW", plan.writer_env)
 
+    def test_lighter_plan_uses_time_range_backfill_shape(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = BackfillRequest(
+                exchange="lighter",
+                write_start_ns=100,
+                write_end_ns=200,
+                market_data_root=root / "market_data",
+                staging_root=root / "staging",
+                repo_root=Path("/repo"),
+                binary_dir=Path("/repo/target/release"),
+                avro_codec="null",
+                skip_catalog=True,
+            )
+
+            plan = build_backfill_plan(request)
+
+            # Lighter shares the writer/finalize command and staging shape with
+            # the chain-log sources, so promotion, finalize, and catalog steps
+            # treat its output identically.
+            self.assertEqual(
+                plan.writer_command,
+                ("/repo/target/release/lighter_market_data_writer",),
+            )
+            self.assertEqual(
+                plan.finalize_command,
+                (
+                    "/repo/target/release/finalize_market_data_files",
+                    "--root",
+                    str(plan.staging_market_data_root),
+                    "--apply",
+                ),
+            )
+            self.assertEqual(plan.writer_env["MARKET_DATA_ROOT"], str(plan.staging_market_data_root))
+            self.assertEqual(
+                plan.writer_env["LIGHTER_MARKET_DATA_CONFIG"],
+                "/repo/crates/historical_data/config/lighter-market-data.json",
+            )
+            self.assertEqual(
+                plan.writer_env["MARKET_DATA_CONFIG"],
+                plan.writer_env["LIGHTER_MARKET_DATA_CONFIG"],
+            )
+            self.assertEqual(plan.writer_env["AVRO_CODEC"], "null")
+
+            # Unlike Kuru/Perpl, Lighter backfills a wall-clock window from REST,
+            # so it carries the write window and no RPC block range.
+            self.assertEqual(plan.writer_env["WRITE_START_NS"], "100")
+            self.assertEqual(plan.writer_env["WRITE_END_NS"], "200")
+            self.assertNotIn("START_BLOCK", plan.writer_env)
+            self.assertNotIn("END_BLOCK", plan.writer_env)
+            self.assertNotIn("CONFIRMATIONS", plan.writer_env)
+            self.assertIsNone(plan.replay_start_block)
+            self.assertIsNone(plan.end_block)
+
+    def test_lighter_plan_does_not_require_warmup_source(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = BackfillRequest(
+                exchange="lighter",
+                write_start_ns=100,
+                write_end_ns=200,
+                market_data_root=root / "market_data",
+                staging_root=root / "staging",
+                repo_root=Path("/repo"),
+                skip_catalog=True,
+            )
+
+            # No --seed-checkpoint / --replay-start-block, and no RPC client:
+            # an API time-range backfill must plan without block warmup.
+            plan = build_backfill_plan(request)
+            self.assertIsNone(plan.end_block)
+
     def test_execute_promotes_closed_segments_from_staging(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

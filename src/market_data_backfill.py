@@ -31,6 +31,10 @@ class ExchangeBackfillDefinition:
     default_config_path: str
     data_subdir: str
     extra_env: dict[str, str]
+    # Chain-log sources (Kuru, Perpl) warm up their book from an RPC block range.
+    # API sources (Lighter) backfill a wall-clock window from REST instead, so
+    # they need neither RPC warmup nor START_BLOCK/END_BLOCK env.
+    block_based: bool = True
 
 
 EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
@@ -49,6 +53,15 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
         default_config_path="crates/historical_data/config/perpl-market-data.json",
         data_subdir="perpl",
         extra_env={},
+    ),
+    "lighter": ExchangeBackfillDefinition(
+        exchange="lighter",
+        binary="lighter_market_data_writer",
+        config_env="LIGHTER_MARKET_DATA_CONFIG",
+        default_config_path="crates/historical_data/config/lighter-market-data.json",
+        data_subdir="lighter",
+        extra_env={},
+        block_based=False,
     ),
 }
 
@@ -85,13 +98,19 @@ class BackfillRequest:
     def validate(self) -> None:
         if self.exchange.lower() not in EXCHANGES:
             raise ValueError(f"unsupported exchange: {self.exchange}")
+        definition = EXCHANGES[self.exchange.lower()]
         if self.write_start_ns >= self.write_end_ns:
             raise ValueError("start must be before end")
         if self.confirmations < 0:
             raise ValueError("confirmations must be non-negative")
         if self.rpc_timeout_secs <= 0:
             raise ValueError("rpc_timeout_secs must be positive")
-        if self.seed_checkpoint_path is None and self.replay_start_block is None and not self.no_warmup:
+        if (
+            definition.block_based
+            and self.seed_checkpoint_path is None
+            and self.replay_start_block is None
+            and not self.no_warmup
+        ):
             raise ValueError(
                 "backfill needs --seed-checkpoint or --replay-start-block; "
                 "use --no-warmup only when an incomplete starting book is acceptable"
@@ -109,7 +128,7 @@ class BackfillPlan:
     checkpoint_path: Path
     config_path: Path
     replay_start_block: int | None
-    end_block: int
+    end_block: int | None
     writer_command: tuple[str, ...]
     finalize_command: tuple[str, ...]
     writer_env: dict[str, str]
@@ -259,20 +278,26 @@ def build_backfill_plan(
     replay_start_block = request.replay_start_block
     end_block = request.end_block
     warmup_warning = None
-    if replay_start_block is None and request.seed_checkpoint_path is None:
-        if not request.no_warmup:
-            raise ValueError("unreachable missing warmup validation")
-        rpc = rpc or _default_rpc_client(request)
-        confirmed_head = _confirmed_head(rpc, request.confirmations)
-        replay_start_block = rpc.first_block_at_or_after(request.write_start_ns, confirmed_head)
-        warmup_warning = (
-            "this plan starts replay at the write start; resting orders created "
-            "before that point will be absent"
-        )
-    if end_block is None:
-        rpc = rpc or _default_rpc_client(request)
-        confirmed_head = _confirmed_head(rpc, request.confirmations)
-        end_block = rpc.first_block_at_or_after(request.write_end_ns, confirmed_head)
+    if definition.block_based:
+        if replay_start_block is None and request.seed_checkpoint_path is None:
+            if not request.no_warmup:
+                raise ValueError("unreachable missing warmup validation")
+            rpc = rpc or _default_rpc_client(request)
+            confirmed_head = _confirmed_head(rpc, request.confirmations)
+            replay_start_block = rpc.first_block_at_or_after(request.write_start_ns, confirmed_head)
+            warmup_warning = (
+                "this plan starts replay at the write start; resting orders created "
+                "before that point will be absent"
+            )
+        if end_block is None:
+            rpc = rpc or _default_rpc_client(request)
+            confirmed_head = _confirmed_head(rpc, request.confirmations)
+            end_block = rpc.first_block_at_or_after(request.write_end_ns, confirmed_head)
+    else:
+        # API time-range sources backfill the wall-clock window directly; no
+        # RPC warmup and no block range are involved.
+        replay_start_block = None
+        end_block = None
 
     writer_env = _writer_env(
         request=request,
@@ -501,20 +526,22 @@ def _writer_env(
     checkpoint_path: Path,
     staging_market_data_root: Path,
     replay_start_block: int | None,
-    end_block: int,
+    end_block: int | None,
 ) -> dict[str, str]:
     env = {
         "MARKET_DATA_ROOT": str(staging_market_data_root),
         "MARKET_DATA_CONFIG": str(config_path),
         definition.config_env: str(config_path),
         "CHECKPOINT_PATH": str(checkpoint_path),
-        "END_BLOCK": str(end_block),
         "WRITE_START_NS": str(request.write_start_ns),
         "WRITE_END_NS": str(request.write_end_ns),
-        "CONFIRMATIONS": str(request.confirmations),
     }
-    if replay_start_block is not None:
-        env["START_BLOCK"] = str(replay_start_block)
+    if definition.block_based:
+        env["CONFIRMATIONS"] = str(request.confirmations)
+        if end_block is not None:
+            env["END_BLOCK"] = str(end_block)
+        if replay_start_block is not None:
+            env["START_BLOCK"] = str(replay_start_block)
     if request.avro_codec is not None:
         env["AVRO_CODEC"] = request.avro_codec
     if request.rpc_url is not None:
@@ -576,7 +603,11 @@ def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
 def _arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="market-data-backfill",
-        description="Run bounded Kuru or Perpl historical market-data backfills.",
+        description=(
+            "Run bounded historical market-data backfills: chain-log sources "
+            "(Kuru, Perpl) over an RPC block range, or API sources (Lighter) "
+            "over a REST time range."
+        ),
     )
     subparsers = parser.add_subparsers(dest="command")
     for name in ("plan", "run"):

@@ -93,6 +93,58 @@ feeding the common book API.
 documents the market-trade `side` field as the maker side, and the
 persisted/replayed trade side keeps that source semantic.
 
+## Lighter Public Market Data
+
+Lighter is an API-based zk-rollup orderbook DEX. Unlike the Monad chain-log
+sources (Kuru, Perpl), Lighter exposes its market data through a public
+websocket and REST API, so the writer has two modes that share one Avro schema.
+
+Live capture subscribes per configured market to the websocket channels:
+
+- `order_book/{market_id}`
+- `trade/{market_id}`
+
+The on-disk event stream is written as Avro OCF files under:
+
+```text
+data/
+  lighter/
+    events/
+      <symbol>/
+        YYYY/
+          MM/
+            DD/
+              <segment_start_ns>.avro
+              <segment_start_ns>_<last_timestamp_ns>.avro
+```
+
+The authoritative schema is
+[schemas/lighter_market_event.avsc](schemas/lighter_market_event.avsc). Live
+capture follows the same segment naming and finalization contract as Hyperliquid
+and Coinbase.
+
+`BookSnapshot` rows replace the full aggregate book from the first
+`order_book` message after subscription. `BookDelta` rows carry only the changed
+price levels per side, where a level with size zero removes that price. Lighter's
+public order book feed exposes aggregate level size, not order ids or per-order
+quantities, so replay uses one synthetic order per aggregate price level, like
+the Coinbase reader.
+
+`Trade` rows are public trade prints from the `trade` channel. The persisted
+side is the taker/aggressor side, inferred from Lighter's `is_maker_ask` flag: a
+maker resting on the ask means the taker bought (`Buy`). The raw `isMakerAsk`
+flag is preserved alongside `price`, `size`, `tradeId`, `txHash`, `usdAmount`,
+and `blockHeight`.
+
+Numeric Lighter market indices are resolved from configured `base` symbols
+through `/api/v1/orderBooks` at startup, so the checked-in config does not
+hard-code indices that can change between deployments. Setting `WRITE_START_NS`
+and `WRITE_END_NS` switches the writer into a bounded REST trades backfill for
+that window. Historical order book deltas are not available over REST, so a
+backfill is trades-only for the requested window; live websocket capture is the
+source of order book snapshots and deltas. All timestamps are normalized to UTC
+epoch nanoseconds regardless of the unit Lighter reports.
+
 ## Replay Contract
 
 Historical replay is split into two layers:

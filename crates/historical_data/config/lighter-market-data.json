@@ -1,0 +1,10 @@
+{
+  "websocket_url": "wss://mainnet.zklighter.elliot.ai/stream",
+  "rest_url": "https://mainnet.zklighter.elliot.ai",
+  "markets": [
+    { "base": "MON", "symbol": "MONUSDCP" },
+    { "base": "BTC", "symbol": "BTCUSDCP" },
+    { "base": "ETH", "symbol": "ETHUSDCP" },
+    { "base": "SOL", "symbol": "SOLUSDCP" }
+  ]
+}
