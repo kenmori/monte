@@ -1,0 +1,11 @@
+{
+  "buys_count": 1,
+  "fill_count": 5,
+  "final_fair_value": 0.020900000000000002,
+  "final_position_base": -10000.0,
+  "gross_volume_base": 30000.0,
+  "gross_volume_quote": 627.28,
+  "mark_to_market_pnl_quote": 0.4999999999999716,
+  "realized_cash_quote": 209.5,
+  "sells_count": 4
+}

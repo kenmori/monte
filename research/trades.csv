@@ -1,0 +1,9 @@
+timestamp_ns,action,side,price,quantity,client_order_id,fair_value,edge_bps
+1782087518000000000,submit,buy,0.020888999999999998,10000,Strategy:default|Quoter:kuru|buy|1,0.0208995000,5.0240
+1782087518000000000,submit,sell,0.020909999999999998,10000,Strategy:default|Quoter:kuru|sell|2,0.0208995000,5.0240
+1782087518110000000,cancel,sell,,,Strategy:default|Quoter:kuru|sell|2,0.0209000000,
+1782087524498000000,submit,sell,0.020929,10000,Strategy:default|Quoter:kuru|sell|3,0.0209172500,5.6174
+1782087524631000000,cancel,sell,,,Strategy:default|Quoter:kuru|sell|3,0.0209177500,
+1782087534000000000,cancel,buy,,,Strategy:default|Quoter:kuru|buy|1,0.0209335000,
+1782088618000000000,cancel,sell,,,Strategy:default|Quoter:kuru|sell|3,0.0209352500,
+1782088620000000000,cancel,sell,,,Strategy:default|Quoter:kuru|sell|3,0.0209352500,

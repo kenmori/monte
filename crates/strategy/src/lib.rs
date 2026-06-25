@@ -1,7 +1,8 @@
 pub use algo_mm_actors::StrategyMode;
 use algo_mm_actors::{
-    Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent,
-    RestingOrder,
+    Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus,
+    MultiVenueConstantEdgeQuoter, MultiVenueQuoterParams, OrderIntent, QuoteLevelParams,
+    RestingOrder, SharedPortfolio,
 };
 use algo_mm_config::{ActorConfig, FeedConfig, PnlMonitorParams, SignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId, Timestamp};
@@ -252,12 +253,13 @@ pub struct StrategyRuntime {
     actors: Vec<ActorSlot>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RuntimeBuildOptions {
     pub strategy_id: StrategyId,
     pub default_tick_size: f64,
     pub tick_sizes: BTreeMap<InstrumentId, f64>,
     pub pnl_valuation: Option<SignalId>,
+    pub portfolios: BTreeMap<String, SharedPortfolio>,
 }
 
 impl RuntimeBuildOptions {
@@ -267,6 +269,7 @@ impl RuntimeBuildOptions {
             default_tick_size,
             tick_sizes: BTreeMap::new(),
             pnl_valuation: None,
+            portfolios: BTreeMap::new(),
         }
     }
 
@@ -282,6 +285,15 @@ impl RuntimeBuildOptions {
 
     pub fn with_pnl_valuation(mut self, pnl_valuation: impl Into<SignalId>) -> Self {
         self.pnl_valuation = Some(pnl_valuation.into());
+        self
+    }
+
+    pub fn with_portfolio(
+        mut self,
+        key: impl Into<String>,
+        portfolio: SharedPortfolio,
+    ) -> Self {
+        self.portfolios.insert(key.into(), portfolio);
         self
     }
 
@@ -1969,6 +1981,14 @@ pub enum StrategyBuildError {
         instrument: InstrumentId,
         tick_size: f64,
     },
+    UnknownPortfolio {
+        owner: String,
+        portfolio_key: String,
+    },
+    UnsupportedQuoteLevelCount {
+        owner: String,
+        count: usize,
+    },
 }
 
 impl fmt::Display for StrategyBuildError {
@@ -1993,6 +2013,21 @@ impl fmt::Display for StrategyBuildError {
                 write!(
                     f,
                     "{instrument}: tick size must be positive and finite, got {tick_size}"
+                )
+            }
+            Self::UnknownPortfolio {
+                owner,
+                portfolio_key,
+            } => {
+                write!(
+                    f,
+                    "{owner}.portfolio_key: no portfolio registered under {portfolio_key}"
+                )
+            }
+            Self::UnsupportedQuoteLevelCount { owner, count } => {
+                write!(
+                    f,
+                    "{owner}.quote_levels: scaffold currently supports exactly 1 level per actor, got {count}; declare additional actors with the same portfolio_key for multi-level"
                 )
             }
         }
@@ -2342,21 +2377,138 @@ fn build_actor_slot(
         return Err(StrategyBuildError::UnknownValuationSignal { owner, valuation });
     }
     let instrument = required_instrument(config, index)?;
-    let params = actor_params(config, actor_id, instrument.clone(), index)?;
     let tick_size = options.tick_size_for(&instrument)?;
 
     let actor: Box<dyn Actor> = match actor_type.as_str() {
-        "Quoter" => Box::new(algo_mm_actors::Quoter::new(
-            params,
-            required_numeric_param(&config.params, &actor_owner(config, index), "prop_maintain")?,
-        )),
-        "Aggressor" => Box::new(algo_mm_actors::Aggressor::new(params)),
+        "Quoter" => {
+            let params = actor_params(config, actor_id.clone(), instrument.clone(), index)?;
+            Box::new(algo_mm_actors::Quoter::new(
+                params,
+                required_numeric_param(
+                    &config.params,
+                    &actor_owner(config, index),
+                    "prop_maintain",
+                )?,
+            ))
+        }
+        "Aggressor" => {
+            let params = actor_params(config, actor_id.clone(), instrument.clone(), index)?;
+            Box::new(algo_mm_actors::Aggressor::new(params))
+        }
+        "MultiVenueConstantEdgeQuoter" => Box::new(build_multi_venue_quoter(
+            config,
+            actor_id.clone(),
+            instrument.clone(),
+            index,
+            options,
+        )?),
         _ => {
             return Err(StrategyBuildError::UnknownActorType { owner, actor_type });
         }
     };
 
     Ok(ActorSlot::new(actor, valuation, instrument, tick_size).with_actor_type(actor_type))
+}
+
+fn build_multi_venue_quoter(
+    config: &ActorConfig,
+    actor_id: ActorId,
+    instrument: InstrumentId,
+    index: usize,
+    options: &RuntimeBuildOptions,
+) -> Result<MultiVenueConstantEdgeQuoter, StrategyBuildError> {
+    let owner = actor_owner(config, index);
+    let portfolio_key = config
+        .params
+        .get("portfolio_key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| StrategyBuildError::MissingField {
+            owner: owner.clone(),
+            field: "portfolio_key",
+        })?
+        .to_owned();
+    let portfolio = options.portfolios.get(&portfolio_key).cloned().ok_or(
+        StrategyBuildError::UnknownPortfolio {
+            owner: owner.clone(),
+            portfolio_key: portfolio_key.clone(),
+        },
+    )?;
+
+    let levels_value = config.params.get("quote_levels").ok_or_else(|| {
+        StrategyBuildError::MissingField {
+            owner: owner.clone(),
+            field: "quote_levels",
+        }
+    })?;
+    let levels = levels_value
+        .as_array()
+        .ok_or_else(|| StrategyBuildError::InvalidNumericField {
+            owner: owner.clone(),
+            field: "quote_levels",
+        })?;
+    if levels.len() != 1 {
+        return Err(StrategyBuildError::UnsupportedQuoteLevelCount {
+            owner: owner.clone(),
+            count: levels.len(),
+        });
+    }
+    let level_obj =
+        levels[0]
+            .as_object()
+            .ok_or_else(|| StrategyBuildError::InvalidNumericField {
+                owner: owner.clone(),
+                field: "quote_levels[0]",
+            })?;
+    let level = QuoteLevelParams {
+        notional_usd: numeric_field(level_obj, &owner, "notional_usd", "quote_levels[0].notional_usd")?,
+        edge_bps: numeric_field(level_obj, &owner, "edge_bps", "quote_levels[0].edge_bps")?,
+        maintain_bps: numeric_field(level_obj, &owner, "maintain_bps", "quote_levels[0].maintain_bps")?,
+    };
+
+    let params = MultiVenueQuoterParams {
+        id: actor_id,
+        instrument,
+        global_delta_skew_bps_per_100k: required_numeric_param(
+            &config.params,
+            &owner,
+            "global_delta_skew_bps_per_100k",
+        )?,
+        venue_position_skew_bps_per_100k: required_numeric_param(
+            &config.params,
+            &owner,
+            "venue_position_skew_bps_per_100k",
+        )?,
+        skew_notional_unit_usd: required_numeric_param(
+            &config.params,
+            &owner,
+            "skew_notional_unit_usd",
+        )?,
+        position_offset: required_numeric_param(&config.params, &owner, "position_offset")?,
+        global_position_offset: required_numeric_param(
+            &config.params,
+            &owner,
+            "global_position_offset",
+        )?,
+        min_position: required_numeric_param(&config.params, &owner, "min_position")?,
+        max_position: required_numeric_param(&config.params, &owner, "max_position")?,
+        level,
+    };
+    Ok(MultiVenueConstantEdgeQuoter::new(params, portfolio))
+}
+
+fn numeric_field(
+    obj: &Map<String, Value>,
+    owner: &str,
+    key: &str,
+    field: &'static str,
+) -> Result<f64, StrategyBuildError> {
+    obj.get(key)
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| StrategyBuildError::InvalidNumericField {
+            owner: owner.to_owned(),
+            field,
+        })
 }
 
 fn actor_order_event_from_execution(event: &OrderEvent, order: &LiveOrder) -> ActorOrderEvent {

@@ -19,6 +19,9 @@ __pycache__/
 # Rust build output
 target/
 
+# Local market data archive (synced from object storage)
+data/
+
 # Database files
 *.db
 *.session

@@ -9,8 +9,10 @@ license.workspace = true
 profiling = ["algo-mm-strategy/profiling", "algo-mm-valuation/profiling"]
 
 [dependencies]
+algo-mm-actors.workspace = true
 algo-mm-config.workspace = true
 algo-mm-core.workspace = true
+algo-mm-execution.workspace = true
 algo-mm-feed.workspace = true
 algo-mm-strategy.workspace = true
 algo-mm-valuation.workspace = true
@@ -29,5 +31,3 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tokio-tungstenite.workspace = true
 
-[dev-dependencies]
-algo-mm-execution.workspace = true

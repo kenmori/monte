@@ -1,0 +1,20 @@
+{
+  "BINANCE.ETHUSDTP": {
+    "buys_count": 0,
+    "final_position_base": -13.667754509939018,
+    "gross_volume_base": 13.667754509939018,
+    "gross_volume_quote": 23511.810902961955,
+    "mark_to_market_pnl_quote": -81.7061177987016,
+    "realized_cash_quote": 23511.810902961955,
+    "sells_count": 354
+  },
+  "HYPERLIQUID.ETHUSDCP": {
+    "buys_count": 0,
+    "final_position_base": -5.532381369413264,
+    "gross_volume_base": 5.532381369413264,
+    "gross_volume_quote": 9504.782061204072,
+    "mark_to_market_pnl_quote": -45.31147535106902,
+    "realized_cash_quote": 9504.782061204072,
+    "sells_count": 72
+  }
+}

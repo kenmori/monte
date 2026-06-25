@@ -1,8 +1,13 @@
 mod aggressor;
 mod helpers;
+pub mod multi_venue;
 mod quoter;
 
 pub use aggressor::Aggressor;
+pub use multi_venue::{
+    MultiVenueConstantEdgeQuoter, MultiVenuePortfolio, MultiVenueQuoterParams, QuoteLevelParams,
+    SharedPortfolio,
+};
 pub use quoter::Quoter;
 
 use algo_mm_core::{ActorId, BookEvent, ClientOrderId, InstrumentId, Side, Timestamp};

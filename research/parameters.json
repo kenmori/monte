@@ -1,0 +1,73 @@
+{
+  "date_utc": "2026-06-22",
+  "start_ts": "2026-06-22T00:00:00Z",
+  "end_ts": "2026-06-23T00:00:00Z",
+  "init_ts": "2026-06-21T23:00:00Z",
+  "quoting_venue": "KURU.MONUSDC",
+  "reference_venues": ["BINANCE.MONUSDTP", "HYPERLIQUID.MONUSDCP"],
+  "actor": {
+    "id": "Quoter:kuru",
+    "type": "Quoter",
+    "instrument": "KURU.MONUSDC",
+    "valuation": "LinearCombination:fair",
+    "quantity": 10000,
+    "max_position": 50000,
+    "baseline_edge_bps": 5,
+    "prop_skew_entry": 0.5,
+    "prop_skew_exit": 0.25,
+    "prop_maintain": 0
+  },
+  "fair_value": {
+    "id": "LinearCombination:fair",
+    "type": "LinearCombination",
+    "weights": [0.5, 0.5],
+    "signals": ["Midpoint:binance", "Midpoint:hyperliquid"]
+  },
+  "signals": [
+    { "id": "Midpoint:binance",     "type": "Midpoint", "instrument": "BINANCE.MONUSDTP" },
+    { "id": "Midpoint:hyperliquid", "type": "Midpoint", "instrument": "HYPERLIQUID.MONUSDCP" }
+  ],
+  "feeds": [
+    { "instrument": "KURU.MONUSDC" },
+    { "instrument": "BINANCE.MONUSDTP" },
+    { "instrument": "HYPERLIQUID.MONUSDCP" }
+  ],
+  "strategy": {
+    "starting_position": 0,
+    "max_short_position": 50000,
+    "pnl_monitor_params": {
+      "drawdown_reduce": 0,
+      "drawdown_shutdown": 0
+    }
+  },
+  "runtime": {
+    "tick_size": 0.000001
+  },
+  "fill_model": {
+    "type": "trade_print_crossing",
+    "venue": "KURU.MONUSDC",
+    "rule": "buy print at price >= resting ask fills the ask; sell print at price <= resting bid fills the bid",
+    "fill_quantity": "min(remaining_quote_qty, trade_size)",
+    "position_clip_at_max": true,
+    "fee_quote": 0
+  },
+  "notes": {
+    "demo_reference": "demo/README.md",
+    "demo_overrides": {
+      "baseline_edge_bps": "5 (overrides demo default 20)",
+      "quote_size_mon": "10000 fixed (overrides demo's 9000 + uniform(0, 2000) jitter)"
+    },
+    "defaults_from_demo": {
+      "max_position": 50000,
+      "prop_skew_entry": 0.5,
+      "prop_skew_exit": 0.25
+    },
+    "defaults_not_in_demo": {
+      "prop_maintain": "0 (from simple_strategy_replay.rs fixture default)",
+      "max_short_position": "50000 (mirrors max_position)",
+      "drawdown_reduce": "0 / disabled",
+      "drawdown_shutdown": "0 / disabled",
+      "tick_size": "0.000001 (matches simple_strategy_replay RuntimeBuildOptions)"
+    }
+  }
+}

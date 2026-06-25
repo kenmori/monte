@@ -342,7 +342,7 @@ impl Default for ValidationRegistry {
                 "TradeAttrImpulse",
                 "MarketDataCounter",
             ],
-            ["Quoter", "Aggressor"],
+            ["Quoter", "Aggressor", "MultiVenueConstantEdgeQuoter"],
             [
                 "BookSampler",
                 "TradeSampler",
@@ -593,18 +593,108 @@ fn validate_actors(
             ));
         }
 
-        for field in [
-            "quantity",
-            "max_position",
-            "baseline_edge_bps",
-            "prop_skew_entry",
-            "prop_skew_exit",
-        ] {
-            validate_non_negative_param(&actor.params, &owner, field, errors);
+        match actor_type.as_str() {
+            "Quoter" => {
+                for field in [
+                    "quantity",
+                    "max_position",
+                    "baseline_edge_bps",
+                    "prop_skew_entry",
+                    "prop_skew_exit",
+                    "prop_maintain",
+                ] {
+                    validate_non_negative_param(&actor.params, &owner, field, errors);
+                }
+            }
+            "Aggressor" => {
+                for field in [
+                    "quantity",
+                    "max_position",
+                    "baseline_edge_bps",
+                    "prop_skew_entry",
+                    "prop_skew_exit",
+                ] {
+                    validate_non_negative_param(&actor.params, &owner, field, errors);
+                }
+            }
+            "MultiVenueConstantEdgeQuoter" => {
+                validate_string_param(&actor.params, &owner, "portfolio_key", errors);
+                for field in [
+                    "global_delta_skew_bps_per_100k",
+                    "venue_position_skew_bps_per_100k",
+                ] {
+                    validate_numeric_param(&actor.params, &owner, field, errors);
+                }
+                validate_positive_param(&actor.params, &owner, "skew_notional_unit_usd", errors);
+                for field in ["position_offset", "global_position_offset", "min_position", "max_position"] {
+                    validate_numeric_param(&actor.params, &owner, field, errors);
+                }
+                validate_quote_level_array(&actor.params, &owner, errors);
+            }
+            _ => {
+                // Unknown type already reported above; skip param validation.
+            }
         }
+    }
+}
 
-        if actor_type == "Quoter" {
-            validate_non_negative_param(&actor.params, &owner, "prop_maintain", errors);
+fn validate_numeric_param(
+    params: &Map<String, Value>,
+    owner: &str,
+    field: &str,
+    errors: &mut Vec<ValidationError>,
+) -> Option<f64> {
+    let path = format!("{owner}.{field}");
+    let Some(value) = params.get(field) else {
+        errors.push(ValidationError::new(path, "missing numeric field"));
+        return None;
+    };
+    validate_number_value(value, &path, errors)
+}
+
+fn validate_quote_level_array(
+    params: &Map<String, Value>,
+    owner: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    let path_root = format!("{owner}.quote_levels");
+    let Some(value) = params.get("quote_levels") else {
+        errors.push(ValidationError::new(path_root, "missing quote_levels array"));
+        return;
+    };
+    let Some(levels) = value.as_array() else {
+        errors.push(ValidationError::new(path_root, "must be an array"));
+        return;
+    };
+    if levels.is_empty() {
+        errors.push(ValidationError::new(path_root, "must contain at least one level"));
+        return;
+    }
+    for (i, level) in levels.iter().enumerate() {
+        let Some(obj) = level.as_object() else {
+            errors.push(ValidationError::new(
+                format!("{path_root}[{i}]"),
+                "must be an object",
+            ));
+            continue;
+        };
+        for field in ["notional_usd", "edge_bps"] {
+            let p = format!("{path_root}[{i}].{field}");
+            match obj.get(field) {
+                Some(v) => match v.as_f64() {
+                    Some(n) if n.is_finite() && n > 0.0 => {}
+                    _ => errors.push(ValidationError::new(p, "must be a positive number")),
+                },
+                None => errors.push(ValidationError::new(p, "missing numeric field")),
+            }
+        }
+        let p = format!("{path_root}[{i}].maintain_bps");
+        match obj.get("maintain_bps") {
+            Some(v) => match v.as_f64() {
+                Some(n) if n.is_finite() && n >= 0.0 => {}
+                _ => errors.push(ValidationError::new(p, "must be a non-negative number")),
+            },
+            None => errors.push(ValidationError::new(p, "missing numeric field")),
         }
     }
 }

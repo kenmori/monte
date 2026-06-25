@@ -1,0 +1,43 @@
+{
+  "init_ts": "2026-06-21T23:00:00Z",
+  "start_ts": "2026-06-22T00:00:00Z",
+  "end_ts": "2026-06-23T00:00:00Z",
+  "tick_size": 0.000001,
+  "strategy": {
+    "actors": [
+      {
+        "id": "Quoter:kuru",
+        "type": "Quoter",
+        "valuation": "LinearCombination:fair",
+        "instrument": "KURU.MONUSDC",
+        "quantity": 10000,
+        "max_position": 50000,
+        "baseline_edge_bps": 5,
+        "prop_skew_entry": 0.5,
+        "prop_skew_exit": 0.25,
+        "prop_maintain": 0
+      }
+    ],
+    "signals": [
+      { "id": "Midpoint:binance",     "type": "Midpoint", "instrument": "BINANCE.MONUSDTP" },
+      { "id": "Midpoint:hyperliquid", "type": "Midpoint", "instrument": "HYPERLIQUID.MONUSDCP" },
+      {
+        "id": "LinearCombination:fair",
+        "type": "LinearCombination",
+        "weights": [0.5, 0.5],
+        "signals": ["Midpoint:binance", "Midpoint:hyperliquid"]
+      }
+    ],
+    "feeds": [
+      { "instrument": "KURU.MONUSDC" },
+      { "instrument": "BINANCE.MONUSDTP" },
+      { "instrument": "HYPERLIQUID.MONUSDCP" }
+    ],
+    "starting_position": 0,
+    "max_short_position": 50000,
+    "pnl_monitor_params": {
+      "drawdown_reduce": 0,
+      "drawdown_shutdown": 0
+    }
+  }
+}
