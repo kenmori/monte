@@ -3,7 +3,7 @@ use algo_mm_config::StrategyConfig;
 use algo_mm_core::{ClientOrderId, InstrumentId, Side, SignalId, Timestamp};
 use algo_mm_execution::{ExecutionVenue, OrderEvent, OrderRequest, RecordingExecutionVenue};
 use algo_mm_feed::TradeUpdate;
-use algo_mm_historical_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
+use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine};
 use algo_mm_valuation::SignalRegistry;
 use anyhow::{Context, Result, anyhow, bail};
@@ -16,6 +16,7 @@ use std::{
     env, fs,
     io::Write,
     path::PathBuf,
+    sync::{Arc, RwLock},
 };
 
 #[derive(Default, Debug)]
@@ -104,6 +105,9 @@ fn main() -> Result<()> {
 
     let tick_size = spec.tick_size.unwrap_or(0.000_001);
     let mut options = RuntimeBuildOptions::new(tick_size);
+    // Track the per-instrument starting positions seeded from the portfolios so the bin's
+    // local accounting starts from the same point the actors see.
+    let mut seeded_positions: BTreeMap<InstrumentId, f64> = BTreeMap::new();
     for (key, value) in &spec.portfolios {
         let portfolio_spec: PortfolioSpec = serde_json::from_value(value.clone())
             .with_context(|| format!("invalid portfolio spec for {key}"))?;
@@ -112,9 +116,12 @@ fn main() -> Result<()> {
             let qty = qty_value
                 .as_f64()
                 .ok_or_else(|| anyhow!("portfolio {key} initial_positions[{instrument}] must be a number"))?;
-            portfolio = portfolio.with_initial_position(InstrumentId::from(instrument), qty);
+            let inst_id = InstrumentId::from(instrument);
+            portfolio = portfolio.with_initial_position(inst_id.clone(), qty);
+            *seeded_positions.entry(inst_id).or_insert(0.0) += qty;
         }
-        options = options.with_portfolio(key.clone(), std::sync::Arc::new(std::sync::RwLock::new(portfolio)));
+        let shared: algo_mm_actors::SharedPortfolio = Arc::new(RwLock::new(portfolio));
+        options = options.with_portfolio(key.clone(), shared);
     }
     let mut engine =
         StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins())?;
@@ -170,7 +177,7 @@ fn main() -> Result<()> {
     let mut order_instrument: BTreeMap<ClientOrderId, InstrumentId> = BTreeMap::new();
     let mut venue_position: BTreeMap<InstrumentId, f64> = trading_instruments
         .iter()
-        .map(|i| (i.clone(), 0.0))
+        .map(|i| (i.clone(), *seeded_positions.get(i).unwrap_or(&0.0)))
         .collect();
     let mut venue_realized: BTreeMap<InstrumentId, f64> = trading_instruments
         .iter()
@@ -180,7 +187,7 @@ fn main() -> Result<()> {
     let mut venue_sells: BTreeMap<InstrumentId, u64> = BTreeMap::new();
     let mut venue_volume_base: BTreeMap<InstrumentId, f64> = BTreeMap::new();
     let mut venue_volume_quote: BTreeMap<InstrumentId, f64> = BTreeMap::new();
-    let mut global_position: f64 = 0.0;
+    let mut global_position: f64 = venue_position.values().sum();
     let mut last_fair: Option<f64> = None;
     let mut next_fill_seq: u64 = 0;
     let mut requests_logged: usize = 0;

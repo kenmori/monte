@@ -70,7 +70,7 @@ impl Default for ValidationRegistry {
                 "TradePacketAccumulatorImpulse",
                 "MarketDataCounter",
             ],
-            ["Quoter", "Aggressor"],
+            ["Quoter", "Aggressor", "MultiVenueConstantEdgeQuoter"],
             [
                 "BookSampler",
                 "TradeSampler",
@@ -426,19 +426,92 @@ pub(crate) fn validate_actors(
             ));
         }
 
-        for field in [
-            "quantity",
-            "max_position",
-            "baseline_edge_bps",
-            "prop_skew_entry",
-            "prop_skew_exit",
-        ] {
-            validate_non_negative_param(&actor.params, &owner, field, errors);
+        match actor_type.as_str() {
+            "Quoter" | "Aggressor" => {
+                for field in [
+                    "quantity",
+                    "max_position",
+                    "baseline_edge_bps",
+                    "prop_skew_entry",
+                    "prop_skew_exit",
+                ] {
+                    validate_non_negative_param(&actor.params, &owner, field, errors);
+                }
+                if actor_type == "Quoter" {
+                    validate_non_negative_param(
+                        &actor.params,
+                        &owner,
+                        "prop_maintain",
+                        errors,
+                    );
+                }
+            }
+            "MultiVenueConstantEdgeQuoter" => {
+                if !matches!(actor.params.get("portfolio_key"), Some(Value::String(_))) {
+                    errors.push(ValidationError::new(
+                        format!("{owner}.portfolio_key"),
+                        "missing or non-string portfolio_key",
+                    ));
+                }
+                for field in [
+                    "global_delta_skew_bps_per_100k",
+                    "venue_position_skew_bps_per_100k",
+                    "skew_notional_unit_usd",
+                    "min_position",
+                    "max_position",
+                ] {
+                    validate_non_negative_param(&actor.params, &owner, field, errors);
+                }
+                // offsets can be negative (e.g. signed inventory bias), validate finite only
+                for field in ["position_offset", "global_position_offset"] {
+                    validate_finite_signed_param(&actor.params, &owner, field, errors);
+                }
+                let level_owner = format!("{owner}.level");
+                let level_obj = actor
+                    .params
+                    .get("level")
+                    .and_then(Value::as_object);
+                if let Some(level_obj) = level_obj {
+                    for field in ["notional_usd", "edge_bps", "maintain_bps"] {
+                        validate_non_negative_param(level_obj, &level_owner, field, errors);
+                    }
+                } else {
+                    errors.push(ValidationError::new(
+                        format!("{owner}.level"),
+                        "missing or non-object level params",
+                    ));
+                }
+            }
+            _ => {}
         }
+    }
+}
 
-        if actor_type == "Quoter" {
-            validate_non_negative_param(&actor.params, &owner, "prop_maintain", errors);
-        }
+fn validate_finite_signed_param(
+    params: &serde_json::Map<String, Value>,
+    owner: &str,
+    field: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    let Some(value) = params.get(field) else {
+        errors.push(ValidationError::new(
+            format!("{owner}.{field}"),
+            "missing required field",
+        ));
+        return;
+    };
+    let Some(value) = value.as_f64() else {
+        errors.push(ValidationError::new(
+            format!("{owner}.{field}"),
+            "must be a number",
+        ));
+        return;
+    };
+    if !value.is_finite() {
+        errors.push(ValidationError::new(
+            format!("{owner}.{field}"),
+            "must be finite",
+        ));
     }
 }
 

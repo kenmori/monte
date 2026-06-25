@@ -2,7 +2,7 @@ use algo_mm_config::StrategyConfig;
 use algo_mm_core::{ClientOrderId, InstrumentId, Side, SignalId, Timestamp};
 use algo_mm_execution::{ExecutionVenue, OrderEvent, OrderRequest, RecordingExecutionVenue};
 use algo_mm_feed::TradeUpdate;
-use algo_mm_historical_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
+use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine};
 use algo_mm_valuation::SignalRegistry;
 use anyhow::{Context, Result, anyhow, bail};

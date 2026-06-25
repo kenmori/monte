@@ -1,6 +1,7 @@
 use crate::{DrawdownParams, StrategyBuildError, StrategyState};
 use algo_mm_actors::{
-    Actor, ActorContext, ActorOrderEvent, OrderIntent, RestingOrder, StrategyMode,
+    Actor, ActorContext, ActorOrderEvent, MultiVenueConstantEdgeQuoter, MultiVenueQuoterParams,
+    OrderIntent, QuoteLevelParams, RestingOrder, SharedPortfolio, StrategyMode,
 };
 use algo_mm_config::{ActorConfig, PnlMonitorParams, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
@@ -51,12 +52,13 @@ pub struct StrategyRuntime {
     actors: Vec<ActorSlot>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RuntimeBuildOptions {
     pub strategy_id: StrategyId,
     pub default_tick_size: f64,
     pub tick_sizes: BTreeMap<InstrumentId, f64>,
     pub pnl_valuation: Option<SignalId>,
+    pub portfolios: BTreeMap<String, SharedPortfolio>,
 }
 
 impl RuntimeBuildOptions {
@@ -66,6 +68,7 @@ impl RuntimeBuildOptions {
             default_tick_size,
             tick_sizes: BTreeMap::new(),
             pnl_valuation: None,
+            portfolios: BTreeMap::new(),
         }
     }
 
@@ -81,6 +84,15 @@ impl RuntimeBuildOptions {
 
     pub fn with_pnl_valuation(mut self, pnl_valuation: impl Into<SignalId>) -> Self {
         self.pnl_valuation = Some(pnl_valuation.into());
+        self
+    }
+
+    pub fn with_portfolio(
+        mut self,
+        key: impl Into<String>,
+        portfolio: SharedPortfolio,
+    ) -> Self {
+        self.portfolios.insert(key.into(), portfolio);
         self
     }
 
@@ -426,15 +438,46 @@ fn build_actor_slot(
         return Err(StrategyBuildError::UnknownValuationSignal { owner, valuation });
     }
     let instrument = required_instrument(config, index)?;
-    let params = actor_params(config, actor_id, instrument.clone(), index)?;
     let tick_size = options.tick_size_for(&instrument)?;
 
     let actor: Box<dyn Actor> = match actor_type.as_str() {
-        "Quoter" => Box::new(algo_mm_actors::Quoter::new(
-            params,
-            required_numeric_param(&config.params, &actor_owner(config, index), "prop_maintain")?,
-        )),
-        "Aggressor" => Box::new(algo_mm_actors::Aggressor::new(params)),
+        "Quoter" => {
+            let params = actor_params(config, actor_id.clone(), instrument.clone(), index)?;
+            Box::new(algo_mm_actors::Quoter::new(
+                params,
+                required_numeric_param(
+                    &config.params,
+                    &actor_owner(config, index),
+                    "prop_maintain",
+                )?,
+            ))
+        }
+        "Aggressor" => {
+            let params = actor_params(config, actor_id.clone(), instrument.clone(), index)?;
+            Box::new(algo_mm_actors::Aggressor::new(params))
+        }
+        "MultiVenueConstantEdgeQuoter" => {
+            let mv_params = multi_venue_quoter_params(
+                config,
+                actor_id.clone(),
+                instrument.clone(),
+                index,
+            )?;
+            let portfolio_key = required_string_param(
+                &config.params,
+                &actor_owner(config, index),
+                "portfolio_key",
+            )?;
+            let portfolio = options
+                .portfolios
+                .get(&portfolio_key)
+                .cloned()
+                .ok_or_else(|| StrategyBuildError::UnknownPortfolio {
+                    owner: actor_owner(config, index),
+                    portfolio_key,
+                })?;
+            Box::new(MultiVenueConstantEdgeQuoter::new(mv_params, portfolio))
+        }
         _ => {
             return Err(StrategyBuildError::UnknownActorType { owner, actor_type });
         }
@@ -509,6 +552,83 @@ fn required_instrument(
         .ok_or_else(|| StrategyBuildError::MissingField {
             owner: actor_owner(config, index),
             field: "instrument",
+        })
+}
+
+fn multi_venue_quoter_params(
+    config: &ActorConfig,
+    actor_id: ActorId,
+    instrument: InstrumentId,
+    index: usize,
+) -> Result<MultiVenueQuoterParams, StrategyBuildError> {
+    let owner = actor_owner(config, index);
+    let level_value =
+        config
+            .params
+            .get("level")
+            .ok_or_else(|| StrategyBuildError::MissingField {
+                owner: owner.clone(),
+                field: "level",
+            })?;
+    let level_obj =
+        level_value
+            .as_object()
+            .ok_or_else(|| StrategyBuildError::InvalidNumericField {
+                owner: owner.clone(),
+                field: "level",
+            })?;
+    let level_owner = format!("{owner}.level");
+    let level = QuoteLevelParams {
+        notional_usd: required_numeric_param(level_obj, &level_owner, "notional_usd")?,
+        edge_bps: required_numeric_param(level_obj, &level_owner, "edge_bps")?,
+        maintain_bps: required_numeric_param(level_obj, &level_owner, "maintain_bps")?,
+    };
+    Ok(MultiVenueQuoterParams {
+        id: actor_id,
+        instrument,
+        global_delta_skew_bps_per_100k: required_numeric_param(
+            &config.params,
+            &owner,
+            "global_delta_skew_bps_per_100k",
+        )?,
+        venue_position_skew_bps_per_100k: required_numeric_param(
+            &config.params,
+            &owner,
+            "venue_position_skew_bps_per_100k",
+        )?,
+        skew_notional_unit_usd: required_numeric_param(
+            &config.params,
+            &owner,
+            "skew_notional_unit_usd",
+        )?,
+        position_offset: required_numeric_param(&config.params, &owner, "position_offset")?,
+        global_position_offset: required_numeric_param(
+            &config.params,
+            &owner,
+            "global_position_offset",
+        )?,
+        min_position: required_numeric_param(&config.params, &owner, "min_position")?,
+        max_position: required_numeric_param(&config.params, &owner, "max_position")?,
+        level,
+    })
+}
+
+fn required_string_param(
+    params: &Map<String, Value>,
+    owner: &str,
+    field: &'static str,
+) -> Result<String, StrategyBuildError> {
+    params
+        .get(field)
+        .ok_or_else(|| StrategyBuildError::MissingField {
+            owner: owner.to_owned(),
+            field,
+        })?
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| StrategyBuildError::InvalidNumericField {
+            owner: owner.to_owned(),
+            field,
         })
 }
 

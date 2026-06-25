@@ -285,8 +285,6 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "LIGHTER" => LighterHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(&self.market_data_root, instrument, start_ns, end_ns),
             other => bail!("unsupported historical market data exchange {other}"),
         }
     }
