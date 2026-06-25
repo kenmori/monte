@@ -26,6 +26,10 @@ data/
 *.db
 *.session
 
+# Local profiling artifacts
+examples/profile_data/
+examples/*_capture*.csv
+
 .DS_Store
 *.swp
 .vercel

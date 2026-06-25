@@ -9,12 +9,14 @@
 //! - Recomputes whenever any dependency value or validity changes.
 //! - Supports numeric literals, variables, parentheses, `+`, `-`, `*`, `/`,
 //!   unary `-`, unary `!`, comparisons (`>`, `>=`, `<`, `<=`, `==`, `!=`), and
-//!   functions `min(...)`, `max(...)`, and `exp(...)`.
+//!   functions `min(...)`, `max(...)`, `exp(...)`, `abs(...)`, `clamp(...)`,
+//!   `ln(...)`, `sqrt(...)`, `pow(...)`, `sign(...)`, and
+//!   `if(condition, true_value, false_value)`.
 //! - Comparisons emit `1.0` for true and `0.0` for false.
 //! - Unary `!` emits `1.0` when its input is `0.0`, otherwise `0.0`.
 //! - Is valid only when every referenced input signal needed for evaluation is
 //!   valid.
-//! - Recomputes during end-of-packet cleanup when any dependency changes during
+//! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
 use algo_mm_config::SignalConfig;
@@ -48,6 +50,13 @@ enum Function {
     Min,
     Max,
     Exp,
+    Abs,
+    Clamp,
+    Ln,
+    Sqrt,
+    Pow,
+    Sign,
+    If,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,7 +128,7 @@ impl Signal for ExpressionSignal {
         self.recompute(ctx)
     }
 
-    fn on_end_of_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
+    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
         self.recompute(ctx)
     }
 
@@ -201,6 +210,28 @@ impl Expr {
                     .map(|arg| arg.eval(ctx, dependencies))
                     .try_fold(f64::NEG_INFINITY, |best, value| Some(best.max(value?))),
                 Function::Exp => Some(args.first()?.eval(ctx, dependencies)?.exp()),
+                Function::Abs => Some(args.first()?.eval(ctx, dependencies)?.abs()),
+                Function::Clamp => Some(clamp_value(
+                    args.first()?.eval(ctx, dependencies)?,
+                    args.get(1)?.eval(ctx, dependencies)?,
+                    args.get(2)?.eval(ctx, dependencies)?,
+                )),
+                Function::Ln => Some(args.first()?.eval(ctx, dependencies)?.ln()),
+                Function::Sqrt => Some(args.first()?.eval(ctx, dependencies)?.sqrt()),
+                Function::Pow => Some(
+                    args.first()?
+                        .eval(ctx, dependencies)?
+                        .powf(args.get(1)?.eval(ctx, dependencies)?),
+                ),
+                Function::Sign => Some(sign_value(args.first()?.eval(ctx, dependencies)?)),
+                Function::If => {
+                    let condition = args.first()?.eval(ctx, dependencies)?;
+                    if condition != 0.0 {
+                        args.get(1)?.eval(ctx, dependencies)
+                    } else {
+                        args.get(2)?.eval(ctx, dependencies)
+                    }
+                }
             },
         }
     }
@@ -215,6 +246,26 @@ impl Expr {
             }
             Self::Function { args, .. } => args.iter().filter_map(Self::max_var_index).max(),
         }
+    }
+}
+
+fn clamp_value(value: f64, min: f64, max: f64) -> f64 {
+    if value.is_nan() || min.is_nan() || max.is_nan() || min > max {
+        f64::NAN
+    } else {
+        value.max(min).min(max)
+    }
+}
+
+fn sign_value(value: f64) -> f64 {
+    if value.is_nan() {
+        f64::NAN
+    } else if value > 0.0 {
+        1.0
+    } else if value < 0.0 {
+        -1.0
+    } else {
+        0.0
     }
 }
 
@@ -526,6 +577,13 @@ impl Parser {
             "min" => Function::Min,
             "max" => Function::Max,
             "exp" => Function::Exp,
+            "abs" => Function::Abs,
+            "clamp" => Function::Clamp,
+            "ln" => Function::Ln,
+            "sqrt" => Function::Sqrt,
+            "pow" => Function::Pow,
+            "sign" => Function::Sign,
+            "if" => Function::If,
             _ => return Err(format!("unknown function {ident}")),
         };
         self.expect_lparen()?;
@@ -551,6 +609,23 @@ impl Parser {
                 Err(format!("{ident} requires at least one argument"))
             }
             Function::Exp if args.len() != 1 => Err("exp requires exactly one argument".to_owned()),
+            Function::Abs if args.len() != 1 => Err("abs requires exactly one argument".to_owned()),
+            Function::Clamp if args.len() != 3 => {
+                Err("clamp requires exactly three arguments".to_owned())
+            }
+            Function::Ln if args.len() != 1 => Err("ln requires exactly one argument".to_owned()),
+            Function::Sqrt if args.len() != 1 => {
+                Err("sqrt requires exactly one argument".to_owned())
+            }
+            Function::Pow if args.len() != 2 => {
+                Err("pow requires exactly two arguments".to_owned())
+            }
+            Function::Sign if args.len() != 1 => {
+                Err("sign requires exactly one argument".to_owned())
+            }
+            Function::If if args.len() != 3 => {
+                Err("if requires exactly three arguments".to_owned())
+            }
             _ => Ok(Expr::Function { function, args }),
         }
     }
@@ -623,189 +698,5 @@ fn describe_token(token: &Token) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        SignalRegistry, ValuationRuntime,
-        test_support::{assert_notification, signal_config},
-    };
-    use algo_mm_core::Side;
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
-    use serde_json::Value;
-
-    #[test]
-    fn expression_evaluates_arithmetic_functions_and_comparisons() {
-        let runtime = ValuationRuntime::from_configs(
-            &[
-                signal_config("Constant:a", "Constant", vec![("value", Value::from(2.0))]),
-                signal_config("Constant:b", "Constant", vec![("value", Value::from(3.0))]),
-                signal_config("Constant:c", "Constant", vec![("value", Value::from(-4.0))]),
-                signal_config(
-                    "Expression:math",
-                    "Expression",
-                    vec![
-                        (
-                            "expression",
-                            Value::String("min(s0 + s1 * 2, max(s2, -1), exp(0))".to_owned()),
-                        ),
-                        (
-                            "signals",
-                            Value::Array(vec![
-                                Value::String("Constant:a".to_owned()),
-                                Value::String("Constant:b".to_owned()),
-                                Value::String("Constant:c".to_owned()),
-                            ]),
-                        ),
-                    ],
-                ),
-                signal_config(
-                    "Expression:compare",
-                    "Expression",
-                    vec![
-                        (
-                            "expression",
-                            Value::String(
-                                "!(s0 == 0) + (s1 >= 3) + (s0 != s1) + (s0 != 2) + -s2".to_owned(),
-                            ),
-                        ),
-                        (
-                            "signals",
-                            Value::Array(vec![
-                                Value::String("Constant:a".to_owned()),
-                                Value::String("Constant:b".to_owned()),
-                                Value::String("Constant:c".to_owned()),
-                            ]),
-                        ),
-                    ],
-                ),
-            ],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        assert!(runtime.is_valid(&SignalId::from("Expression:math")));
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Expression:math")),
-            Some(SignalValue::Number(-1.0))
-        );
-        assert!(runtime.is_valid(&SignalId::from("Expression:compare")));
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Expression:compare")),
-            Some(SignalValue::Number(7.0))
-        );
-    }
-
-    #[test]
-    fn expression_updates_with_trade_attr_impulse_and_resets_at_end_of_packet() {
-        let mut runtime = ValuationRuntime::from_configs(
-            &[
-                signal_config(
-                    "TradeAttrImpulse:signed_quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "Expression:is_trade",
-                    "Expression",
-                    vec![
-                        ("expression", Value::String("!(s0 == 0)".to_owned())),
-                        (
-                            "signals",
-                            Value::Array(vec![Value::String(
-                                "TradeAttrImpulse:signed_quantity".to_owned(),
-                            )]),
-                        ),
-                    ],
-                ),
-            ],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        assert!(runtime.is_valid(&SignalId::from("Expression:is_trade")));
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Expression:is_trade")),
-            Some(SignalValue::Number(0.0))
-        );
-
-        let mut feed = Feed::new("EX.A");
-        runtime.apply_feed_subscriptions(&mut feed);
-        let updates = runtime.on_trade_update(&FeedTradeUpdate::new(
-            feed,
-            TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
-        ));
-
-        assert_notification(&updates, "Expression:is_trade", true, false);
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Expression:is_trade")),
-            Some(SignalValue::Number(1.0))
-        );
-
-        let updates = runtime.on_end_of_packet();
-
-        assert_notification(&updates, "Expression:is_trade", true, false);
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Expression:is_trade")),
-            Some(SignalValue::Number(0.0))
-        );
-    }
-
-    #[test]
-    fn rejects_expression_signal_with_unknown_variable_reference() {
-        let error = ValuationRuntime::from_configs(
-            &[
-                signal_config("Constant:a", "Constant", vec![("value", Value::from(2.0))]),
-                signal_config(
-                    "Expression:bad",
-                    "Expression",
-                    vec![
-                        ("expression", Value::String("s1 + 1".to_owned())),
-                        (
-                            "signals",
-                            Value::Array(vec![Value::String("Constant:a".to_owned())]),
-                        ),
-                    ],
-                ),
-            ],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error,
-            BuildError::InvalidField {
-                signal: Some(SignalId::from("Expression:bad")),
-                field: "expression".to_owned(),
-                message: "references s1, but only 1 input signals were provided".to_owned(),
-            }
-        );
-    }
-
-    #[test]
-    fn rejects_expression_signal_with_invalid_syntax() {
-        let error = ValuationRuntime::from_configs(
-            &[signal_config(
-                "Expression:bad",
-                "Expression",
-                vec![
-                    ("expression", Value::String("min()".to_owned())),
-                    ("signals", Value::Array(Vec::new())),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error,
-            BuildError::InvalidField {
-                signal: Some(SignalId::from("Expression:bad")),
-                field: "expression".to_owned(),
-                message: "min requires at least one argument".to_owned(),
-            }
-        );
-    }
-}
+#[path = "expression/tests.rs"]
+mod tests;

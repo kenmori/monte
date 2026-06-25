@@ -249,6 +249,93 @@ class TradeAttrImpulse(Signal):
 
 
 @dataclass(frozen=True)
+class TradePacketAccumulatorImpulse(Signal):
+    def __init__(self, instrument: str, attr: str) -> None:
+        if attr not in {"count", "quantity", "signed_quantity", "average_price"}:
+            raise ValueError(
+                "attr must be 'count', 'quantity', 'signed_quantity', or 'average_price'"
+            )
+        super().__init__(
+            name="TradePacketAccumulatorImpulse",
+            params={"instrument": instrument, "attr": attr},
+        )
+
+    @property
+    def instrument(self) -> str:
+        return str(self.params["instrument"])
+
+    @property
+    def attr(self) -> str:
+        return str(self.params["attr"])
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return {self.instrument}
+
+
+@dataclass(frozen=True)
+class Accumulator(Signal):
+    def __init__(
+        self,
+        input_signal: Signal | Mapping[str, Any],
+        snap_signal: Signal | Mapping[str, Any],
+        reset_signal: Signal | Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            name="Accumulator",
+            params={
+                "input_signal": input_signal,
+                "snap_signal": snap_signal,
+                "reset_signal": reset_signal,
+            },
+        )
+
+    @property
+    def input_signal(self) -> Signal | Mapping[str, Any]:
+        return self.params["input_signal"]
+
+    @property
+    def snap_signal(self) -> Signal | Mapping[str, Any]:
+        return self.params["snap_signal"]
+
+    @property
+    def reset_signal(self) -> Signal | Mapping[str, Any] | None:
+        return self.params["reset_signal"]
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return _find_instruments(self.params)
+
+
+@dataclass(frozen=True)
+class Hold(Signal):
+    def __init__(
+        self,
+        input_signal: Signal | Mapping[str, Any],
+        update_signal: Signal | Mapping[str, Any],
+    ) -> None:
+        super().__init__(
+            name="Hold",
+            params={
+                "input_signal": input_signal,
+                "update_signal": update_signal,
+            },
+        )
+
+    @property
+    def input_signal(self) -> Signal | Mapping[str, Any]:
+        return self.params["input_signal"]
+
+    @property
+    def update_signal(self) -> Signal | Mapping[str, Any]:
+        return self.params["update_signal"]
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return _find_instruments(self.params)
+
+
+@dataclass(frozen=True)
 class MarketDataCounter(Signal):
     def __init__(self, instrument: str, mode: str) -> None:
         if mode not in {"packets", "updates"}:

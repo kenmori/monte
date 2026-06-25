@@ -11,16 +11,6 @@ simulation, strategy logic, and post-trade analysis.
   - Compare the operational simplicity, storage size, and replay speed against
     plausible alternatives.
 
-## Research Targets
-
-- [ ] Implement Lookaheads.
-  - Every time an event fires, create a `LookaheadInstance`.
-  - The instance waits until a condition is satisfied, such as one second
-    elapsing or a trade occurring.
-  - Once the condition is satisfied, it snapshots the value of a `Signal`.
-  - This should let us build targets much more efficiently than the current
-    `np.searchsorted`-based workflow.
-
 ## Simulation
 
 - [ ] Implement a basic simulator for an order-based exchange.
@@ -45,7 +35,6 @@ simulation, strategy logic, and post-trade analysis.
 
 ## Signals And Strategy
 
-- [ ] Implement more missing building block signals, such as `Hold()`.
 - [ ] Implement an actual strategy for quoting on Kuru.
 - [ ] Actually run a strategy in the live config.
   - Decide how many live feed publishers are needed.

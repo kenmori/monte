@@ -11,10 +11,11 @@ Important top-level config families:
 
 - `BotConfig`: binds strategy, venue, and post-trade settings.
 - `StrategyConfig`: actors, signals, feeds, position, and PnL monitor settings.
-- `DataCaptureConfig`: SignalDump signals, samplers, capture signals, time
-  range, and output settings.
+- `DataCaptureConfig`: SignalDump signals, samplers, lookaheads, capture
+  signals, time range, and output settings.
 - `SamplerConfig`: sampler JSON entries.
 - `SignalConfig`: signal JSON entries.
+- `LookaheadConfig`: future snapshot entries used by SignalDump.
 
 Python helpers generate JSON for these Rust configs:
 
@@ -23,4 +24,4 @@ Python helpers generate JSON for these Rust configs:
 - strategy helper modules under `src/`
 
 For behavior-level meaning, see
-[System Behavior Reference](system-behavior.md).
+[Strategy Logic](../strategy-logic/system-behavior.md).

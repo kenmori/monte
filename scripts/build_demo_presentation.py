@@ -146,7 +146,7 @@ LIVE_SNIPPET = """# Research path and live path both consume the Strategy JSON.
 strategy_json = strategy.to_json()
 
 # Validate or assemble locally before deployment.
-cargo run -q -p algo-mm-bot --bin algo_mm_bot -- \\
+cargo run -q -p algo-mm-runtime --bin algo_mm_bot -- \\
   --config strategy.json --dry-run
 
 # Production target:
@@ -298,7 +298,7 @@ SLIDES = [
         <p class="lede">The same Strategy JSON, Signal graph, and Actor path used in replay is the production path. Simulation helps choose Actor parameters before capital is live.</p>
         <div class="roadmap">
           <div><span>1</span><b>Simulate</b><p>Use replay and exchange-simulator assumptions to tune size, edge, skew, and risk limits.</p></div>
-          <div><span>2</span><b>Validate</b><p>Assemble the bot config, verify Signal dependencies, feeds, Actors, venue, and post-trade sink.</p></div>
+          <div><span>2</span><b>Validate</b><p>Assemble the runtime config, verify Signal dependencies, feeds, Actors, venue, and post-trade sink.</p></div>
           <div><span>3</span><b>Run Live</b><p>Market data enters the same engine, Signals update the same way, Actors emit the same intents.</p></div>
         </div>
         <pre><code>{html.escape(LIVE_SNIPPET)}</code></pre>

@@ -6,7 +6,7 @@ Status: mixed current implementation and target architecture.
 
 This document describes the target Rust architecture for running Strategies and
 DataCapture jobs defined by the JSON formats described in
-[System Behavior](../reference/system-behavior.md).
+[Strategy Logic](../strategy-logic/system-behavior.md).
 
 The Rust system is the execution and validation layer. The Python library is a convenience layer for generating JSON specs; Rust must not rely on Python objects or Python-side validation being correct.
 
@@ -40,7 +40,7 @@ crates/
   config/
   execution/
   feed/
-  historical_data/
+  market_data/
   kuru/
   post_trade/
   strategy/
@@ -48,14 +48,15 @@ crates/
 
 current binaries:
   crates/bot/src/bin/algo_mm_bot.rs
-  crates/historical_data/src/bin/kuru_historical_market_data_writer.rs
-  crates/historical_data/src/bin/coinbase_market_data_writer.rs
-  crates/historical_data/src/bin/hyperliquid_market_data_writer.rs
-  crates/historical_data/src/bin/signal_dump.rs
-  crates/historical_data/src/bin/feed_replay.rs
+  crates/market_data/src/bin/kuru_historical_market_data_writer.rs
+  crates/market_data/src/bin/coinbase_market_data_writer.rs
+  crates/market_data/src/bin/hyperliquid_market_data_writer.rs
+  crates/market_data/src/bin/lighter_market_data_writer.rs
+  crates/market_data/src/bin/signal_dump.rs
+  crates/market_data/src/bin/feed_replay.rs
 ```
 
-Future publisher or dedicated data-capture processes may move into separate crates or binaries, but the current shipped implementation keeps normalized file writers, SignalDump, and replay inspection in `historical_data`.
+Future publisher or dedicated data-capture processes may move into separate crates or binaries, but the current shipped implementation keeps normalized file writers, SignalDump, and replay inspection in `market_data`.
 
 ### `core`
 
@@ -209,7 +210,7 @@ Responsibilities:
 - Provide the `algo_mm_bot` CLI for config validation and dry-run assembly until live Kuru transport is implemented.
 - Keep process setup separate from Strategy logic and Kuru transport implementation.
 
-### `historical_data`
+### `market_data`
 
 Normalized market-data persistence, historical backpopulation, replay inspection, and SignalDump runtime.
 
@@ -220,7 +221,8 @@ Responsibilities:
 - Capture live Coinbase and Hyperliquid websocket data into normalized files.
 - Read normalized files for SignalDump and feed replay.
 - Run the same Feed and Signal graph used by Strategy runtime for SignalDump.
-- Instantiate `BookSampler`, `TradeSampler`, and `ClockSampler` from DataCapture JSON.
+- Instantiate `BookSampler`, `TradeSampler`, `ClockSampler`,
+  `EOPSignalSampler`, and `ImpulseSampler` from DataCapture JSON.
 - Write CSV SignalDump rows when any sampler fires.
 - Keep exchange-specific Avro schemas, configs, and file readers out of Strategy and Valuation crates.
 
@@ -241,7 +243,7 @@ The target system has separate live strategy, market-data publisher, historical 
 
 - `algo_mm_bot` validates bot configs and assembles the live Kuru runner in dry-run mode.
 - `kuru_historical_market_data_writer` backpopulates Kuru normalized files from Monad logs.
-- `coinbase_market_data_writer` and `hyperliquid_market_data_writer` capture live websocket market data into normalized files.
+- `coinbase_market_data_writer`, `hyperliquid_market_data_writer`, and `lighter_market_data_writer` capture live websocket market data into normalized files.
 - `signal_dump` runs DataCapture JSON over normalized files and writes CSV output.
 - `feed_replay` prints replayed feed state for inspection.
 
@@ -308,6 +310,9 @@ MarketDataEngine propagates Signal changes
 DataCapture terminal subscriber receives MarketDataEngineCycle after Signals
 Run Samplers subscribed to the changed Feed
 If any Sampler fires, write one row of Signal values
+If configured, enqueue LookaheadInstances for that row
+As later packets or clock boundaries satisfy lookahead conditions, fill future
+snapshot columns on the original row
 ```
 
 SignalDump does not instantiate Strategies, Actors, execution venues, or PnL monitors. The current implementation writes CSV output only; HDF5 or another columnar production output remains planned.
@@ -434,7 +439,7 @@ The current Rust code shares market-data processing through `MarketDataEngine`.
 - It owns persistent `Feed` objects keyed by `InstrumentId`; those feeds are constructed at startup from the explicit feed list.
 - It owns `ValuationRuntime`.
 - It applies book snapshots, book level updates, and trade updates to the relevant Feed.
-- It emits a `MarketDataEngineCycle` per update containing the changed Feed view and ordered Signal notifications. After all updates in the packet have been applied, the consumer calls `on_end_of_packet` exactly once to flush any deferred Signal notifications.
+- It emits a `MarketDataEngineCycle` per update containing the changed Feed view and ordered Signal notifications. Packet-tail callback ordering is described in [Packet Lifecycle](../concepts/packet-lifecycle.md).
 
 Historical packet production sits outside `MarketDataEngine`:
 
@@ -475,72 +480,22 @@ Strategy and Actor dispatch is implemented by `StrategyEngine` and `StrategyRunt
 
 SignalDump/DataCapture dispatch is implemented as a terminal subscriber:
 
-- Samplers subscribe to Feed book/trade cycles.
+- Book and trade samplers subscribe to Feed cycles; impulse samplers inspect
+  Signal notifications emitted by those cycles.
 - The DataCapture process depends on the configured Signal IDs.
-- The DataCapture process runs after `ValuationRuntime` has completed the topological Signal walk for the packet.
-- If any Sampler fires for the packet, the DataCapture process snapshots its Signal dependencies and writes a row.
+- Book, trade, and impulse sampler rows are written after `ValuationRuntime` has completed the topological Signal walk for every update in the market-data packet.
+- End-of-packet sampler rows are written after pre-reset end-of-packet Signals have run and before after-packet impulse cleanup.
+- If any Sampler fires for the packet phase, the DataCapture process snapshots its Signal dependencies and writes a row.
 
-The target `Actor` trait includes future order-event callbacks. The currently implemented `Actor` trait only has `id`, `on_signal_update`, and `on_signal_valid_update`.
+The implemented `Actor` trait has callbacks for normal Signal updates,
+pre-reset end-of-packet Signal changes, and order events.
 
-### Current Book Update Lifecycle
+### Packet Lifecycle
 
-For a book update, the current code runs the following sequence:
-
-1. A live reader/adapter or `HistoricalReplayRun` emits a normalized `MarketDataPacket` whose updates include `MarketDataUpdate::BookUpdate`s for one timestamp.
-2. `MarketDataEngine::on_packet` walks every update in the packet, dispatching each book update through the per-update path below.
-3. `MarketDataEngine` looks up the startup-constructed persistent `Feed` for that instrument. A packet for an undeclared feed is an error.
-4. The `Feed` applies the update to its `BuyBook` or `SellBook`.
-5. The `Feed` remains queryable after the update; its books are not just event payloads.
-6. `MarketDataEngine` clones the updated `Feed` into a `FeedBookUpdate` and passes it to `ValuationRuntime::on_book_update`.
-7. `ValuationRuntime` creates empty value-dirty and validity-dirty sets for this event.
-8. Feed callback phase: `ValuationRuntime` walks the Feed's subscribed Signals in topological order.
-9. Before each Signal callback, `ValuationRuntime` builds a fresh read-only `SignalContext` from current Signal values and validity flags.
-10. The Signal receives `on_book_update`.
-11. If the Signal returns `value_changed`, its Signal ID is inserted into the value-dirty set.
-12. If the Signal returns `validity_changed`, its Signal ID is inserted into the validity-dirty set.
-13. If either dirty bit changed, a `SignalNotification` is appended in callback order.
-14. Signal dependency phase: `ValuationRuntime` walks every Signal in topological order exactly once.
-15. For each Signal, it checks whether any dependency ID is currently in the value-dirty set.
-16. For each Signal, it separately checks whether any dependency ID is currently in the validity-dirty set.
-17. If a dependency value is dirty, the Signal receives `on_signal_update` with a fresh `SignalContext`.
-18. Any value or validity mutation from `on_signal_update` is recorded immediately in the dirty sets and notification list.
-19. If a dependency validity is dirty, the same Signal then receives `on_signal_valid_update` with a fresh `SignalContext`.
-20. Any value or validity mutation from `on_signal_valid_update` is recorded immediately in the dirty sets and notification list.
-21. Because dirty bits are updated immediately, downstream Signals later in the same topological walk can be triggered by mutations that happened earlier in the same walk.
-22. `MarketDataEngine` returns a `MarketDataEngineCycle` to the mode-specific terminal subscriber.
-
-For Strategy live or historical mode, `StrategyEngine` consumes the cycle:
-
-1. `StrategyEngine` snapshots all Signal values after valuation has finished.
-2. `StrategyEngine` marks Strategy PnL using the configured PnL valuation Signal.
-3. If the PnL mark changes the Strategy mode, `mode_changed` is set for this cycle.
-4. `StrategyEngine` syncs Actor resting-order views from `OrderManager`.
-5. `StrategyRuntime::collect_actor_intents_from_updates` builds value-changed and validity-changed sets from the returned `SignalNotification`s.
-6. `StrategyRuntime` walks Actor slots in configured order.
-7. An Actor is skipped if its instrument has no current aggregate book or its valuation Signal has no current snapshot.
-8. For each eligible Actor, `StrategyRuntime` builds an `ActorContext` containing Strategy state, the Actor's fair value snapshot, the current aggregate book, tick size, and known resting orders.
-9. If `mode_changed` is true or the Actor's valuation Signal is value-dirty, the Actor receives `on_signal_update`.
-10. If the Actor's valuation Signal is validity-dirty, the Actor then receives `on_signal_valid_update`.
-11. Actor intents are globally gated by Strategy mode and short-exposure limits.
-12. Accepted `OrderIntent`s are passed to `OrderManager`.
-13. `OrderManager` creates or updates live-order state and returns venue-facing `OrderRequest`s.
-14. `StrategyEngine` builds action records for the generated `OrderRequest`s.
-15. `StrategyEngine` syncs Actor resting-order views from `OrderManager` again so pending submits and pending cancels are visible on the next decision cycle.
-
-For SignalDump mode, the DataCapture process consumes the cycle:
-
-1. Each Sampler subscribed to the changed Feed receives the cycle.
-2. If no Sampler fires, no row is written.
-3. If any Sampler fires, DataCapture snapshots its configured Signal dependencies after the Signal graph has settled for the packet.
-4. The writer records one row.
-
-The value and validity callback ordering is local to each Signal or Actor. If both dependency value and dependency validity changed, `on_signal_update` is delivered first, then `on_signal_valid_update`, before the runtime moves to the next node in that layer.
-
-### Current Trade Update Lifecycle
-
-Trade updates use the same `MarketDataEngine` and terminal-subscriber dispatch path, with one difference: `MarketDataEngine::on_trade_update` does not mutate book state. It passes the current persistent `Feed` plus the `TradeUpdate` into `ValuationRuntime::on_trade_update`.
-
-This means a trade update can change Signals that listen to trades, and Actors or DataCapture can react to resulting Signal notifications, while book-reading subscribers still see the most recent persistent book state for their instrument.
+Callback ordering for market updates, end-of-packet observation, and
+after-packet cleanup is documented in
+[Packet Lifecycle](../concepts/packet-lifecycle.md). That page is the canonical
+runtime reference for where Signals, Actors, and DataCapture are called.
 
 ### Current Order Event Lifecycle
 
@@ -694,9 +649,17 @@ Samplers decide when to write a row:
 
 - `BookSampler` fires on book updates for an instrument. With `bbo_price_only = true`, it fires only when the best bid or ask price changes. With `bbo_price_only = false` and `bbo_quantity_only = true`, it fires when the best bid or ask price or quantity changes. With both flags false, it fires on any book update.
 - `TradeSampler` fires on trades for an instrument, optionally filtered by `min_quantity`.
-- `ClockSampler` fires on the first market-data packet observed in each absolute `interval_ms` bucket; it does not synthesize rows when no packet arrives.
+- `ClockSampler` fires at absolute `interval_ms` clock boundaries strictly after the capture start and before the capture end. SignalDump emits a clock row even when no market-data packet arrives at that timestamp.
+- `ImpulseSampler` fires during market-data update processing when its configured `input_signal` emits a value or validity notification. It is useful for impulse-style Signals such as `TradeAttrImpulse`, but the config only requires that `input_signal` is a valid Signal id.
 
-Samplers are Feed subscribers. The DataCapture process is a terminal subscriber that depends on the configured Signals and receives the `MarketDataEngineCycle` after the Signal graph has completed its topological walk. This keeps DataCapture at the end of the update order: it sees the final Signal values for the packet, not intermediate values from the Feed callback phase.
+The DataCapture process is a terminal subscriber that depends on the configured
+Signals. `BookSampler` and `TradeSampler` react to Feed cycles, while
+`ImpulseSampler` reacts to Signal notifications emitted by those cycles. Those
+rows are written after the Signal graph has completed its topological walk for
+every update in the packet, so they see packet-final update values rather than
+intermediate feed-callback values. `EOPSignalSampler` rows are written after the
+pre-reset end-of-packet phase and before after-packet impulse cleanup, so they
+can see packet-final impulse values and Signals derived from those impulses.
 
 When any sampler fires, the writer records:
 
@@ -711,7 +674,8 @@ Example Signals include:
 - `BookField` Signals expose `price` or `quantity` for a zero-indexed bid or ask book level.
 - `BlockchainAttr` Signals expose Kuru blockchain metadata such as `BlockNumber`, `TransactionIndex`, and `LogIndex` for an instrument.
 - `TradeAttrImpulse` Signals expose the most recent trade event's `side`, `price`, `quantity`, or `signed_quantity` for an instrument. The signal updates on trade packets and acts as an impulse-style value for samplers that fire on trades.
-- `MarketDataCounter` Signals expose cumulative integer packet or update counts for an instrument. `mode = "packets"` increments once per packet containing a subscribed book/trade callback, while `mode = "updates"` increments on every subscribed callback.
+- `TradePacketAccumulatorImpulse` Signals aggregate trade attributes within one market-data packet and reset during after-packet cleanup.
+- `MarketDataCounter` Signals expose cumulative integer packet or update counts for an instrument. `mode = "packets"` increments once per packet containing a subscribed source book/trade callback, while `mode = "updates"` increments on every subscribed source callback. Synthetic book callbacks are ignored.
 
 Current SignalDump output:
 

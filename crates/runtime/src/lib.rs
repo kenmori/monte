@@ -1,0 +1,644 @@
+use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_core::{InstrumentId, SignalId};
+use algo_mm_feed::Feed;
+use algo_mm_post_trade::{JsonlPostTradeWriter, PostTradeSink};
+use algo_mm_strategy::{
+    RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError, StrategyEngineCycle,
+    StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
+};
+use algo_mm_valuation::SignalRegistry;
+use algo_mm_venues::kuru::{
+    KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest, KuruDepthUpdate,
+    KuruExecutionClient, KuruExecutionVenue, KuruMarket, KuruMarketDataClient,
+    KuruMarketDataClientError, KuruMarketDataError, KuruOrderBookTradeEvent, KuruTradeSideMode,
+    KuruTradeStreamUpdate, KuruVenueOptions,
+};
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufWriter};
+use std::path::Path;
+
+pub type RuntimeJsonlPostTradeSink = JsonlPostTradeWriter<BufWriter<File>>;
+
+#[derive(Debug)]
+pub enum RuntimeBuildError {
+    Config(ConfigError),
+    Strategy(StrategyEngineBuildError),
+    Io(io::Error),
+    MissingField(&'static str),
+    UnsupportedVenue(String),
+}
+
+#[derive(Debug)]
+pub enum KuruRuntimeError<SinkError> {
+    MarketData(KuruMarketDataError),
+    MarketDataClient(KuruMarketDataClientError),
+    Runner(StrategyRunnerError<SinkError>),
+}
+
+impl<SinkError> From<KuruMarketDataError> for KuruRuntimeError<SinkError> {
+    fn from(error: KuruMarketDataError) -> Self {
+        Self::MarketData(error)
+    }
+}
+
+impl<SinkError> From<StrategyRunnerError<SinkError>> for KuruRuntimeError<SinkError> {
+    fn from(error: StrategyRunnerError<SinkError>) -> Self {
+        Self::Runner(error)
+    }
+}
+
+impl<SinkError> From<KuruMarketDataClientError> for KuruRuntimeError<SinkError> {
+    fn from(error: KuruMarketDataClientError) -> Self {
+        Self::MarketDataClient(error)
+    }
+}
+
+pub struct KuruRuntime<C, S> {
+    pub runner: StrategyRunner<KuruExecutionVenue<C>, S>,
+    pub feed: Feed,
+    pub trade_side_mode: KuruTradeSideMode,
+}
+
+impl<C, S> KuruRuntime<C, S>
+where
+    C: KuruExecutionClient,
+    S: PostTradeSink,
+{
+    pub fn new(
+        runner: StrategyRunner<KuruExecutionVenue<C>, S>,
+        instrument: impl Into<InstrumentId>,
+        trade_side_mode: KuruTradeSideMode,
+    ) -> Self {
+        Self {
+            runner,
+            feed: Feed::new(instrument),
+            trade_side_mode,
+        }
+    }
+
+    pub fn from_config(
+        config: &RuntimeConfig,
+        client: C,
+        sink: S,
+        signal_registry: &SignalRegistry,
+        trade_side_mode: KuruTradeSideMode,
+    ) -> Result<Self, RuntimeBuildError> {
+        let instrument = config
+            .venue
+            .instrument()
+            .cloned()
+            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
+        let runner = build_kuru_runner(config, client, sink, signal_registry)?;
+        Ok(Self::new(runner, instrument, trade_side_mode))
+    }
+
+    pub fn market(&self) -> &KuruMarket {
+        self.runner.venue.market()
+    }
+
+    pub fn on_depth_snapshot(
+        &mut self,
+        snapshot: &KuruDepthSnapshot,
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
+        let market = self.market().clone();
+        let updates = snapshot.apply_to_feed(&market, &mut self.feed)?;
+        self.apply_book_updates(updates)
+    }
+
+    pub fn load_depth_snapshot<M>(
+        &mut self,
+        market_data: &M,
+        limit: u16,
+        state: KuruBookState,
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>>
+    where
+        M: KuruMarketDataClient,
+    {
+        let request = KuruDepthSnapshotRequest::for_market(self.market())
+            .with_limit(limit)?
+            .with_state(state);
+        let snapshot = market_data.depth_snapshot(&request)?;
+        self.on_depth_snapshot(&snapshot)
+    }
+
+    pub fn on_depth_update(
+        &mut self,
+        update: &KuruDepthUpdate,
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
+        let market = self.market().clone();
+        let updates = update.apply_to_feed(&market, &mut self.feed)?;
+        self.apply_book_updates(updates)
+    }
+
+    pub fn on_trade_event(
+        &mut self,
+        event: &KuruOrderBookTradeEvent,
+    ) -> Result<StrategyEngineCycle, KuruRuntimeError<S::Error>> {
+        let instrument = self.market().instrument.clone();
+        let update = event.to_trade_update(self.trade_side_mode)?;
+        Ok(self.runner.on_trade_update(instrument, update)?)
+    }
+
+    pub fn on_trade_stream_update(
+        &mut self,
+        update: &KuruTradeStreamUpdate,
+    ) -> Result<StrategyEngineCycle, KuruRuntimeError<S::Error>> {
+        let market = self.market().clone();
+        let update = update.to_trade_update_for_market(&market, self.trade_side_mode)?;
+        Ok(self.runner.on_trade_update(market.instrument, update)?)
+    }
+
+    pub fn poll_venue(
+        &mut self,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, KuruRuntimeError<S::Error>> {
+        Ok(self.runner.poll_venue()?)
+    }
+
+    fn apply_book_updates(
+        &mut self,
+        updates: Vec<algo_mm_feed::BookUpdate>,
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
+        let instrument = self.market().instrument.clone();
+        let mut cycles = Vec::with_capacity(updates.len());
+        for update in updates {
+            cycles.push(self.runner.on_book_update(instrument.clone(), update)?);
+        }
+        Ok(cycles)
+    }
+}
+
+impl fmt::Display for RuntimeBuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Config(error) => error.fmt(f),
+            Self::Strategy(error) => write!(f, "{error:?}"),
+            Self::Io(error) => error.fmt(f),
+            Self::MissingField(field) => write!(f, "missing runtime config field {field}"),
+            Self::UnsupportedVenue(venue_type) => write!(f, "unsupported venue type {venue_type}"),
+        }
+    }
+}
+
+impl std::error::Error for RuntimeBuildError {}
+
+impl From<ConfigError> for RuntimeBuildError {
+    fn from(error: ConfigError) -> Self {
+        Self::Config(error)
+    }
+}
+
+impl From<StrategyEngineBuildError> for RuntimeBuildError {
+    fn from(error: StrategyEngineBuildError) -> Self {
+        Self::Strategy(error)
+    }
+}
+
+impl From<io::Error> for RuntimeBuildError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+pub fn build_runtime_options(
+    config: &RuntimeConfig,
+) -> Result<RuntimeBuildOptions, RuntimeBuildError> {
+    let strategy_id = config
+        .strategy_id
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("strategy_id"))?;
+    let default_tick_size = config
+        .default_tick_size
+        .ok_or(RuntimeBuildError::MissingField("default_tick_size"))?;
+
+    let mut options = RuntimeBuildOptions::new(default_tick_size).with_strategy_id(strategy_id);
+    if let Some(pnl_valuation) = &config.pnl_valuation {
+        options = options.with_pnl_valuation(pnl_valuation.clone());
+    }
+    Ok(options)
+}
+
+pub fn build_kuru_market(venue: &VenueConfig) -> Result<KuruMarket, RuntimeBuildError> {
+    let venue = ensure_kuru_venue(venue)?;
+    Ok(KuruMarket::with_symbol(
+        venue
+            .instrument
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?,
+        venue
+            .market_address
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.market_address"))?,
+        venue
+            .symbol
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.symbol"))?,
+    ))
+}
+
+pub fn build_kuru_options(venue: &VenueConfig) -> Result<KuruVenueOptions, RuntimeBuildError> {
+    let venue = ensure_kuru_venue(venue)?;
+    let defaults = KuruVenueOptions::default();
+    Ok(KuruVenueOptions {
+        limit_post_only: venue.limit_post_only.unwrap_or(defaults.limit_post_only),
+        ioc_fill_or_kill: venue.ioc_fill_or_kill.unwrap_or(defaults.ioc_fill_or_kill),
+        ioc_use_margin: venue.ioc_use_margin.unwrap_or(defaults.ioc_use_margin),
+    })
+}
+
+pub fn build_strategy_engine(
+    config: &RuntimeConfig,
+    signal_registry: &SignalRegistry,
+) -> Result<StrategyEngine, RuntimeBuildError> {
+    config.validate()?;
+    let options = build_runtime_options(config)?;
+    Ok(StrategyEngine::from_config(
+        &config.strategy,
+        &options,
+        signal_registry,
+    )?)
+}
+
+pub fn build_kuru_runner<C, S>(
+    config: &RuntimeConfig,
+    client: C,
+    sink: S,
+    signal_registry: &SignalRegistry,
+) -> Result<StrategyRunner<KuruExecutionVenue<C>, S>, RuntimeBuildError>
+where
+    C: KuruExecutionClient,
+    S: PostTradeSink,
+{
+    let engine = build_strategy_engine(config, signal_registry)?;
+    let market = build_kuru_market(&config.venue)?;
+    let options = build_kuru_options(&config.venue)?;
+    let venue = KuruExecutionVenue::with_options(client, market, options);
+    Ok(StrategyRunner::new(engine, venue, sink))
+}
+
+pub fn open_post_trade_sink(
+    config: &RuntimeConfig,
+) -> Result<RuntimeJsonlPostTradeSink, RuntimeBuildError> {
+    let path = config
+        .post_trade
+        .as_ref()
+        .ok_or(RuntimeBuildError::MissingField("post_trade"))?
+        .jsonl_path
+        .as_ref()
+        .ok_or(RuntimeBuildError::MissingField("post_trade.jsonl_path"))?;
+    open_jsonl_post_trade_sink(path)
+}
+
+pub fn open_jsonl_post_trade_sink(
+    path: impl AsRef<Path>,
+) -> Result<RuntimeJsonlPostTradeSink, RuntimeBuildError> {
+    let path = path.as_ref();
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    Ok(JsonlPostTradeWriter::new(BufWriter::new(file)))
+}
+
+fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBuildError> {
+    match venue {
+        VenueConfig::Kuru(config) => Ok(config),
+    }
+}
+
+pub fn configured_pnl_valuation(config: &RuntimeConfig) -> Option<&SignalId> {
+    config.pnl_valuation.as_ref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use algo_mm_core::{ClientOrderId, VenueOrderId};
+    use algo_mm_post_trade::InMemoryPostTradeSink;
+    use algo_mm_venues::kuru::{
+        KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
+        KuruOrderEvent,
+    };
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum KuruCall {
+        SubmitLimit(KuruLimitOrderRequest),
+        SubmitIoc(KuruIocOrderRequest),
+        Cancel(KuruCancelOrderRequest),
+    }
+
+    #[derive(Default)]
+    struct FakeKuruClient {
+        calls: Vec<KuruCall>,
+        events: VecDeque<KuruOrderEvent>,
+    }
+
+    impl KuruExecutionClient for FakeKuruClient {
+        fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::SubmitLimit(request));
+            Ok(())
+        }
+
+        fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::SubmitIoc(request));
+            Ok(())
+        }
+
+        fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::Cancel(request));
+            Ok(())
+        }
+
+        fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
+            self.events.drain(..).collect()
+        }
+    }
+
+    struct FakeMarketDataClient {
+        requests: RefCell<Vec<KuruDepthSnapshotRequest>>,
+        snapshot: KuruDepthSnapshot,
+    }
+
+    impl FakeMarketDataClient {
+        fn new(snapshot: KuruDepthSnapshot) -> Self {
+            Self {
+                requests: RefCell::new(Vec::new()),
+                snapshot,
+            }
+        }
+    }
+
+    impl KuruMarketDataClient for FakeMarketDataClient {
+        fn depth_snapshot(
+            &self,
+            request: &KuruDepthSnapshotRequest,
+        ) -> Result<KuruDepthSnapshot, KuruMarketDataClientError> {
+            self.requests.borrow_mut().push(request.clone());
+            Ok(self.snapshot.clone())
+        }
+    }
+
+    #[test]
+    fn builds_runtime_options_from_runtime_config() {
+        let config = valid_config();
+
+        let options = build_runtime_options(&config).unwrap();
+
+        assert_eq!(options.strategy_id.as_str(), "Strategy:test");
+        assert_eq!(options.default_tick_size, 0.01);
+        assert_eq!(
+            options.pnl_valuation,
+            Some(SignalId::from("LinearCombination:fair"))
+        );
+    }
+
+    #[test]
+    fn builds_kuru_market_and_options_from_venue_config() {
+        let config = valid_config();
+
+        let market = build_kuru_market(&config.venue).unwrap();
+        let options = build_kuru_options(&config.venue).unwrap();
+
+        assert_eq!(market.instrument.as_str(), "KURU.MONUSDC");
+        assert_eq!(market.market_address, "0xmarket");
+        assert_eq!(market.symbol, "MON_USDC");
+        assert!(options.limit_post_only);
+        assert!(!options.ioc_fill_or_kill);
+        assert!(options.ioc_use_margin);
+    }
+
+    #[test]
+    fn builds_runner_with_kuru_venue_and_strategy_engine() {
+        let config = valid_config();
+
+        let runner = build_kuru_runner(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            runner.engine.order_manager.strategy_id().as_str(),
+            "Strategy:test"
+        );
+        assert_eq!(runner.venue.market().symbol, "MON_USDC");
+        assert!(runner.venue.options().ioc_use_margin);
+    }
+
+    #[test]
+    fn opens_configured_post_trade_jsonl_sink_and_creates_parent_dirs() {
+        let mut config = valid_config();
+        let path = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("test-output")
+            .join(format!("post-trade-sink-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        config.post_trade.as_mut().unwrap().jsonl_path = Some(path.to_string_lossy().to_string());
+
+        let sink = open_post_trade_sink(&config).unwrap();
+        drop(sink);
+
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn runner_routes_polled_kuru_events_into_strategy_engine() {
+        let config = valid_config();
+        let mut client = FakeKuruClient::default();
+        client.events.push_back(KuruOrderEvent::Accepted {
+            timestamp: 101,
+            client_order_id: ClientOrderId::from("Strategy:test|Quoter:q1|buy|1"),
+            venue_order_id: VenueOrderId::from("11560335"),
+        });
+        let mut runner = build_kuru_runner(
+            &config,
+            client,
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        let cycles = runner.poll_venue().unwrap_err();
+
+        assert!(matches!(
+            cycles,
+            algo_mm_strategy::StrategyRunnerError::Strategy(_)
+        ));
+    }
+
+    #[test]
+    fn kuru_runtime_routes_depth_snapshot_to_strategy_and_venue_orders() {
+        let config = valid_config();
+        let mut bot = KuruRuntime::from_config(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            KuruTradeSideMode::Taker,
+        )
+        .unwrap();
+        let snapshot = KuruDepthSnapshot {
+            last_update_id: 1,
+            event_time_ms: 1_711_000_000_000,
+            block_time_s: 1_711_000_000,
+            bids: vec![("99.0".to_owned(), "10.0".to_owned())],
+            asks: vec![("101.0".to_owned(), "11.0".to_owned())],
+        };
+
+        let cycles = bot.on_depth_snapshot(&snapshot).unwrap();
+
+        assert_eq!(cycles.len(), 2);
+        assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
+        assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
+        assert_eq!(bot.runner.venue.client().calls.len(), 2);
+        assert!(matches!(
+            bot.runner.venue.client().calls[0],
+            KuruCall::SubmitLimit(_)
+        ));
+        assert!(matches!(
+            bot.runner.venue.client().calls[1],
+            KuruCall::SubmitLimit(_)
+        ));
+    }
+
+    #[test]
+    fn kuru_runtime_loads_initial_snapshot_from_market_data_client() {
+        let config = valid_config();
+        let mut bot = KuruRuntime::from_config(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            KuruTradeSideMode::Taker,
+        )
+        .unwrap();
+        let market_data = FakeMarketDataClient::new(depth_snapshot());
+
+        let cycles = bot
+            .load_depth_snapshot(&market_data, 500, KuruBookState::Finalized)
+            .unwrap();
+
+        assert_eq!(
+            market_data.requests.borrow().as_slice(),
+            &[KuruDepthSnapshotRequest::new("MON_USDC")
+                .with_limit(500)
+                .unwrap()
+                .with_state(KuruBookState::Finalized)]
+        );
+        assert_eq!(cycles.len(), 2);
+        assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
+        assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
+    }
+
+    #[test]
+    fn kuru_runtime_routes_websocket_trade_updates() {
+        let config = valid_config();
+        let mut bot = KuruRuntime::from_config(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            KuruTradeSideMode::Taker,
+        )
+        .unwrap();
+
+        let cycle = bot
+            .on_trade_stream_update(&KuruTradeStreamUpdate {
+                event_type: "trade".to_owned(),
+                event_time_ms: 1_711_000_000_000,
+                block_time_s: 1_711_000_000,
+                symbol: "MON_USDC".to_owned(),
+                trade_id: "123456".to_owned(),
+                price: "100.50".to_owned(),
+                quantity: "10.5".to_owned(),
+                block_number: 54_467_392,
+                buyer_is_maker: false,
+                ignored: true,
+            })
+            .unwrap();
+
+        assert!(cycle.order_requests.is_empty());
+    }
+
+    fn valid_config() -> RuntimeConfig {
+        RuntimeConfig::from_json(
+            r#"
+            {
+              "strategy_id": "Strategy:test",
+              "default_tick_size": 0.01,
+              "pnl_valuation": "LinearCombination:fair",
+              "venue": {
+                "type": "Kuru",
+                "instrument": "KURU.MONUSDC",
+                "market_address": "0xmarket",
+                "symbol": "MON_USDC",
+                "limit_post_only": true,
+                "ioc_fill_or_kill": false,
+                "ioc_use_margin": true
+              },
+              "strategy": {
+                "actors": [
+                  {
+                    "id": "Quoter:q1",
+                    "type": "Quoter",
+                    "valuation": "LinearCombination:fair",
+                    "instrument": "KURU.MONUSDC",
+                    "quantity": 1000,
+                    "max_position": 100000,
+                    "baseline_edge_bps": 2,
+                    "prop_skew_entry": 0.5,
+                    "prop_skew_exit": 0.25,
+                    "prop_maintain": 0.3
+                  }
+                ],
+                "signals": [
+                  {
+                    "id": "Midpoint:spot",
+                    "type": "Midpoint",
+                    "instrument": "KURU.MONUSDC"
+                  },
+                  {
+                    "id": "LinearCombination:fair",
+                    "type": "LinearCombination",
+                    "weights": [1.0],
+                    "signals": ["Midpoint:spot"]
+                  }
+                ],
+                "feeds": [
+                  {
+                    "instrument": "KURU.MONUSDC"
+                  }
+                ],
+                "pnl_monitor_params": {
+                  "drawdown_reduce": 500,
+                  "drawdown_shutdown": 1500
+                },
+                "starting_position": 0,
+                "max_short_position": 500000
+              },
+              "post_trade": {
+                "jsonl_path": "logs/post_trade.jsonl"
+              }
+            }
+            "#,
+        )
+        .unwrap()
+    }
+
+    fn depth_snapshot() -> KuruDepthSnapshot {
+        KuruDepthSnapshot {
+            last_update_id: 1,
+            event_time_ms: 1_711_000_000_000,
+            block_time_s: 1_711_000_000,
+            bids: vec![("99.0".to_owned(), "10.0".to_owned())],
+            asks: vec![("101.0".to_owned(), "11.0".to_owned())],
+        }
+    }
+}

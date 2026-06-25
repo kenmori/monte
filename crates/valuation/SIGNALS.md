@@ -28,13 +28,13 @@ the hash and when serializing the Rust config.
 | --- | --- | --- | --- |
 | `BookField` | `instrument`, `side`, `field`, `level` | `side`: `bid`, `ask`; `field`: `price`, `quantity`; `level`: zero-based aggregate book level | Subscribes to book updates for `instrument` and emits the selected aggregate book field. Invalid if the requested level is missing. |
 | `BlockchainAttr` | `instrument`, `attr` | `attr`: `BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash` | Subscribes to book updates for `instrument` and emits the selected blockchain attribute carried by the feed. `TransactionHash` emits text; the other attributes emit integers. Invalid if the feed does not currently have that attribute. `LogIndex` is the index of the log within the block. |
-| `TradeAttrImpulse` | `instrument`, `attr` | `attr`: `side`, `price`, `quantity`, `signed_quantity` | Subscribes to trade updates for `instrument`. `side` emits `+1` for buys and `-1` for sells; `signed_quantity` emits side sign times trade size. Starts valid at `0.0`, then resets to `0.0` at end of packet after downstream consumers can observe the trade value. |
+| `TradeAttrImpulse` | `instrument`, `attr` | `attr`: `side`, `price`, `quantity`, `signed_quantity` | Subscribes to trade updates for `instrument`. `side` emits `+1` for buys and `-1` for sells; `signed_quantity` emits side sign times trade size. Starts valid at `0.0`, then resets to `0.0` during after-packet cleanup after downstream consumers can observe the trade value. |
 
 ## Counter Signals
 
 | Type | Parameters | Valid values | Behavior |
 | --- | --- | --- | --- |
-| `MarketDataCounter` | `instrument`, `mode` | `mode`: `packets`, `updates` | Subscribes to book and trade updates for `instrument` and emits a cumulative integer count. `updates` increments on every subscribed book or trade callback. `packets` increments once per market-data packet that contains at least one subscribed book or trade callback; this uses end-of-packet cleanup to reset its per-packet flag. Starts valid at `0`. |
+| `MarketDataCounter` | `instrument`, `mode` | `mode`: `packets`, `updates` | Subscribes to book and trade updates for `instrument` and emits a cumulative integer count. `updates` increments on every subscribed source book update or trade callback. `packets` increments once per market-data packet that contains at least one subscribed source book update or trade callback; this uses after-packet cleanup to reset its per-packet flag. Synthetic book callbacks are ignored. Starts valid at `0`. |
 
 ## Building Blocks
 
@@ -42,6 +42,8 @@ the hash and when serializing the Rust config.
 | --- | --- | --- | --- |
 | `Constant` | `value` | numeric | Always emits `value`, starts valid, and has no dependencies or feed subscriptions. |
 | `Cond` | `condition`, `signal_if_true`, `signal_if_false` | parameters are signal ids | Emits `signal_if_true` when `condition != 0.0`, otherwise emits `signal_if_false`. Valid only when `condition` and the selected branch are valid. |
+| `Accumulator` | `input_signal`, `snap_signal`, `reset_signal` | parameters are signal ids; `reset_signal` may be omitted or `null` | Maintains a rolling numeric value starting at `0.0`. During the pre-reset end-of-packet phase, a nonzero `reset_signal` resets to `0.0`; otherwise, a nonzero `snap_signal` adds `input_signal`. Invalid if a required dependency is invalid or non-numeric. |
+| `Hold` | `input_signal`, `update_signal` | parameters are signal ids; `update_signal` must be numeric to trigger | Holds the most recent valid `input_signal` value observed when `update_signal` is valid, finite, and nonzero. Starts invalid. Keeps the prior held value when `update_signal` is zero or invalid, and becomes invalid if a triggered update occurs while `input_signal` is invalid. |
 | `Expression` | `expression`, `signals` | `signals` is an ordered list of signal ids | Evaluates `expression` using `s0`, `s1`, ... as variables for the listed signals. Valid only when every referenced signal needed for evaluation is valid. |
 | `EMA` | `input`, `clock`, `length` | parameters are signal ids | Updates only when `clock` is valid and nonzero. Uses `length = max(length, 2.0)` and `alpha = 2.0 / (length + 1.0)`. The first valid clocked input initializes the EMA. Later updates emit `alpha * input + (1.0 - alpha) * previous`. |
 | `LinearCombination` | `weights`, `signals` | `weights` and `signals` must have the same length | Emits `sum(weights[i] * signals[i])`. Invalid if any dependency is invalid. |
@@ -57,10 +59,26 @@ the hash and when serializing the Rust config.
 - unary negation: `-x`
 - unary logical negation: `!x`
 - comparisons: `>`, `>=`, `<`, `<=`, `==`, `!=`
-- functions: `min(...)`, `max(...)`, `exp(...)`
+- functions:
+  - `min(x, ...)`: minimum of one or more values.
+  - `max(x, ...)`: maximum of one or more values.
+  - `exp(x)`: `e^x`.
+  - `abs(x)`: absolute value.
+  - `clamp(x, lo, hi)`: `x` bounded to `[lo, hi]`. If `lo > hi` or any
+    argument is `NaN`, the result is `NaN`.
+  - `ln(x)`: natural logarithm.
+  - `sqrt(x)`: square root.
+  - `pow(x, y)`: `x^y`.
+  - `sign(x)`: `-1.0` for negative values, `0.0` for zero, `1.0` for positive
+    values, and `NaN` for `NaN`.
+  - `if(condition, true_value, false_value)`: emits `true_value` when
+    `condition != 0.0`, otherwise emits `false_value`.
 
 Comparisons emit `1.0` for true and `0.0` for false. Unary `!` emits `1.0`
 when its input is `0.0`, otherwise `0.0`.
+
+`if(...)` evaluates only the selected branch after evaluating the condition. An
+invalid signal in the unselected branch does not make the expression invalid.
 
 ## Feed Subscriptions And Dependencies
 
@@ -68,24 +86,30 @@ Signals that read directly from market data explicitly subscribe to a feed:
 
 - book-update subscribers: `PriceForSize`, `PriceForNotional`, `Midpoint`,
   `BookField`, `BlockchainAttr`, `MarketDataCounter`
-- trade-update subscribers: `TradeAttrImpulse`, `MarketDataCounter`
+- trade-update subscribers: `TradeAttrImpulse`,
+  `TradePacketAccumulatorImpulse`, `MarketDataCounter`
 
 Signals that depend on other signals declare signal dependencies:
 
 - `Cond`
+- `Accumulator`
+- `Hold`
 - `Expression`
 - `EMA`
 - `LinearCombination`
 
 The runtime invokes feed callbacks and dependency callbacks in topological
-order. End-of-packet callbacks also run in topological order, then downstream
-signals are recomputed for any signal changed during end-of-packet cleanup.
+order. After-packet cleanup callbacks also run in topological order, then
+downstream signals are recomputed for any signal changed during cleanup. The
+full market-update, end-of-packet, and after-packet callback order is documented
+in [Packet Lifecycle](../../docs/concepts/packet-lifecycle.md).
 
 ## Impulse Signals
 
 An impulse signal has a value that is meaningful only within the market data
 packet that produced it. It typically sets a nonzero value from a feed callback,
 lets downstream signals, actors, or capture logic observe it, then resets itself
-in `on_end_of_packet` before the next packet.
+in `on_after_packet` before the next packet.
 
-`TradeAttrImpulse` is the current impulse signal.
+`TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are the current impulse
+signals.

@@ -22,6 +22,8 @@ The detailed signal reference lives in
 
 - `TradeAttrImpulse`: trade `side`, `price`, `quantity`, or
   `signed_quantity`.
+- `TradePacketAccumulatorImpulse`: packet-local trade `count`, `quantity`,
+  `signed_quantity`, or `average_price`.
 - `BlockchainAttr`: chain metadata such as block number, transaction index,
   log index, and transaction hash.
 - `MarketDataCounter`: cumulative packet or update count.
@@ -29,7 +31,14 @@ The detailed signal reference lives in
 ## Composition Signals
 
 - `Constant`: fixed numeric value.
-- `Expression`: arithmetic expression over inputs.
+- `Accumulator`: rolling sum that snapshots an input at the pre-reset
+  end-of-packet boundary when a snap signal is nonzero.
+- `Hold`: stores the latest input value observed when an update signal is
+  nonzero, for example last trade price from trade price and quantity impulses.
+- `Expression`: arithmetic expression over inputs. Supports numeric literals,
+  `s0`, `s1`, ... variables, arithmetic and comparison operators, scalar
+  functions such as `min`, `max`, `abs`, `clamp`, `ln`, `sqrt`, `pow`, and
+  lazy `if(condition, true_value, false_value)` branching.
 - `LinearCombination`: weighted sum.
 - `Cond`: branch by condition.
 - `EMA`: exponentially weighted moving average updated by a clock signal.
@@ -45,6 +54,11 @@ for capture columns or actor decisions. Examples:
 
 ## Impulses
 
-`TradeAttrImpulse` is an impulse signal. It updates during a trade packet, lets
-downstream consumers observe the value, then resets at end of packet. Use this
-when a trade should create a one-packet feature.
+`TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are impulse signals. They
+update during a packet, let downstream consumers observe the packet value, then
+reset during after-packet cleanup after the pre-reset end-of-packet phase.
+
+Signals that need packet-final impulse values, such as `Accumulator`, use the
+pre-reset end-of-packet phase. SignalDump `EOPSignalSampler` rows and Strategy
+Actor `on_end_of_packet_signal_changed` decisions observe this phase before
+after-packet impulse cleanup.

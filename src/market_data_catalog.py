@@ -79,7 +79,7 @@ class MarketConfigIndex:
         self.coinbase_by_product: dict[str, str] = {}
         self.okx_by_category_inst_id: dict[tuple[str, str], str] = {}
         self.perpl_by_id: dict[str, str] = {}
-        self.lighter_by_symbol: dict[str, str] = {}
+        self.lighter_by_category_symbol: dict[tuple[str, str], str] = {}
 
     @classmethod
     def from_paths(cls, paths: list[Path]) -> "MarketConfigIndex":
@@ -148,10 +148,18 @@ class MarketConfigIndex:
 
     def _load_lighter(self, data: JsonObject) -> None:
         for market in _markets(data):
-            symbol = market.get("symbol") or market.get("base")
-            if isinstance(symbol, str):
+            market_index = (
+                market["market_index"]
+                if "market_index" in market
+                else market.get("marketIndex")
+            )
+            symbol = market.get("symbol")
+            market_type = _lighter_market_type(str(market.get("market_type", "perp")))
+            if market_index is not None and isinstance(symbol, str):
                 normalized = normalize_symbol(symbol)
-                self.lighter_by_symbol[normalized] = normalized
+                self.lighter_by_category_symbol[(market_type, normalized)] = (
+                    _lighter_instrument_symbol(market_type, normalized)
+                )
 
 
 def build_catalog(
@@ -303,6 +311,15 @@ def classify_partition(
         instrument = config_index.perpl_by_id.get(market_id, market_id)
         return _key("PERPL", instrument), prefix[1]
 
+    if exchange == "lighter" and len(prefix) >= 4 and prefix[2] == "events":
+        market_type = _lighter_market_type(prefix[1])
+        symbol = normalize_symbol(prefix[3])
+        instrument = config_index.lighter_by_category_symbol.get(
+            (market_type, symbol),
+            _lighter_instrument_symbol(market_type, symbol),
+        )
+        return _key("LIGHTER", instrument), "events"
+
     return None
 
 
@@ -412,7 +429,7 @@ def _arg_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--no-default-configs",
         action="store_true",
-        help="do not load checked-in crates/historical_data/config/*.json files",
+        help="do not load checked-in crates/market_data/config/*.json files",
     )
     build.add_argument(
         "--closed-only",
@@ -429,7 +446,7 @@ def _catalog_config_paths(
 ) -> list[Path]:
     paths: list[Path] = []
     if include_default_configs:
-        config_dir = _repo_root() / "crates" / "historical_data" / "config"
+        config_dir = _repo_root() / "crates" / "market_data" / "config"
         paths.extend(sorted(config_dir.glob("*-market-data.json")))
     paths.extend(Path(path) for path in config_paths)
     return paths
@@ -479,8 +496,17 @@ def _okx_category(value: str) -> str:
     return "spot" if value == "spot" else "swap"
 
 
+def _lighter_market_type(value: str) -> str:
+    value = value.strip().lower()
+    return "spot" if value == "spot" else "perp"
+
+
 def _category_instrument_symbol(category: str, symbol: str) -> str:
     return symbol if category == "spot" else f"{symbol}P"
+
+
+def _lighter_instrument_symbol(market_type: str, symbol: str) -> str:
+    return symbol if market_type == "spot" else f"{symbol}USDCP"
 
 
 def _okx_instrument_symbol(category: str, symbol: str) -> str:

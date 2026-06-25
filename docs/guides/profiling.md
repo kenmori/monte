@@ -13,7 +13,7 @@ Build with the feature and set `ALGO_MM_PROFILE=1`:
 
 ```sh
 ALGO_MM_PROFILE=1 cargo run \
-  -p algo-mm-historical-data \
+  -p algo-mm-market-data \
   --features profiling \
   --bin signal_dump -- \
   --spec /path/to/spec.json \
@@ -37,7 +37,7 @@ packets. It measures:
 - packet handling.
 - feed book/order/trade application.
 - valuation book/trade callbacks.
-- end-of-packet processing.
+- after-packet cleanup processing.
 - per-signal callback totals.
 
 The summary is printed to stderr. Capture CSV output is unchanged.

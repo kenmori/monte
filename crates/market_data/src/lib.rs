@@ -1,0 +1,19 @@
+//! Market data capture, persistence, and replay.
+//!
+//! Exchange-specific writers live in their own modules. Shared on-disk
+//! contracts should stay exchange-agnostic at the crate boundary so additional
+//! exchanges can be added without changing Strategy Runner or Signal Dump
+//! consumers.
+
+pub mod avro_files;
+pub mod binance;
+pub mod bybit;
+pub mod clickhouse;
+pub mod coinbase;
+pub mod evm_rpc;
+pub mod hyperliquid;
+pub mod kuru;
+pub mod lighter;
+pub mod okx;
+pub mod perpl;
+pub mod replay;

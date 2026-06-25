@@ -17,19 +17,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "algo-mm-bot"
-version = "0.1.0"
-dependencies = [
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-feed",
- "algo-mm-kuru",
- "algo-mm-post-trade",
- "algo-mm-strategy",
- "algo-mm-valuation",
-]
-
-[[package]]
 name = "algo-mm-config"
 version = "0.1.0"
 dependencies = [
@@ -43,6 +30,17 @@ name = "algo-mm-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "algo-mm-engine"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-config",
+ "algo-mm-core",
+ "algo-mm-feed",
+ "algo-mm-valuation",
+ "serde_json",
 ]
 
 [[package]]
@@ -61,12 +59,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "algo-mm-historical-data"
+name = "algo-mm-market-data"
 version = "0.1.0"
 dependencies = [
  "algo-mm-actors",
  "algo-mm-config",
  "algo-mm-core",
+ "algo-mm-engine",
  "algo-mm-execution",
  "algo-mm-feed",
  "algo-mm-strategy",
@@ -88,18 +87,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "algo-mm-kuru"
+name = "algo-mm-market-data-archive"
 version = "0.1.0"
 dependencies = [
- "algo-mm-core",
- "algo-mm-execution",
- "algo-mm-feed",
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
+ "algo-mm-market-data",
+ "anyhow",
  "tokio",
- "tokio-tungstenite",
+]
+
+[[package]]
+name = "algo-mm-market-data-backfill"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-market-data",
+ "anyhow",
+ "apache-avro",
+ "dotenvy",
+ "tokio",
 ]
 
 [[package]]
@@ -115,12 +119,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "algo-mm-runtime"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-config",
+ "algo-mm-core",
+ "algo-mm-feed",
+ "algo-mm-post-trade",
+ "algo-mm-strategy",
+ "algo-mm-valuation",
+ "algo-mm-venues",
+]
+
+[[package]]
+name = "algo-mm-signal-dump"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-config",
+ "algo-mm-core",
+ "algo-mm-engine",
+ "algo-mm-feed",
+ "algo-mm-market-data",
+ "algo-mm-valuation",
+ "anyhow",
+ "chrono",
+ "dotenvy",
+ "serde_json",
+]
+
+[[package]]
 name = "algo-mm-strategy"
 version = "0.1.0"
 dependencies = [
  "algo-mm-actors",
  "algo-mm-config",
  "algo-mm-core",
+ "algo-mm-engine",
  "algo-mm-execution",
  "algo-mm-feed",
  "algo-mm-post-trade",
@@ -136,6 +170,21 @@ dependencies = [
  "algo-mm-core",
  "algo-mm-feed",
  "serde_json",
+]
+
+[[package]]
+name = "algo-mm-venues"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-core",
+ "algo-mm-execution",
+ "algo-mm-feed",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
