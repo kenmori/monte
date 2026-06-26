@@ -318,7 +318,7 @@ fn main() -> Result<()> {
         "final_fair_value": final_fair,
         "mark_to_market_pnl_quote": mtm,
         "gross_volume_base": gross_volume_base,
-        "gross_volume_quote": gross_volume_quote,
+        "total_notional_value_traded": gross_volume_quote,
     });
     fs::write(
         output_dir.join("pnl_summary.json"),

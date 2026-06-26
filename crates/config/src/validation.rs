@@ -457,13 +457,18 @@ pub(crate) fn validate_actors(
                     "global_delta_skew_bps_per_100k",
                     "venue_position_skew_bps_per_100k",
                     "skew_notional_unit_usd",
-                    "min_position",
-                    "max_position",
                 ] {
                     validate_non_negative_param(&actor.params, &owner, field, errors);
                 }
-                // offsets can be negative (e.g. signed inventory bias), validate finite only
-                for field in ["position_offset", "global_position_offset"] {
+                // Position bounds + skew offsets are signed: a perp can short
+                // (negative min_position) and an actor can carry a negative
+                // inventory bias offset. Validate finite only.
+                for field in [
+                    "min_position",
+                    "max_position",
+                    "position_offset",
+                    "global_position_offset",
+                ] {
                     validate_finite_signed_param(&actor.params, &owner, field, errors);
                 }
                 let level_owner = format!("{owner}.level");

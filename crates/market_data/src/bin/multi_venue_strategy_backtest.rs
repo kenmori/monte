@@ -388,6 +388,7 @@ fn main() -> Result<()> {
     let total_fills: u64 = venue_buys.values().sum::<u64>() + venue_sells.values().sum::<u64>();
     let total_realized: f64 = venue_realized.values().sum();
     let total_mtm = total_realized + global_position * final_fair;
+    let total_notional_value_traded: f64 = venue_volume_quote.values().sum();
     let per_venue = trading_instruments
         .iter()
         .map(|inst| {
@@ -415,6 +416,7 @@ fn main() -> Result<()> {
         "total_realized_cash_quote": total_realized,
         "final_fair_value": final_fair,
         "total_mark_to_market_pnl_quote": total_mtm,
+        "total_notional_value_traded": total_notional_value_traded,
     });
     fs::write(
         output_dir.join("pnl_summary.json"),
