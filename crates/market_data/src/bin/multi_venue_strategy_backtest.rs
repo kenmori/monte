@@ -189,6 +189,8 @@ fn main() -> Result<()> {
     let mut venue_volume_quote: BTreeMap<InstrumentId, f64> = BTreeMap::new();
     let mut global_position: f64 = venue_position.values().sum();
     let mut last_fair: Option<f64> = None;
+    let mut fair_history: Vec<(Timestamp, f64)> = Vec::new();
+    let mut fill_records: Vec<(Timestamp, Side, f64)> = Vec::new();
     let mut next_fill_seq: u64 = 0;
     let mut requests_logged: usize = 0;
 
@@ -224,6 +226,15 @@ fn main() -> Result<()> {
             if snapshot.is_valid {
                 if let Some(v) = snapshot.value.as_f64() {
                     last_fair = Some(v);
+                    let should_push = fair_history
+                        .last()
+                        .map(|(t, _)| *t < packet_ts)
+                        .unwrap_or(true);
+                    if should_push {
+                        fair_history.push((packet_ts, v));
+                    } else if let Some(last) = fair_history.last_mut() {
+                        last.1 = v;
+                    }
                 }
             }
         }
@@ -313,6 +324,7 @@ fn main() -> Result<()> {
                 *venue_volume_base.entry(instrument.clone()).or_insert(0.0) += quantity;
                 *venue_volume_quote.entry(instrument.clone()).or_insert(0.0) += price * quantity;
                 global_position += signed;
+                fill_records.push((timestamp, side, price));
                 let mtm_venue = *realized + venue_pos_after * last_fair.unwrap_or(0.0);
                 writeln!(
                     fills_csv,
@@ -410,6 +422,9 @@ fn main() -> Result<()> {
         })
         .collect::<BTreeMap<_, _>>();
 
+    let markout_2s_bps = compute_markouts_bps(&fill_records, &fair_history, 2 * 1_000_000_000);
+    let markout_5s_bps = compute_markouts_bps(&fill_records, &fair_history, 5 * 1_000_000_000);
+
     let summary = serde_json::json!({
         "fill_count": total_fills,
         "final_global_position_base": global_position,
@@ -417,6 +432,12 @@ fn main() -> Result<()> {
         "final_fair_value": final_fair,
         "total_mark_to_market_pnl_quote": total_mtm,
         "total_notional_value_traded": total_notional_value_traded,
+        "markout_2s_bps_mean": mean(&markout_2s_bps).map(JsonValue::from).unwrap_or(JsonValue::Null),
+        "markout_2s_bps_median": median(markout_2s_bps.clone()).map(JsonValue::from).unwrap_or(JsonValue::Null),
+        "markout_2s_sample_count": markout_2s_bps.len(),
+        "markout_5s_bps_mean": mean(&markout_5s_bps).map(JsonValue::from).unwrap_or(JsonValue::Null),
+        "markout_5s_bps_median": median(markout_5s_bps.clone()).map(JsonValue::from).unwrap_or(JsonValue::Null),
+        "markout_5s_sample_count": markout_5s_bps.len(),
     });
     fs::write(
         output_dir.join("pnl_summary.json"),
@@ -480,6 +501,65 @@ fn parse_ts(value: &JsonValue, field: &str) -> Result<Timestamp> {
             Timestamp::try_from(ns).with_context(|| format!("{field} must be non-negative"))
         }
         _ => bail!("{field} must be integer ns or RFC3339 string"),
+    }
+}
+
+fn fair_at(history: &[(Timestamp, f64)], target_ts: Timestamp) -> Option<f64> {
+    if history.is_empty() {
+        return None;
+    }
+    let last_ts = history.last().unwrap().0;
+    if target_ts > last_ts {
+        // Insufficient lookback after the fill — markout undefined.
+        return None;
+    }
+    let idx = history.partition_point(|(t, _)| *t <= target_ts);
+    if idx == 0 {
+        None
+    } else {
+        Some(history[idx - 1].1)
+    }
+}
+
+fn compute_markouts_bps(
+    fills: &[(Timestamp, Side, f64)],
+    fair_history: &[(Timestamp, f64)],
+    horizon_ns: u64,
+) -> Vec<f64> {
+    let mut out = Vec::with_capacity(fills.len());
+    for (ts, side, price) in fills {
+        if *price <= 0.0 {
+            continue;
+        }
+        let target = ts.saturating_add(horizon_ns);
+        if let Some(fair_later) = fair_at(fair_history, target) {
+            let sign = match side {
+                Side::Buy => 1.0,
+                Side::Sell => -1.0,
+            };
+            out.push(sign * (fair_later - *price) / *price * 10_000.0);
+        }
+    }
+    out
+}
+
+fn mean(xs: &[f64]) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    Some(xs.iter().sum::<f64>() / xs.len() as f64)
+}
+
+fn median(mut xs: Vec<f64>) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    let n = xs.len();
+    if n % 2 == 1 {
+        Some(xs[n / 2])
+    } else {
+        Some((xs[n / 2 - 1] + xs[n / 2]) / 2.0)
     }
 }
 
