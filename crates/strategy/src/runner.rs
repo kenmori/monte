@@ -1,4 +1,6 @@
-use crate::{MarketDataPacket, StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle};
+use crate::{
+    LiveInput, MarketDataPacket, StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle,
+};
 use algo_mm_config::StrategyConfig;
 use algo_mm_core::{
     GasBalanceUpdate, InstrumentId, PositionSnapshot, Reconciliation, ReferencePriceTick,
@@ -169,6 +171,44 @@ where
         let cycle = self.engine.on_gas_balance(update)?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
+    }
+
+    /// Dispatch a `LiveInput` to the appropriate `on_*` method. Used by both
+    /// `BacktestHarness` (Phase 4) and `LiveHarness` (Phase 5). Returns `()`
+    /// because cycle outputs (`order_requests`, `action_records`, `fill_record`)
+    /// are already routed to the venue / post-trade sink inside the wrapped
+    /// `on_*` methods.
+    pub fn on_input(&mut self, input: LiveInput) -> Result<(), StrategyRunnerError<S::Error>> {
+        match input {
+            LiveInput::MarketData(packet) => {
+                self.on_market_data_packet(packet)?;
+            }
+            LiveInput::OrderEvent(event) => {
+                self.on_order_event(event)?;
+            }
+            LiveInput::PositionSnapshot(snap) => {
+                self.on_position_snapshot(snap)?;
+            }
+            LiveInput::ReferencePrice(tick) => {
+                self.on_reference_price(tick)?;
+            }
+            LiveInput::GasBalance(update) => {
+                self.on_gas_balance(update)?;
+            }
+            LiveInput::ConfigUpdate(cfg) => {
+                self.on_config_update(cfg)?;
+            }
+            LiveInput::Tick(ts) => {
+                self.on_tick(ts)?;
+            }
+            LiveInput::VenueHealth(event) => {
+                self.on_venue_health(event)?;
+            }
+            LiveInput::Reconciliation(reconciliation) => {
+                self.on_reconciliation(reconciliation)?;
+            }
+        }
+        Ok(())
     }
 
     fn handle_market_data_cycle_outputs(

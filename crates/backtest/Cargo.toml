@@ -1,0 +1,25 @@
+[package]
+name = "algo-mm-backtest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "algo_mm_backtest"
+path = "src/lib.rs"
+
+[dependencies]
+algo-mm-actors.workspace = true
+algo-mm-config.workspace = true
+algo-mm-core.workspace = true
+algo-mm-engine.workspace = true
+algo-mm-execution.workspace = true
+algo-mm-feed.workspace = true
+algo-mm-market-data.workspace = true
+algo-mm-post-trade.workspace = true
+algo-mm-strategy.workspace = true
+algo-mm-valuation.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

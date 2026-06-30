@@ -1,5 +1,6 @@
 pub use algo_mm_actors::StrategyMode;
 pub mod engine;
+pub mod live_input;
 pub mod runner;
 pub mod runtime;
 pub mod state;
@@ -7,6 +8,7 @@ pub mod state;
 use algo_mm_core::{InstrumentId, SignalId};
 pub use algo_mm_engine::*;
 pub use engine::*;
+pub use live_input::LiveInput;
 pub use runner::*;
 pub use runtime::*;
 pub use state::*;

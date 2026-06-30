@@ -17,6 +17,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "algo-mm-backtest"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-actors",
+ "algo-mm-config",
+ "algo-mm-core",
+ "algo-mm-engine",
+ "algo-mm-execution",
+ "algo-mm-feed",
+ "algo-mm-market-data",
+ "algo-mm-post-trade",
+ "algo-mm-strategy",
+ "algo-mm-valuation",
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "algo-mm-config"
 version = "0.1.0"
 dependencies = [

@@ -15,6 +15,7 @@ members = [
     "crates/market_data_backfill",
     "crates/signal_dump",
     "crates/runtime",
+    "crates/backtest",
 ]
 resolver = "3"
 
@@ -40,6 +41,7 @@ algo-mm-market-data-archive = { path = "crates/market_data_archive" }
 algo-mm-market-data-backfill = { path = "crates/market_data_backfill" }
 algo-mm-signal-dump = { path = "crates/signal_dump" }
 algo-mm-runtime = { path = "crates/runtime" }
+algo-mm-backtest = { path = "crates/backtest" }
 anyhow = "1"
 apache-avro = { version = "0.18", features = ["zstandard"] }
 chrono = { version = "0.4", features = ["clock", "serde"] }
