@@ -9,9 +9,12 @@ mod bybit;
 mod coinbase;
 mod hyperliquid;
 mod kuru;
+mod kuru_vault;
 mod lighter;
 mod okx;
 mod perpl;
+
+pub use kuru_vault::KuruVaultReplaySource;
 
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};

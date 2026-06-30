@@ -1,0 +1,49 @@
+{
+  "type": "record",
+  "name": "KuruVaultEvent",
+  "namespace": "algo_mm.market_data",
+  "doc": "An ActiveVaultDeposit or ActiveVaultWithdraw log emitted by a Kuru IVault contract. Discriminated by the `event` union variant.",
+  "fields": [
+    { "name": "block_number", "type": "long" },
+    { "name": "block_time_s", "type": "long", "doc": "Block timestamp in seconds since the Unix epoch." },
+    { "name": "event_time_ms", "type": "long", "doc": "Timestamp the event was observed by the writer, in milliseconds since the Unix epoch. Used for capture-time ordering when block_time_s ties." },
+    { "name": "transaction_hash", "type": "string" },
+    { "name": "log_index", "type": "long" },
+    { "name": "block_commit_state", "type": {
+        "type": "enum",
+        "name": "BlockCommitState",
+        "symbols": ["Proposed", "Voted", "Finalized", "Verified"]
+      }
+    },
+    { "name": "vault_address", "type": "string" },
+    { "name": "market_address", "type": "string" },
+    { "name": "instrument", "type": "string", "doc": "Strategy-side instrument identifier, e.g. \"KURU.MONUSDC\"." },
+    { "name": "event", "type": [
+        {
+          "type": "record",
+          "name": "ActiveVaultDeposit",
+          "fields": [
+            { "name": "user", "type": "string" },
+            { "name": "base_amount_raw", "type": "string", "doc": "Decimal-string representation of the uint256 base amount." },
+            { "name": "quote_amount_raw", "type": "string" },
+            { "name": "shares_minted_raw", "type": "string" },
+            { "name": "base_amount_token", "type": "double", "doc": "Display amount in base-token units (raw / 10^decimals)." },
+            { "name": "quote_amount_token", "type": "double" }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "ActiveVaultWithdraw",
+          "fields": [
+            { "name": "user", "type": "string" },
+            { "name": "base_amount_raw", "type": "string" },
+            { "name": "quote_amount_raw", "type": "string" },
+            { "name": "shares_burned_raw", "type": "string" },
+            { "name": "base_amount_token", "type": "double" },
+            { "name": "quote_amount_token", "type": "double" }
+          ]
+        }
+      ]
+    }
+  ]
+}
