@@ -88,9 +88,26 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
 
     let runner = StrategyRunner::new(engine, router, sink);
 
+    // All instruments referenced by the strategy's feeds get replayed for
+    // signal updates; only the primary instrument's vault data is replayed.
+    let feed_instruments: Vec<InstrumentId> = runtime_config
+        .strategy
+        .feeds
+        .iter()
+        .filter_map(|feed| {
+            feed.params
+                .get("instrument")
+                .and_then(|v| v.as_str())
+                .map(InstrumentId::new)
+        })
+        .collect();
+    if feed_instruments.is_empty() {
+        bail!("RuntimeConfig.strategy.feeds is empty; need at least one feed instrument");
+    }
     let inputs = load_replay_inputs(
         &cli.market_data_root,
         &cli.vault_dir,
+        &feed_instruments,
         &cli.instrument,
         cli.start_ns,
         cli.end_ns,
@@ -98,19 +115,38 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     )
     .context("load_replay_inputs")?;
     println!(
-        "loaded {} inputs from {} → {} (instrument {})",
+        "loaded {} inputs ({} feed instruments) from {} → {} (primary {})",
         inputs.len(),
+        feed_instruments.len(),
         cli.start_ns,
         cli.end_ns,
         cli.instrument
     );
 
-    let harness = BacktestHarness::new(runner, primary_venue_id);
-    let summary = harness.run(inputs).context("BacktestHarness::run")?;
+    let mut harness = BacktestHarness::new(runner, primary_venue_id.clone());
+    let mut summary = algo_mm_backtest::BacktestSummary::default();
+    for input in inputs {
+        harness.step(input, &mut summary)?;
+    }
     println!(
         "backtest summary: {} inputs consumed, {} market-data packets seen, {} fills observed",
         summary.inputs_consumed, summary.market_data_packets_seen, summary.fills_observed,
     );
+
+    let runner = harness.into_runner();
+    if let Some(venue) = runner
+        .venue
+        .adapter::<SimulatedVenue<PriceTimePriorityEngine>>(&primary_venue_id)
+    {
+        let engine = venue.matching_engine();
+        println!(
+            "matching engine stats: trades_observed={} fills_emitted={} crossed_book_clears={} resting_orders_end={}",
+            engine.trades_observed,
+            engine.fills_emitted,
+            engine.crossed_book_clears,
+            engine.resting_order_count()
+        );
+    }
 
     Ok(())
 }

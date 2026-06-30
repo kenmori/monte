@@ -1,20 +1,32 @@
 //! `MatchingEngine` trait + `PriceTimePriorityEngine` impl.
 //!
-//! Phase 4 MVP fill semantics: **book-crossing only**.
-//! - A strategy `Limit + Gtc` order is added to the engine's per-instrument
-//!   book. The order is filled when the external best price on the opposite
-//!   side touches or crosses the order's price (recorded via `on_book_update`).
-//!   Fills are atomic — the entire remaining quantity fills at the strategy's
-//!   price; partial fills are not modeled.
-//! - A strategy `IOC + Ioc` order is matched against the current external
-//!   best level (one-sided). Fills only if the external level has at least
-//!   the requested quantity at a price meeting the limit_price; otherwise the
-//!   order expires immediately. No depth walking.
-//! - `on_trade_update` is informational only; emits no events.
+//! Phase 4 fill semantics: **trade-driven**.
 //!
-//! Phase 6 will refine this with queue priority, partial fills tied to recorded
-//! trade volume, and per-depth-level matching. The trait surface is shaped so
-//! those changes drop in without rippling through callers.
+//! - A strategy `Limit + Gtc` order is added to the engine's per-instrument
+//!   resting book. It is filled only when a recorded `TradeUpdate` arrives
+//!   at a price that would have hit the strategy's order:
+//!   - `Side::Sell` trade (aggressor hit a bid) → strategy resting `Buy`s
+//!     with `price >= trade.price` would have been filled first (better
+//!     bids take priority over the bid the trade actually hit).
+//!   - `Side::Buy` trade (aggressor lifted an ask) → strategy resting
+//!     `Sell`s with `price <= trade.price` would have been filled first.
+//!   Fills are partial — each trade has a `size` budget consumed in FIFO
+//!   time order across qualifying strategy resting orders.
+//! - A strategy `IOC + Ioc` order is matched against the current external
+//!   best level snapshot (one-sided). Fills only if the external level has
+//!   at least the requested quantity at a price meeting the `limit_price`;
+//!   otherwise the order expires immediately. No depth walking.
+//! - `on_book_update` updates the external best-bid/best-ask snapshot but
+//!   emits no fill events. A crossed-book state (recorded `best_bid >=
+//!   best_ask` due to temporal inconsistency in the source data) is
+//!   sanitized by clearing both sides — IOCs prefer to expire over filling
+//!   against an obviously-stale snapshot.
+//!
+//! This is a deliberate refactor from earlier "book-crossing" semantics,
+//! which over-fired fills when the recorded best bid and best ask were
+//! updated asynchronously (frequent in the chain-log replay for thin
+//! Kuru spot markets). Trade-driven matching binds fills to actual
+//! recorded liquidity-take events; the simulated book never crosses.
 
 use algo_mm_core::{
     ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
@@ -72,6 +84,14 @@ pub struct PriceTimePriorityEngine {
     books: BTreeMap<InstrumentId, InstrumentBook>,
     venue_order_counter: u64,
     fill_id_counter: u64,
+    /// Lifetime counter of trade events that arrived at the engine; useful
+    /// for backtest diagnostics. Cumulative over the entire run.
+    pub trades_observed: u64,
+    /// Lifetime counter of `Filled` events emitted from trade matching.
+    pub fills_emitted: u64,
+    /// Cumulative count of book updates that, after applying, produced a
+    /// crossed external best (`bid >= ask`) and were sanitized away.
+    pub crossed_book_clears: u64,
 }
 
 impl PriceTimePriorityEngine {
@@ -80,6 +100,9 @@ impl PriceTimePriorityEngine {
             books: BTreeMap::new(),
             venue_order_counter: 0,
             fill_id_counter: 0,
+            trades_observed: 0,
+            fills_emitted: 0,
+            crossed_book_clears: 0,
         }
     }
 
@@ -181,17 +204,79 @@ impl MatchingEngine for PriceTimePriorityEngine {
             }
         }
 
-        sweep_fills(book, update.timestamp, &mut self.fill_id_counter)
+        if sanitize_crossed_book(book) {
+            self.crossed_book_clears += 1;
+        }
+        Vec::new()
     }
 
     fn on_trade_update(
         &mut self,
-        _instrument: &InstrumentId,
-        _update: &TradeUpdate,
+        instrument: &InstrumentId,
+        update: &TradeUpdate,
     ) -> Vec<OrderEvent> {
-        // Phase 4: informational only. No fills emitted from trade events.
-        // Phase 6 may refine to "fill behind recorded trade volume."
-        Vec::new()
+        self.trades_observed += 1;
+        let book = self.books.entry(instrument.clone()).or_default();
+        // Stage fills first so we can borrow `book.resting_*` mutably without
+        // also touching `self.fill_id_counter` in the same scope.
+        let mut staged: Vec<(ClientOrderId, Side, f64, f64, Timestamp)> = Vec::new();
+        let mut remaining = update.size;
+        let trade_price = update.price;
+        let trade_side = update.side;
+
+        let target_list = match trade_side {
+            // SELL trade aggressed against the bid → strategy resting BUYS at
+            // price >= trade_price would have filled first (better bids).
+            Side::Sell => &mut book.resting_buys,
+            // BUY trade aggressed against the ask → strategy resting SELLS at
+            // price <= trade_price would have filled first (better asks).
+            Side::Buy => &mut book.resting_sells,
+        };
+
+        let mut i = 0;
+        while i < target_list.len() && remaining > 0.0 {
+            let qualifies = match trade_side {
+                Side::Sell => target_list[i].price >= trade_price,
+                Side::Buy => target_list[i].price <= trade_price,
+            };
+            if !qualifies {
+                // FIFO is price-sorted; the first non-qualifying order is the
+                // best-priced order that wouldn't have filled, so subsequent
+                // orders (worse-priced for the relevant side) also won't.
+                break;
+            }
+            let fill_qty = target_list[i].quantity.min(remaining);
+            staged.push((
+                target_list[i].client_order_id.clone(),
+                target_list[i].side,
+                target_list[i].price,
+                fill_qty,
+                update.timestamp,
+            ));
+            target_list[i].quantity -= fill_qty;
+            remaining -= fill_qty;
+            if target_list[i].quantity <= 1e-12 {
+                target_list.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+
+        let mut events = Vec::with_capacity(staged.len());
+        for (cid, side, price, qty, ts) in staged {
+            self.fill_id_counter += 1;
+            self.fills_emitted += 1;
+            events.push(OrderEvent::Filled {
+                timestamp: ts,
+                client_order_id: cid,
+                fill_id: format!("sim-fill-{}", self.fill_id_counter),
+                side,
+                price,
+                quantity: qty,
+                fee_quote: 0.0,
+            });
+        }
+        events
     }
 
     fn on_order_request(
@@ -222,14 +307,13 @@ impl PriceTimePriorityEngine {
                     submit_ns: req.timestamp,
                 };
                 insert_resting_order(book, order);
-                let mut events = vec![OrderEvent::Accepted {
+                // Trade-driven semantics: limit orders never fill at submit.
+                // They sit on the book and wait for a qualifying trade.
+                vec![OrderEvent::Accepted {
                     timestamp: req.timestamp,
                     client_order_id: req.client_order_id.clone(),
                     venue_order_id,
-                }];
-                // Limit orders can immediately fill if they cross at submit.
-                events.extend(sweep_fills(book, req.timestamp, &mut self.fill_id_counter));
-                events
+                }]
             }
             (OrderType::Ioc, TimeInForce::Ioc) => {
                 let venue_order_id_clone = venue_order_id.clone();
@@ -345,63 +429,23 @@ fn remove_by_cid(list: &mut Vec<RestingOrder>, cid: &ClientOrderId) -> bool {
     }
 }
 
-/// After an external book update, fill any strategy resting orders whose price
-/// is crossed by the new external opposite-side best. Atomic (entire qty
-/// fills at the strategy's price). Phase 6 will refine to partial fills tied
-/// to recorded trade volume.
-fn sweep_fills(
-    book: &mut InstrumentBook,
-    timestamp: Timestamp,
-    fill_id_counter: &mut u64,
-) -> Vec<OrderEvent> {
-    let mut events = Vec::new();
-
-    if let Some((external_ask, _)) = book.external_best_ask {
-        // Resting buys with price >= external_ask cross and fill.
-        let i = 0;
-        while i < book.resting_buys.len() {
-            if book.resting_buys[i].price >= external_ask {
-                let order = book.resting_buys.remove(i);
-                *fill_id_counter += 1;
-                events.push(OrderEvent::Filled {
-                    timestamp,
-                    client_order_id: order.client_order_id,
-                    fill_id: format!("sim-fill-{}", *fill_id_counter),
-                    side: Side::Buy,
-                    price: order.price,
-                    quantity: order.quantity,
-                    fee_quote: 0.0,
-                });
-            } else {
-                // List is sorted by price desc; subsequent buys are even lower.
-                break;
-            }
+/// If `external_best_bid >= external_best_ask` (a crossed-book state, which
+/// real venues never sustain but the chain-log replay can briefly produce
+/// when bid and ask updates arrive asynchronously), clear both sides so
+/// subsequent IOCs do not match against an obviously-stale snapshot. The
+/// invariant: after this call, `external_best_bid < external_best_ask` or
+/// at least one side is `None`.
+fn sanitize_crossed_book(book: &mut InstrumentBook) -> bool {
+    if let (Some((bid_px, _)), Some((ask_px, _))) =
+        (book.external_best_bid, book.external_best_ask)
+    {
+        if bid_px >= ask_px {
+            book.external_best_bid = None;
+            book.external_best_ask = None;
+            return true;
         }
     }
-
-    if let Some((external_bid, _)) = book.external_best_bid {
-        let i = 0;
-        while i < book.resting_sells.len() {
-            if book.resting_sells[i].price <= external_bid {
-                let order = book.resting_sells.remove(i);
-                *fill_id_counter += 1;
-                events.push(OrderEvent::Filled {
-                    timestamp,
-                    client_order_id: order.client_order_id,
-                    fill_id: format!("sim-fill-{}", *fill_id_counter),
-                    side: Side::Sell,
-                    price: order.price,
-                    quantity: order.quantity,
-                    fee_quote: 0.0,
-                });
-            } else {
-                // List is sorted by price asc; subsequent sells are even higher.
-                break;
-            }
-        }
-    }
-
-    events
+    false
 }
 
 // Inline per CLAUDE.md test-placement rule: tests reach into private items —
@@ -446,6 +490,10 @@ mod tests {
 
     fn book_update(side: Side, price: f64, qty_after: f64, ts: Timestamp) -> BookUpdate {
         BookUpdate::new(ts, side, price, 0.0, qty_after).with_level(0)
+    }
+
+    fn trade(side: Side, price: f64, size: f64, ts: Timestamp) -> TradeUpdate {
+        TradeUpdate::new(ts, side, price, size)
     }
 
     #[test]
@@ -581,9 +629,11 @@ mod tests {
     }
 
     #[test]
-    fn book_crossing_fills_resting_buy_when_external_ask_drops() {
+    fn book_update_does_not_emit_fills_in_trade_driven_mode() {
+        // Pre-refactor regression guard. A book update that would have crossed
+        // a strategy resting order under the old "book-crossing" semantics
+        // must now produce no fill events. Fills come from trades only.
         let mut engine = PriceTimePriorityEngine::new();
-        // Resting buy at $99
         engine.on_order_request(
             &OrderRequest::Submit(make_submit(
                 "c1",
@@ -595,11 +645,31 @@ mod tests {
             )),
             100,
         );
-        assert_eq!(engine.resting_order_count(), 1);
-        // External best ask drops to $98 → crosses my $99 bid.
         let events = engine.on_book_update(
             &InstrumentId::from("SIM.MARKET"),
             &book_update(Side::Sell, 98.0, 1.0, 200),
+        );
+        assert!(events.is_empty(), "book updates must not emit fills");
+        assert_eq!(engine.resting_order_count(), 1, "resting order untouched");
+    }
+
+    #[test]
+    fn sell_trade_fills_resting_buy_at_or_above_trade_price() {
+        let mut engine = PriceTimePriorityEngine::new();
+        engine.on_order_request(
+            &OrderRequest::Submit(make_submit(
+                "c1",
+                Side::Buy,
+                OrderType::Limit,
+                TimeInForce::Gtc,
+                99.0,
+                1.0,
+            )),
+            100,
+        );
+        let events = engine.on_trade_update(
+            &InstrumentId::from("SIM.MARKET"),
+            &trade(Side::Sell, 98.0, 1.0, 200),
         );
         assert_eq!(events.len(), 1);
         match &events[0] {
@@ -607,7 +677,7 @@ mod tests {
                 side, price, quantity, ..
             } => {
                 assert_eq!(*side, Side::Buy);
-                assert_eq!(*price, 99.0); // fills at strategy's price
+                assert_eq!(*price, 99.0); // fills at strategy's better price
                 assert_eq!(*quantity, 1.0);
             }
             other => panic!("expected Filled, got {other:?}"),
@@ -616,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn book_crossing_fills_resting_sell_when_external_bid_rises() {
+    fn buy_trade_fills_resting_sell_at_or_below_trade_price() {
         let mut engine = PriceTimePriorityEngine::new();
         engine.on_order_request(
             &OrderRequest::Submit(make_submit(
@@ -629,20 +699,142 @@ mod tests {
             )),
             100,
         );
-        let events = engine.on_book_update(
+        let events = engine.on_trade_update(
             &InstrumentId::from("SIM.MARKET"),
-            &book_update(Side::Buy, 102.0, 1.0, 200),
+            &trade(Side::Buy, 102.0, 1.0, 200),
         );
         assert_eq!(events.len(), 1);
         match &events[0] {
-            OrderEvent::Filled {
-                side, price, ..
-            } => {
+            OrderEvent::Filled { side, price, .. } => {
                 assert_eq!(*side, Side::Sell);
                 assert_eq!(*price, 101.0);
             }
             other => panic!("expected Filled, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn trade_below_strategy_buy_price_does_not_fill() {
+        // Sell trade aggressed at $100; strategy's buy is at $99 (lower than
+        // the trade). The strategy was a worse-priced bid — would not have
+        // been hit ahead of the bid that the trade actually took.
+        let mut engine = PriceTimePriorityEngine::new();
+        engine.on_order_request(
+            &OrderRequest::Submit(make_submit(
+                "c1",
+                Side::Buy,
+                OrderType::Limit,
+                TimeInForce::Gtc,
+                99.0,
+                1.0,
+            )),
+            100,
+        );
+        let events = engine.on_trade_update(
+            &InstrumentId::from("SIM.MARKET"),
+            &trade(Side::Sell, 100.0, 1.0, 200),
+        );
+        assert!(events.is_empty());
+        assert_eq!(engine.resting_order_count(), 1);
+    }
+
+    #[test]
+    fn small_trade_partially_fills_larger_resting_order() {
+        let mut engine = PriceTimePriorityEngine::new();
+        engine.on_order_request(
+            &OrderRequest::Submit(make_submit(
+                "c1",
+                Side::Buy,
+                OrderType::Limit,
+                TimeInForce::Gtc,
+                99.0,
+                5.0,
+            )),
+            100,
+        );
+        let events = engine.on_trade_update(
+            &InstrumentId::from("SIM.MARKET"),
+            &trade(Side::Sell, 99.0, 2.0, 200),
+        );
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            OrderEvent::Filled { quantity, .. } => assert_eq!(*quantity, 2.0),
+            other => panic!("expected Filled, got {other:?}"),
+        }
+        // Order still resting with 3.0 remaining.
+        assert_eq!(engine.resting_order_count(), 1);
+    }
+
+    #[test]
+    fn large_trade_drains_multiple_resting_orders_in_fifo_order() {
+        let mut engine = PriceTimePriorityEngine::new();
+        // Two buys at the same price; FIFO across them.
+        let mut submit = make_submit("c1", Side::Buy, OrderType::Limit, TimeInForce::Gtc, 99.0, 1.0);
+        engine.on_order_request(&OrderRequest::Submit(submit.clone()), 100);
+        submit.client_order_id = ClientOrderId::from("c2");
+        submit.timestamp = 101;
+        engine.on_order_request(&OrderRequest::Submit(submit), 101);
+        assert_eq!(engine.resting_order_count(), 2);
+
+        let events = engine.on_trade_update(
+            &InstrumentId::from("SIM.MARKET"),
+            &trade(Side::Sell, 99.0, 1.5, 200),
+        );
+        // First order fully filled (1.0); second partially filled (0.5).
+        assert_eq!(events.len(), 2);
+        match &events[0] {
+            OrderEvent::Filled {
+                client_order_id,
+                quantity,
+                ..
+            } => {
+                assert_eq!(client_order_id.as_str(), "c1");
+                assert_eq!(*quantity, 1.0);
+            }
+            other => panic!("expected Filled, got {other:?}"),
+        }
+        match &events[1] {
+            OrderEvent::Filled {
+                client_order_id,
+                quantity,
+                ..
+            } => {
+                assert_eq!(client_order_id.as_str(), "c2");
+                assert_eq!(*quantity, 0.5);
+            }
+            other => panic!("expected Filled, got {other:?}"),
+        }
+        // c1 fully consumed; c2 still has 0.5 remaining.
+        assert_eq!(engine.resting_order_count(), 1);
+    }
+
+    #[test]
+    fn crossed_book_update_clears_external_state() {
+        let mut engine = PriceTimePriorityEngine::new();
+        let inst = InstrumentId::from("SIM.MARKET");
+        // Establish best ask = $100.
+        engine.on_book_update(&inst, &book_update(Side::Sell, 100.0, 1.0, 100));
+        // Update best bid to $101 — would cross the ask.
+        engine.on_book_update(&inst, &book_update(Side::Buy, 101.0, 1.0, 200));
+        // Now IOC at $100 should NOT fill (external state was cleared by sanitization).
+        let events = engine.on_order_request(
+            &OrderRequest::Submit(make_submit(
+                "c1",
+                Side::Buy,
+                OrderType::Ioc,
+                TimeInForce::Ioc,
+                102.0,
+                1.0,
+            )),
+            300,
+        );
+        // Expect Accepted + Expired (no qualifying external_best_ask after sanitization).
+        assert!(matches!(events[0], OrderEvent::Accepted { .. }));
+        assert!(
+            matches!(events[1], OrderEvent::Expired { .. }),
+            "IOC must expire when external state was cleared by crossed-book sanitization, got {:?}",
+            events[1]
+        );
     }
 
     #[test]
