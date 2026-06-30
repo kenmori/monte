@@ -673,6 +673,10 @@ fn apply_cancel_rejected(
             Ok(true)
         }
         OrderStatus::Live | OrderStatus::PartiallyFilled => Ok(false),
+        // Race tolerance: a cancel rejected after a fill has already
+        // taken the order to a terminal state is a no-op from the
+        // OrderManager's perspective — the order is finalized.
+        OrderStatus::Filled | OrderStatus::Canceled | OrderStatus::Expired => Ok(false),
         _ => Err(invalid_transition(order, "cancel_rejected")),
     }
 }
@@ -717,12 +721,20 @@ fn apply_fill(
     }
 
     order.fill_ids.insert(fill_id.to_owned());
+    let was_pending_cancel = matches!(order.status, OrderStatus::PendingCancel);
     order.filled_quantity += quantity;
     order.remaining_quantity = (order.remaining_quantity - quantity).max(0.0);
     order.fee_quote += fee_quote;
     order.status = if order.remaining_quantity <= f64::EPSILON {
         order.remaining_quantity = 0.0;
         OrderStatus::Filled
+    } else if was_pending_cancel {
+        // Race tolerance: a fill arriving while the order is in
+        // PendingCancel preserves the cancel intent, so the queued cancel
+        // can complete as CancelAccepted (PendingCancel -> Canceled) when
+        // it lands at the venue. Without this, the cancel response would
+        // arrive on a PartiallyFilled order and fail apply_cancel_accepted.
+        OrderStatus::PendingCancel
     } else {
         OrderStatus::PartiallyFilled
     };
@@ -868,6 +880,110 @@ mod tests {
         let order = manager.live_order(&client_order_id).unwrap();
         assert_eq!(order.status, OrderStatus::Canceled);
         assert_eq!(order.remaining_quantity, 0.0);
+    }
+
+    #[test]
+    fn partial_fill_during_pending_cancel_preserves_cancel_intent() {
+        // Race condition surfaced under venue latency: order is PendingCancel,
+        // and the matching engine fills part of it before the cancel arrives.
+        // We must keep status at PendingCancel so the subsequent CancelAccepted
+        // (PendingCancel -> Canceled) is a valid transition.
+        let mut manager = manager_with_live_bid();
+        let client_order_id = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+
+        manager
+            .apply_intents(
+                [OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                }],
+                120,
+            )
+            .unwrap();
+        assert_eq!(
+            manager.live_order(&client_order_id).unwrap().status,
+            OrderStatus::PendingCancel
+        );
+
+        manager
+            .apply_order_event(OrderEvent::Filled {
+                timestamp: 125,
+                client_order_id: client_order_id.clone(),
+                fill_id: "f-1".to_owned(),
+                side: Side::Buy,
+                price: 99.5,
+                quantity: 4.0,
+                fee_quote: 0.0,
+            })
+            .unwrap();
+        let order = manager.live_order(&client_order_id).unwrap();
+        assert_eq!(
+            order.status,
+            OrderStatus::PendingCancel,
+            "partial fill must preserve PendingCancel for the in-flight cancel"
+        );
+        assert_eq!(order.filled_quantity, 4.0);
+        assert_eq!(order.remaining_quantity, 6.0);
+
+        manager
+            .apply_order_event(OrderEvent::CancelAccepted {
+                timestamp: 130,
+                client_order_id: client_order_id.clone(),
+            })
+            .unwrap();
+        let order = manager.live_order(&client_order_id).unwrap();
+        assert_eq!(order.status, OrderStatus::Canceled);
+        assert_eq!(order.filled_quantity, 4.0);
+        assert_eq!(order.remaining_quantity, 0.0);
+    }
+
+    #[test]
+    fn full_fill_during_pending_cancel_tolerates_subsequent_cancel_rejected() {
+        // Race condition surfaced under venue latency: order is PendingCancel,
+        // the matching engine fully fills it via an external trade, then the
+        // queued cancel reaches the venue and returns CancelRejected
+        // ("order not found"). The terminal Filled state must absorb the
+        // late CancelRejected as a no-op.
+        let mut manager = manager_with_live_bid();
+        let client_order_id = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+
+        manager
+            .apply_intents(
+                [OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                }],
+                120,
+            )
+            .unwrap();
+
+        manager
+            .apply_order_event(OrderEvent::Filled {
+                timestamp: 125,
+                client_order_id: client_order_id.clone(),
+                fill_id: "f-1".to_owned(),
+                side: Side::Buy,
+                price: 99.5,
+                quantity: 10.0,
+                fee_quote: 0.0,
+            })
+            .unwrap();
+        let order = manager.live_order(&client_order_id).unwrap();
+        assert_eq!(order.status, OrderStatus::Filled);
+        assert_eq!(order.remaining_quantity, 0.0);
+
+        let applied = manager
+            .apply_order_event(OrderEvent::CancelRejected {
+                timestamp: 130,
+                client_order_id: client_order_id.clone(),
+                reason: "order not found".to_owned(),
+            })
+            .unwrap();
+        assert!(applied.is_none(), "CancelRejected after Filled is a no-op");
+        let order = manager.live_order(&client_order_id).unwrap();
+        assert_eq!(order.status, OrderStatus::Filled);
     }
 
     #[test]
