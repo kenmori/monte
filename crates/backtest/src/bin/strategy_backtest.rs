@@ -65,8 +65,11 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     .map_err(|err| anyhow!("StrategyEngine::from_config: {err:?}"))?;
 
     let primary_venue_id = VenueId::new("kuru");
+    let latency_ns: u64 = cli.latency_ms.saturating_mul(1_000_000);
     let simulated_venue: SimulatedVenue<PriceTimePriorityEngine> =
-        SimulatedVenue::standard(primary_venue_id.clone(), vec![cli.instrument.clone()]);
+        SimulatedVenue::standard(primary_venue_id.clone(), vec![cli.instrument.clone()])
+            .with_latency_ns(latency_ns);
+    println!("simulated venue latency: {} ms", cli.latency_ms);
 
     let mut router = VenueRouter::new();
     router
@@ -160,6 +163,9 @@ struct Cli {
     vault_dir: PathBuf,
     market_data_config: Option<PathBuf>,
     output_jsonl: PathBuf,
+    /// Static one-way (strategy → venue) action latency in milliseconds.
+    /// Defaults to 200 ms; pass `--latency-ms 0` to disable.
+    latency_ms: u64,
 }
 
 impl Cli {
@@ -172,6 +178,7 @@ impl Cli {
         let mut vault_dir = None;
         let mut market_data_config = None;
         let mut output_jsonl = None;
+        let mut latency_ms: Option<u64> = None;
 
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -203,6 +210,13 @@ impl Cli {
                 "--output-jsonl" => {
                     output_jsonl = Some(PathBuf::from(take(&mut args, "--output-jsonl")?))
                 }
+                "--latency-ms" => {
+                    latency_ms = Some(
+                        take(&mut args, "--latency-ms")?
+                            .parse::<u64>()
+                            .context("--latency-ms")?,
+                    )
+                }
                 "--help" | "-h" => bail!(usage()),
                 other => bail!("unknown argument {other}\n{}", usage()),
             }
@@ -218,6 +232,7 @@ impl Cli {
             market_data_config,
             output_jsonl: output_jsonl
                 .ok_or_else(|| anyhow!("--output-jsonl required\n{}", usage()))?,
+            latency_ms: latency_ms.unwrap_or(200),
         })
     }
 }
@@ -230,5 +245,6 @@ fn usage() -> &'static str {
      [--market-data-root <DIR>] \
      [--vault-dir <DIR>] \
      [--market-data-config <PATH>] \
-     --output-jsonl <PATH>"
+     --output-jsonl <PATH> \
+     [--latency-ms <MS>]   (default 200)"
 }

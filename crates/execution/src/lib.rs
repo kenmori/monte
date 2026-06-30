@@ -608,6 +608,18 @@ fn apply_accepted(
             Ok(true)
         }
         OrderStatus::Live | OrderStatus::PartiallyFilled => Ok(false),
+        // Race tolerance: with non-zero venue latency (e.g. the backtest
+        // simulator's `--latency-ms`), the strategy can issue a cancel for
+        // a still-pending submit. By the time the venue's `Accepted` reaches
+        // the OrderManager, the local order may already be in `PendingCancel`
+        // state. Record the venue_order_id so the subsequent cancel
+        // confirmation can complete, but keep the order in PendingCancel —
+        // the strategy's intent is unchanged.
+        OrderStatus::PendingCancel => {
+            order.venue_order_id = Some(venue_order_id);
+            order.updated_timestamp = timestamp;
+            Ok(true)
+        }
         _ => Err(invalid_transition(order, "accepted")),
     }
 }
