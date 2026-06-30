@@ -158,8 +158,17 @@ Each safety guard moves from kuru-mm-rust's `MultiVenueStrategy` / `venue_oms_ex
 
 ### crates/execution — extends ExecutionVenue
 
+> **As-built note (Phases 0–2):** the `VenueExecutionAdapter` trait lives in
+> `crates/execution`, but the value types (`Reconciliation`, `VenueHealthEvent`,
+> `VenueOrderSnapshot`, plus the `VenueHealth` aggregate added in Phase 2)
+> were relocated to `crates/core` mid-Phase-2 to break a latent
+> `actors → execution → actors` dep cycle introduced by the new
+> `Actor::on_venue_health` hook. `crates/execution` re-exports them so existing
+> call sites are unchanged. The trait also gained `Any` as a supertrait in
+> Phase 1 to enable typed downcast through `VenueRouter::adapter::<A>`.
+
 ```rust
-pub trait VenueExecutionAdapter: ExecutionVenue + Send {
+pub trait VenueExecutionAdapter: ExecutionVenue + Any + Send {
     fn venue_id(&self) -> &VenueId;
     fn instruments(&self) -> &[InstrumentId];
 
@@ -172,6 +181,7 @@ pub trait VenueExecutionAdapter: ExecutionVenue + Send {
     fn max_actions_per_second(&self) -> Option<f64> { None }
 }
 
+// Lives in `crates/core` (re-exported from `crates/execution`).
 pub struct Reconciliation {
     pub timestamp: Timestamp,
     pub venue_id: VenueId,
@@ -179,6 +189,7 @@ pub struct Reconciliation {
     pub position: Option<PositionSnapshot>,
 }
 
+// Lives in `crates/core` (re-exported from `crates/execution`).
 pub enum VenueHealthEvent {
     Silent           { venue: VenueId, since: Timestamp },
     SilenceRecovered { venue: VenueId },
@@ -189,11 +200,28 @@ pub enum VenueHealthEvent {
     Disconnected     { venue: VenueId },
     Reconnected      { venue: VenueId },
 }
+
+// Aggregate venue-health state folded from VenueHealthEvent stream.
+// Added in Phase 2; lives in `crates/core`, stored in
+// `StrategyState.venue_health: BTreeMap<VenueId, VenueHealth>`.
+pub enum VenueHealth {
+    Healthy,
+    Degraded { reason: String, since: Timestamp },
+    Halted   { reason: String, since: Timestamp },
+}
 ```
 
-### crates/live — new crate
+### crates/strategy — `LiveInput` (added in Phase 4)
+
+> **As-built note:** the `LiveInput` enum is owned by `crates/strategy` (file
+> `crates/strategy/src/live_input.rs`), not by `crates/live`. Reason: Phase 4's
+> `BacktestHarness` consumes `LiveInput` and lands before `crates/live` exists;
+> placing the enum in `crates/strategy` lets both harness crates import a
+> common type with the smallest blast radius, since strategy already owns
+> every engine entry point that `LiveInput` dispatches to.
 
 ```rust
+// crates/strategy/src/live_input.rs
 pub enum LiveInput {
     MarketData(MarketDataPacket),
     OrderEvent(OrderEvent),
@@ -205,10 +233,14 @@ pub enum LiveInput {
     VenueHealth(VenueHealthEvent),
     Reconciliation(Reconciliation),
 }
+```
 
+### crates/live — new crate (Phase 5)
+
+```rust
 pub struct LiveHarness<S: PostTradeSink> {
     runner: StrategyRunner<VenueRouter, S>,
-    rx: mpsc::Receiver<LiveInput>,
+    rx: mpsc::Receiver<LiveInput>, // imports algo_mm_strategy::LiveInput
     journal: Option<JournalWriter>,
     tick_interval: Duration,
 }
@@ -269,10 +301,11 @@ Decisions taken (from clarifying questions):
 
 Each phase is independently testable. Estimates assume one engineer working alone.
 
-### Phase 0 — pre-work, no behavior change (1–2 days)
+### Phase 0 — pre-work, no behavior change (1–2 days) — **shipped**
 - Add `VenueId` type to `crates/core`.
-- Define `VenueExecutionAdapter` trait with default impls (so existing `KuruExecutionVenue` compiles unchanged).
-- Add `VenueHealthEvent` and `Reconciliation` types.
+- Define `VenueExecutionAdapter` trait in `crates/execution` (required structural methods `venue_id` / `instruments` / `cancel_all` / `reconcile` / `poll_health`; default impls for capability hints `supports_replace` / `max_actions_per_second`). No existing impls — `KuruExecutionVenue` compiles unchanged.
+- Add `VenueHealthEvent`, `Reconciliation`, `VenueOrderSnapshot`, plus a minimal `PositionSnapshot` stub. **As-built:** all four landed in `crates/core` instead of `crates/execution` to break a latent `actors → execution → actors` dep cycle that surfaced in Phase 2; `crates/execution` re-exports them.
+- (Added Phase 2): `VenueHealth` aggregate state, also in `crates/core`, folded from `VenueHealthEvent`s and stored in `StrategyState.venue_health`.
 
 **Testable:** existing test suite green.
 
@@ -284,12 +317,15 @@ Each phase is independently testable. Estimates assume one engineer working alon
 
 **Testable:** the gap list itself; no code changes.
 
-### Phase 1 — VenueRouter (3–5 days)
-- Implement `VenueRouter` in `crates/engine/src/venue_router.rs`.
-- Refactor `StrategyRunner` to accept `Box<dyn ExecutionVenue>` (or keep generic, with `VenueRouter` as the typical V).
+### Phase 1 — VenueRouter (3–5 days) — **shipped**
+- Implement `VenueRouter` in `crates/execution/src/venue_router.rs`. **As-built deviation:** plan originally said `crates/engine`, but `crates/engine` had no `algo-mm-execution` dep and didn't need one; the router is pure execution-layer routing and lives next to the trait it implements.
+- Refactor `StrategyRunner` to keep generic with `V: ExecutionVenue`; `VenueRouter` is the typical V (`StrategyRunner<VenueRouter, S>`).
 - Update `KuruRuntime` to wire `VenueRouter` with one entry pointing at Kuru.
+- **(Pulled forward from Phase 6):** add a minimal `impl VenueExecutionAdapter for KuruExecutionVenue<C>` with real `venue_id` / `instruments` and no-op `cancel_all` / `reconcile` / `poll_health` marked `TODO(Phase 6)`. Required so the router can hold Kuru behind `Box<dyn VenueExecutionAdapter>`.
+- **(Pulled forward from Phase 5):** add an `Any` supertrait to `VenueExecutionAdapter` so the router exposes typed downcast (`adapter::<KuruExecutionVenue<C>>(&venue_id)`).
+- **(Pulled forward from Phase 5, Phase 0.5 follow-up):** add the `submit_quote_ladder` seam to `KuruExecutionClient` plus `KuruQuoteLevel` / `KuruQuoteLadderRequest` value types. No engine wiring yet — the per-order trait methods are preserved. Phase 5's live `KuruLiveClient` will implement this method end-to-end.
 
-**Testable:** existing Kuru tests + new unit test with two fake `VenueExecutionAdapter`s, verify instrument-based dispatch + per-venue `cancel_all`.
+**Testable:** existing Kuru tests + new unit tests with two fake `VenueExecutionAdapter`s, verify instrument-based dispatch + per-venue `cancel_all` + typed downcast.
 
 ### Phase 2 — Engine entry points for non-MD inputs (3–5 days)
 - Add `on_position_snapshot`, `on_reference_price`, `on_tick`, `on_venue_health`, `on_reconciliation`, `on_config_update`, `on_gas_balance`.
@@ -299,22 +335,27 @@ Each phase is independently testable. Estimates assume one engineer working alon
 
 **Testable:** unit tests per entry point producing correct cycles. No live wiring yet.
 
-### Phase 3 — Monad WS feed + chain position source (5–7 days) — pulled forward
+### Phase 3 — Monad WS feed + chain position source (5–7 days) — **shipped (coexist mode)**
 Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay.
 
-- Port `src/lib/monad-ws-feed/` into `crates/feeds/src/monad_ws`.
-- Emits `MarketDataPacket` (orderbook deltas) and `PositionSnapshot` (vault deltas from chain logs) into `LiveInput`.
-- Add Avro schema + writer in `crates/market_data_backfill` so this stream can be replayed.
+- Port `src/lib/monad-ws-feed/` into `crates/market_data/src/monad_ws.rs`. **As-built deviation:** plan said `crates/feeds/src/monad_ws`, but `crates/feeds/` doesn't exist; standing up a new crate for ~500 lines was over-scoped. Ported without `alloy` / `async-stream` / `lru` deps (sandbox-driven; replaced with serde-only WsLog/WsHeader, inline `BoundedLruSet`, `futures::stream::unfold`).
+- Emit `MarketDataPacket` (orderbook deltas) and `PositionSnapshot` (vault deltas from chain logs). As-built, the live capture for *orderbook* events stays on the existing `crates/market_data/src/kuru.rs` HTTP-polling path; only *vault* events use the new WS feed (coexist mode, per operator decision). **Phase 3d** (migrate orderbook capture to WS) is explicitly deferred.
+- Add Avro schema (`crates/market_data/schemas/kuru_vault_event.avsc`) + library capture (`crates/market_data/src/kuru_vault.rs`) + writer binary (`crates/market_data_archive/src/bin/kuru_vault_data_writer.rs`). **As-built deviation:** plan said `crates/market_data_backfill`, but the existing per-exchange convention places library code in `crates/market_data/` and runnable binaries in `crates/market_data_archive/`.
+- Topic-0 constants computed via `cast keccak` and hardcoded (no on-tree keccak/ABI crate).
+- Add `KuruVaultReplaySource::load_position_snapshots` in `crates/market_data/src/replay/kuru_vault.rs` — folds Deposit/Withdraw deltas into per-instrument `PositionSnapshot` stream.
+- **Note:** `LiveInput` itself is owned by Phase 4 (in `crates/strategy`), not Phase 3. Phase 3 emits raw `MarketDataPacket` / `PositionSnapshot`; Phase 4's `HistoricalMarketDataReader::load_replay_inputs` aggregates them into a sorted `Vec<LiveInput>`.
 
-**Testable:** replay a recorded Monad day; compare reconstructed books to kuru-mm-rust local books, byte-equal.
+**Testable:** unit + integration tests cover the decoder, schema round-trip, and `PositionSnapshot` time-window replay (4 integration tests in `crates/market_data/tests/kuru_vault_replay.rs`). The byte-equal-vs-kuru-mm-rust gate from the original plan requires recorded production data and remains operator-driven (tracked as a Phase-4 follow-up).
 
 ### Phase 4 — Exchange simulator (5–7 days)
 - New crate `crates/backtest`.
-- Price-time-priority `PriceTimePriorityEngine: MatchingEngine`.
-- `SimulatedVenue<M>: VenueExecutionAdapter` — supports stale-target drop, rate limit, silence (for fault injection), reconciliation.
-- New `strategy_backtest` binary using `BacktestHarness` with simulated venues.
+- `LiveInput` enum in `crates/strategy/src/live_input.rs` + `StrategyRunner::on_input` dispatch. (Pulled from Phase 5 — Phase 4's `BacktestHarness` consumes `LiveInput` and so needs the type first.)
+- `HistoricalMarketDataReader::load_replay_inputs` helper that merges `load_packets` + `KuruVaultReplaySource::load_position_snapshots` into a chronologically-sorted `Vec<LiveInput>`. (Deferred from Phase 3.)
+- Price-time-priority `PriceTimePriorityEngine: MatchingEngine`. **Phase 4 MVP fills by book-crossing only:** strategy resting orders fill when the recorded best ask/bid crosses their price; IOC orders fill against the current book up to `limit_price`. Queue priority, trade-driven fills, and gas modeling are Phase 6 refinements.
+- `SimulatedVenue<M>: VenueExecutionAdapter` — real `cancel_all` (clears the engine's resting books) and `reconcile` (returns current resting snapshot); `poll_health` returns `vec![]`. **Fault injection modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) move to Phase 6** alongside the safety machinery — Phase 4 ships the trait surface only.
+- New `strategy_backtest` binary at `crates/backtest/src/bin/strategy_backtest.rs` using `BacktestHarness` with simulated venues.
 
-**Testable:** golden backtests reproducing kuru-mm-rust quoting math (single-level subset) on recorded Monad books. Deterministic — same input → same output byte-for-byte. **This is the first-milestone gate.**
+**Testable:** unit tests for the matching engine and `SimulatedVenue` adapter trait surface; integration test driving a `Quoter`-only strategy through synthetic book updates and asserting quote-ladder + order-event propagation. The **byte-equal-vs-kuru-mm-rust gate** (originally listed as the Phase 4 milestone) requires a recorded production day and remains an operator-driven follow-up; not a sandbox CI test.
 
 ### Phase 5 — LiveHarness + LiveInput + journaling (5–7 days)
 - New crate `crates/live`.
@@ -375,16 +416,18 @@ Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay
 - `/Users/kevinz/gm/algo-trading/crates/venues/src/kuru/mod.rs` — implement `VenueExecutionAdapter`, plug in safety helpers.
 
 ### To add
-- `/Users/kevinz/gm/algo-trading/crates/engine/src/venue_router.rs`
-- `/Users/kevinz/gm/algo-trading/crates/live/` (new crate: harness, journal)
-- `/Users/kevinz/gm/algo-trading/crates/backtest/` (new crate: matching engine, simulated venue, backtest harness)
-- `/Users/kevinz/gm/algo-trading/crates/safety/` (new crate: silence, staleness, rate-limit, reconcile, fill-dedup helpers reusable across adapters)
-- `/Users/kevinz/gm/algo-trading/crates/venues/src/lighter/{mod,rate_limit,client,stream}.rs`
-- `/Users/kevinz/gm/algo-trading/crates/venues/src/hyperliquid/mod.rs`
-- `/Users/kevinz/gm/algo-trading/crates/feeds/src/monad_ws.rs` (orderbook + vault position deltas)
-- `/Users/kevinz/gm/algo-trading/crates/feeds/src/reference/{binance,coinbase,hyperliquid,okx,lighter}.rs`
-- `/Users/kevinz/gm/algo-trading/crates/post_trade/src/influx.rs`
-- `/Users/kevinz/gm/algo-trading/crates/post_trade/src/slack.rs`
+- `/Users/kevinz/gm/algo-trading/crates/execution/src/venue_router.rs` — **shipped (Phase 1)**. Plan originally said `crates/engine/`; lives in `crates/execution/` next to the traits it implements.
+- `/Users/kevinz/gm/algo-trading/crates/live/` (new crate, Phase 5: harness + journal). `LiveInput` itself lives in `crates/strategy/` (Phase 4).
+- `/Users/kevinz/gm/algo-trading/crates/backtest/` (new crate, Phase 4: matching engine, simulated venue, backtest harness, binary).
+- `/Users/kevinz/gm/algo-trading/crates/safety/` (new crate, Phase 6: silence, staleness, rate-limit, reconcile, fill-dedup helpers reusable across adapters).
+- `/Users/kevinz/gm/algo-trading/crates/venues/src/lighter/{mod,rate_limit,client,stream}.rs` — Phase 8.
+- `/Users/kevinz/gm/algo-trading/crates/venues/src/hyperliquid/mod.rs` — Phase 9.
+- `/Users/kevinz/gm/algo-trading/crates/market_data/src/monad_ws.rs` — **shipped (Phase 3a)**. Plan originally said `crates/feeds/src/monad_ws.rs`; lives in `crates/market_data/` next to the existing exchange capture code.
+- `/Users/kevinz/gm/algo-trading/crates/market_data/src/kuru_vault.rs` + `crates/market_data/schemas/kuru_vault_event.avsc` + `crates/market_data_archive/src/bin/kuru_vault_data_writer.rs` — **shipped (Phase 3b)**.
+- `/Users/kevinz/gm/algo-trading/crates/market_data/src/replay/kuru_vault.rs` — **shipped (Phase 3c)**.
+- `crates/market_data/src/reference/{binance,coinbase,hyperliquid,okx,lighter}.rs` — Phase 7. Same `crates/feeds/` placement question as monad_ws; will resolve to `crates/market_data/src/reference/` for consistency.
+- `/Users/kevinz/gm/algo-trading/crates/post_trade/src/influx.rs` — Phase 10.
+- `/Users/kevinz/gm/algo-trading/crates/post_trade/src/slack.rs` — Phase 10.
 
 ## What to port vs leave behind from kuru-mm-rust
 
@@ -414,7 +457,7 @@ Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay
 Three layers, each gating the next. None are optional.
 
 ### (a) Determinism / parity replay — the cornerstone
-The `LiveHarness` writes a journal of every `LiveInput` it consumes (timestamp + payload). The backtest harness can replay that journal and **must produce byte-identical** `StrategyEngineCycle`s and `ActionRecord`s. If a live run can't be deterministically replayed, the migration is wrong. Build this in Phase 4 and protect it with a CI test that fails on any drift.
+The `LiveHarness` writes a journal of every `LiveInput` it consumes (timestamp + payload). The backtest harness can replay that journal and **must produce byte-identical** `StrategyEngineCycle`s and `ActionRecord`s. If a live run can't be deterministically replayed, the migration is wrong. Build this in **Phase 5** (the journal is a Phase 5 artifact) and protect it with a CI test that fails on any drift.
 
 ### (b) Golden backtest diff against kuru-mm-rust
 Capture one production day from kuru-mm-rust (event journal + actions emitted). Replay events through algo-trading. Diff actions. Accept differences only when explainable (clock-driven 3s tick alignment, etc.); RNG-free portions should be exact. This catches porting bugs in actors, quoter math, and signal calculations.
