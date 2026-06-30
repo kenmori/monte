@@ -1,6 +1,8 @@
 use algo_mm_actors::StrategyMode;
-use algo_mm_core::Side;
+use algo_mm_core::{InstrumentId, PositionSnapshot, ReferencePriceTick, Side, VenueId};
+use algo_mm_execution::VenueHealth;
 use algo_mm_valuation::SignalSnapshot;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawdownParams {
@@ -38,6 +40,11 @@ pub struct StrategyState {
     pub mode: StrategyMode,
     pub drawdown_params: DrawdownParams,
     pub max_short_position: Option<f64>,
+    // Phase 2: non-MD inputs surfaced from venue adapters / live harness.
+    pub latest_position: Option<PositionSnapshot>,
+    pub reference_prices: BTreeMap<InstrumentId, ReferencePriceTick>,
+    pub gas_balance: Option<f64>,
+    pub venue_health: BTreeMap<VenueId, VenueHealth>,
 }
 
 impl StrategyState {
@@ -56,6 +63,10 @@ impl StrategyState {
             mode: StrategyMode::Normal,
             drawdown_params,
             max_short_position: None,
+            latest_position: None,
+            reference_prices: BTreeMap::new(),
+            gas_balance: None,
+            venue_health: BTreeMap::new(),
         }
     }
 
@@ -73,6 +84,10 @@ impl StrategyState {
             mode: StrategyMode::Normal,
             drawdown_params,
             max_short_position: None,
+            latest_position: None,
+            reference_prices: BTreeMap::new(),
+            gas_balance: None,
+            venue_health: BTreeMap::new(),
         }
     }
 

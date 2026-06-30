@@ -3,7 +3,7 @@ use algo_mm_runtime::{RuntimeBuildError, build_kuru_runner, open_post_trade_sink
 use algo_mm_valuation::SignalRegistry;
 use algo_mm_venues::kuru::{
     KuruCancelOrderRequest, KuruClientError, KuruExecutionClient, KuruIocOrderRequest,
-    KuruLimitOrderRequest, KuruOrderEvent,
+    KuruLimitOrderRequest, KuruOrderEvent, KuruQuoteLadderRequest,
 };
 use std::env;
 use std::fmt;
@@ -167,6 +167,13 @@ impl KuruExecutionClient for NoopKuruClient {
     }
 
     fn cancel_order(&mut self, _request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
+        Ok(())
+    }
+
+    fn submit_quote_ladder(
+        &mut self,
+        _request: KuruQuoteLadderRequest,
+    ) -> Result<(), KuruClientError> {
         Ok(())
     }
 

@@ -1481,3 +1481,302 @@ fn assert_close(actual: f64, expected: f64) {
         "expected {expected}, got {actual}"
     );
 }
+
+// ===========================================================================
+// Phase 2 — engine entry points for non-MD inputs
+// ===========================================================================
+
+use algo_mm_core::{
+    GasBalanceUpdate, PositionSnapshot, Reconciliation, ReferencePriceTick, VenueHealth,
+    VenueHealthEvent, VenueId,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn phase2_engine() -> StrategyEngine {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:p2",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "KURU.MONUSDC",
+              "quantity": 1000,
+              "max_position": 100000,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            { "id": "Midpoint:fair", "type": "Midpoint", "instrument": "KURU.MONUSDC" }
+          ],
+          "feeds": [
+            { "instrument": "KURU.MONUSDC" }
+          ],
+          "starting_position": 0,
+          "pnl_monitor_params": { "drawdown_reduce": 500, "drawdown_shutdown": 1500 }
+        }
+        "#,
+    )
+    .unwrap();
+    StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn engine_on_position_snapshot_updates_state_and_returns_empty_cycle_for_default_actors() {
+    let mut engine = phase2_engine();
+    let snapshot = PositionSnapshot {
+        timestamp: 100,
+        instrument: InstrumentId::from("KURU.MONUSDC"),
+        net_quantity: -3.5,
+    };
+
+    let cycle = engine.on_position_snapshot(snapshot.clone()).unwrap();
+
+    assert_eq!(engine.strategy.state.latest_position.as_ref(), Some(&snapshot));
+    // Quoter inherits default no-op on_position_changed → no intents.
+    assert!(cycle.order_intents.is_empty());
+    assert!(cycle.order_requests.is_empty());
+}
+
+#[test]
+fn engine_on_reference_price_stores_tick_in_state() {
+    let mut engine = phase2_engine();
+    let tick = ReferencePriceTick {
+        timestamp: 200,
+        instrument: InstrumentId::from("BIN.BTCUSDT"),
+        source: "binance".to_owned(),
+        price: 50_000.0,
+        is_valid: true,
+    };
+
+    let cycle = engine.on_reference_price(tick.clone()).unwrap();
+
+    assert_eq!(
+        engine
+            .strategy
+            .state
+            .reference_prices
+            .get(&InstrumentId::from("BIN.BTCUSDT")),
+        Some(&tick)
+    );
+    assert!(cycle.order_intents.is_empty());
+}
+
+#[test]
+fn engine_on_tick_returns_empty_cycle() {
+    let mut engine = phase2_engine();
+    let cycle = engine.on_tick(123_456_789).unwrap();
+    assert!(cycle.signal_notifications.is_empty());
+    assert!(cycle.order_intents.is_empty());
+    assert!(cycle.order_requests.is_empty());
+    assert!(cycle.metrics.is_none());
+}
+
+#[test]
+fn engine_on_venue_health_folds_event_into_aggregate() {
+    let mut engine = phase2_engine();
+    let venue = VenueId::from("kuru");
+
+    engine
+        .on_venue_health(VenueHealthEvent::Silent {
+            venue: venue.clone(),
+            since: 1_000,
+        })
+        .unwrap();
+
+    let entry = engine.strategy.state.venue_health.get(&venue).unwrap();
+    assert!(matches!(entry, VenueHealth::Degraded { .. }));
+
+    engine
+        .on_venue_health(VenueHealthEvent::SilenceRecovered {
+            venue: venue.clone(),
+        })
+        .unwrap();
+    let entry = engine.strategy.state.venue_health.get(&venue).unwrap();
+    assert_eq!(entry, &VenueHealth::Healthy);
+}
+
+#[test]
+fn engine_on_reconciliation_with_position_updates_latest_position() {
+    let mut engine = phase2_engine();
+    let position = PositionSnapshot {
+        timestamp: 500,
+        instrument: InstrumentId::from("KURU.MONUSDC"),
+        net_quantity: 7.0,
+    };
+    let reconciliation = Reconciliation {
+        timestamp: 500,
+        venue_id: VenueId::from("kuru"),
+        open_orders: vec![],
+        position: Some(position.clone()),
+    };
+
+    engine.on_reconciliation(reconciliation).unwrap();
+
+    assert_eq!(engine.strategy.state.latest_position.as_ref(), Some(&position));
+}
+
+#[test]
+fn engine_on_reconciliation_without_position_returns_empty_cycle() {
+    let mut engine = phase2_engine();
+    let reconciliation = Reconciliation {
+        timestamp: 500,
+        venue_id: VenueId::from("kuru"),
+        open_orders: vec![],
+        position: None,
+    };
+    let cycle = engine.on_reconciliation(reconciliation).unwrap();
+    assert!(cycle.order_intents.is_empty());
+    assert!(engine.strategy.state.latest_position.is_none());
+}
+
+#[test]
+fn engine_on_config_update_is_a_no_op_placeholder() {
+    let mut engine = phase2_engine();
+    let config = StrategyConfig::from_json(
+        r#"{
+          "actors": [],
+          "signals": [],
+          "feeds": [],
+          "starting_position": 0,
+          "pnl_monitor_params": { "drawdown_reduce": 500, "drawdown_shutdown": 1500 }
+        }"#,
+    )
+    .unwrap();
+    let cycle = engine.on_config_update(config).unwrap();
+    assert!(cycle.order_intents.is_empty());
+    assert!(cycle.order_requests.is_empty());
+}
+
+#[test]
+fn engine_on_gas_balance_updates_state() {
+    let mut engine = phase2_engine();
+    let update = GasBalanceUpdate {
+        timestamp: 999,
+        balance: 1.25,
+    };
+    engine.on_gas_balance(update).unwrap();
+    assert_eq!(engine.strategy.state.gas_balance, Some(1.25));
+}
+
+// --- Probe actor that records position/health callback invocations ---
+
+#[derive(Default)]
+struct Phase2ProbeShared {
+    positions: Vec<PositionSnapshot>,
+    health: Vec<VenueHealthEvent>,
+}
+
+struct Phase2ProbeActor {
+    id: ActorId,
+    shared: Rc<RefCell<Phase2ProbeShared>>,
+}
+
+impl Actor for Phase2ProbeActor {
+    fn id(&self) -> &ActorId {
+        &self.id
+    }
+    fn on_signal_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
+        Vec::new()
+    }
+    fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
+        Vec::new()
+    }
+    fn on_position_changed(
+        &self,
+        _ctx: &ActorContext,
+        snapshot: &PositionSnapshot,
+    ) -> Vec<OrderIntent> {
+        self.shared.borrow_mut().positions.push(snapshot.clone());
+        Vec::new()
+    }
+    fn on_venue_health(
+        &self,
+        _ctx: &ActorContext,
+        event: &VenueHealthEvent,
+    ) -> Vec<OrderIntent> {
+        self.shared.borrow_mut().health.push(event.clone());
+        Vec::new()
+    }
+}
+
+#[test]
+fn engine_fires_actor_position_changed_hook() {
+    let mut engine = phase2_engine();
+    // Prime the engine with a book update so the actor's fair_value snapshot exists.
+    engine
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(1, Side::Buy, 99.0, 0.0, 10_000.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(1, Side::Sell, 101.0, 0.0, 10_000.0),
+        )
+        .unwrap();
+
+    let shared = Rc::new(RefCell::new(Phase2ProbeShared::default()));
+    let probe = Box::new(Phase2ProbeActor {
+        id: ActorId::from("Probe:p1"),
+        shared: shared.clone(),
+    });
+    engine.strategy.add_actor(
+        crate::ActorSlot::new(probe, "Midpoint:fair", "KURU.MONUSDC", 0.01)
+            .with_actor_type("Probe"),
+    );
+
+    let snapshot = PositionSnapshot {
+        timestamp: 100,
+        instrument: InstrumentId::from("KURU.MONUSDC"),
+        net_quantity: 1.0,
+    };
+    engine.on_position_snapshot(snapshot.clone()).unwrap();
+
+    assert_eq!(shared.borrow().positions.as_slice(), &[snapshot]);
+}
+
+#[test]
+fn engine_fires_actor_venue_health_hook() {
+    let mut engine = phase2_engine();
+    engine
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(1, Side::Buy, 99.0, 0.0, 10_000.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(1, Side::Sell, 101.0, 0.0, 10_000.0),
+        )
+        .unwrap();
+
+    let shared = Rc::new(RefCell::new(Phase2ProbeShared::default()));
+    let probe = Box::new(Phase2ProbeActor {
+        id: ActorId::from("Probe:p2"),
+        shared: shared.clone(),
+    });
+    engine.strategy.add_actor(
+        crate::ActorSlot::new(probe, "Midpoint:fair", "KURU.MONUSDC", 0.01)
+            .with_actor_type("Probe"),
+    );
+
+    let event = VenueHealthEvent::Disconnected {
+        venue: VenueId::from("kuru"),
+    };
+    engine.on_venue_health(event.clone()).unwrap();
+
+    assert_eq!(shared.borrow().health.as_slice(), &[event]);
+}

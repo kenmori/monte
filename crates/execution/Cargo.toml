@@ -12,3 +12,6 @@ path = "src/lib.rs"
 [dependencies]
 algo-mm-actors.workspace = true
 algo-mm-core.workspace = true
+
+[dev-dependencies]
+algo-mm-core.workspace = true

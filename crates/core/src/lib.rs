@@ -46,9 +46,32 @@ id_type!(StrategyId);
 id_type!(OrderId);
 id_type!(ClientOrderId);
 id_type!(VenueOrderId);
+id_type!(VenueId);
 
 /// Event timestamp in nanoseconds since the Unix epoch.
 pub type Timestamp = u64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PositionSnapshot {
+    pub timestamp: Timestamp,
+    pub instrument: InstrumentId,
+    pub net_quantity: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReferencePriceTick {
+    pub timestamp: Timestamp,
+    pub instrument: InstrumentId,
+    pub source: String,
+    pub price: f64,
+    pub is_valid: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GasBalanceUpdate {
+    pub timestamp: Timestamp,
+    pub balance: f64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -128,3 +151,85 @@ impl TradeEvent {
         }
     }
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VenueOrderSnapshot {
+    pub venue_order_id: VenueOrderId,
+    pub client_order_id: Option<ClientOrderId>,
+    pub instrument: InstrumentId,
+    pub side: Side,
+    pub price: f64,
+    pub remaining_quantity: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reconciliation {
+    pub timestamp: Timestamp,
+    pub venue_id: VenueId,
+    pub open_orders: Vec<VenueOrderSnapshot>,
+    pub position: Option<PositionSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VenueHealthEvent {
+    Silent { venue: VenueId, since: Timestamp },
+    SilenceRecovered { venue: VenueId },
+    RateLimited { venue: VenueId, cooldown_until: Timestamp },
+    PersistentRateLimit { venue: VenueId, hits_in_window: u32 },
+    StaleTargetDropped {
+        venue: VenueId,
+        client_order_id: ClientOrderId,
+        age_ns: u64,
+    },
+    QueueBackup { venue: VenueId, depth: usize },
+    Disconnected { venue: VenueId },
+    Reconnected { venue: VenueId },
+}
+
+/// Aggregate health state of a venue, derived by folding `VenueHealthEvent`s.
+/// Held in `StrategyState.venue_health` as the engine's view of each venue.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VenueHealth {
+    Healthy,
+    Degraded { reason: String, since: Timestamp },
+    Halted { reason: String, since: Timestamp },
+}
+
+impl Default for VenueHealth {
+    fn default() -> Self {
+        Self::Healthy
+    }
+}
+
+impl VenueHealth {
+    /// Fold a `VenueHealthEvent` into this aggregate state.
+    /// Conservative policy: Disconnected / PersistentRateLimit halt the venue;
+    /// Silent / RateLimited degrade it; recovery transitions back to Healthy.
+    /// `StaleTargetDropped` and `QueueBackup` are per-request anomalies and do
+    /// not alter the aggregate.
+    pub fn apply_event(&mut self, event: &VenueHealthEvent) {
+        *self = match event {
+            VenueHealthEvent::Silent { since, .. } => Self::Degraded {
+                reason: "silent".to_owned(),
+                since: *since,
+            },
+            VenueHealthEvent::SilenceRecovered { .. } => Self::Healthy,
+            VenueHealthEvent::RateLimited { cooldown_until, .. } => Self::Degraded {
+                reason: "rate_limited".to_owned(),
+                since: *cooldown_until,
+            },
+            VenueHealthEvent::PersistentRateLimit { .. } => Self::Halted {
+                reason: "persistent_rate_limit".to_owned(),
+                since: 0,
+            },
+            VenueHealthEvent::Disconnected { .. } => Self::Halted {
+                reason: "disconnected".to_owned(),
+                since: 0,
+            },
+            VenueHealthEvent::Reconnected { .. } => Self::Healthy,
+            VenueHealthEvent::StaleTargetDropped { .. }
+            | VenueHealthEvent::QueueBackup { .. } => return,
+        };
+    }
+}
+

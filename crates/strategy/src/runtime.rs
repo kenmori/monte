@@ -3,7 +3,10 @@ use algo_mm_actors::{
     Actor, ActorContext, ActorOrderEvent, OrderIntent, RestingOrder, StrategyMode,
 };
 use algo_mm_config::{ActorConfig, PnlMonitorParams, StrategyConfig};
-use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
+use algo_mm_core::{
+    ActorId, BookEvent, InstrumentId, PositionSnapshot, Side, SignalId, StrategyId,
+    VenueHealthEvent,
+};
 use algo_mm_execution::OrderManager;
 use algo_mm_valuation::{SignalNotification, SignalSnapshot};
 use serde_json::{Map, Value};
@@ -281,6 +284,32 @@ impl StrategyRuntime {
         );
 
         intents
+    }
+
+    pub fn collect_actor_intents_from_position_change(
+        &self,
+        snapshot: &PositionSnapshot,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Vec<OrderIntent> {
+        self.collect_actor_intents_with(
+            books,
+            |slot| fair_values.get(&slot.valuation).cloned(),
+            |slot, ctx| slot.actor.on_position_changed(ctx, snapshot),
+        )
+    }
+
+    pub fn collect_actor_intents_from_venue_health(
+        &self,
+        event: &VenueHealthEvent,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Vec<OrderIntent> {
+        self.collect_actor_intents_with(
+            books,
+            |slot| fair_values.get(&slot.valuation).cloned(),
+            |slot, ctx| slot.actor.on_venue_health(ctx, event),
+        )
     }
 
     fn collect_actor_intents_with(

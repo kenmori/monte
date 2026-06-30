@@ -1,8 +1,9 @@
 use algo_mm_core::{
-    ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
+    ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, Timestamp, VenueId, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, Reconciliation,
+    SubmitOrderRequest, VenueExecutionAdapter, VenueHealthEvent,
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -246,6 +247,24 @@ pub struct KuruCancelOrderRequest {
     pub market_address: String,
     pub side: Side,
     pub is_buy: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KuruQuoteLevel {
+    pub price: f64,
+    pub size: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KuruQuoteLadderRequest {
+    pub timestamp: Timestamp,
+    pub client_order_id: ClientOrderId,
+    pub instrument: InstrumentId,
+    pub market_address: String,
+    pub bids: Vec<KuruQuoteLevel>,
+    pub asks: Vec<KuruQuoteLevel>,
+    pub replace_existing: bool,
+    pub post_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -741,6 +760,10 @@ pub trait KuruExecutionClient {
     fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError>;
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError>;
     fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError>;
+    fn submit_quote_ladder(
+        &mut self,
+        request: KuruQuoteLadderRequest,
+    ) -> Result<(), KuruClientError>;
     fn poll_events(&mut self) -> Vec<KuruOrderEvent>;
 }
 
@@ -878,6 +901,8 @@ pub struct KuruExecutionVenue<C> {
     market: KuruMarket,
     options: KuruVenueOptions,
     pending_events: VecDeque<OrderEvent>,
+    venue_id: VenueId,
+    instruments: Vec<InstrumentId>,
 }
 
 impl<C> KuruExecutionVenue<C> {
@@ -886,12 +911,20 @@ impl<C> KuruExecutionVenue<C> {
     }
 
     pub fn with_options(client: C, market: KuruMarket, options: KuruVenueOptions) -> Self {
+        let instruments = vec![market.instrument.clone()];
         Self {
             client,
             market,
             options,
             pending_events: VecDeque::new(),
+            venue_id: VenueId::new("kuru"),
+            instruments,
         }
+    }
+
+    pub fn with_venue_id(mut self, venue_id: VenueId) -> Self {
+        self.venue_id = venue_id;
+        self
     }
 
     pub fn market(&self) -> &KuruMarket {
@@ -912,6 +945,16 @@ impl<C> KuruExecutionVenue<C> {
 
     pub fn into_inner(self) -> C {
         self.client
+    }
+}
+
+impl<C: KuruExecutionClient> KuruExecutionVenue<C> {
+    pub fn submit_quote_ladder(
+        &mut self,
+        request: KuruQuoteLadderRequest,
+    ) -> Result<(), ExecutionError> {
+        validate_kuru_quote_ladder(&request, &self.market).map_err(request_error)?;
+        self.client.submit_quote_ladder(request).map_err(client_error)
     }
 }
 
@@ -946,6 +989,36 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
         self.pending_events
             .extend(self.client.poll_events().into_iter().map(OrderEvent::from));
         self.pending_events.drain(..).collect()
+    }
+}
+
+impl<C: KuruExecutionClient + Send + 'static> VenueExecutionAdapter for KuruExecutionVenue<C> {
+    fn venue_id(&self) -> &VenueId {
+        &self.venue_id
+    }
+
+    fn instruments(&self) -> &[InstrumentId] {
+        &self.instruments
+    }
+
+    // TODO(Phase 6): track open orders here and issue real cancel requests.
+    fn cancel_all(&mut self, _reason: &str) -> Result<(), ExecutionError> {
+        Ok(())
+    }
+
+    // TODO(Phase 6): query the chain for actual open orders and vault balances.
+    fn reconcile(&mut self) -> Result<Reconciliation, ExecutionError> {
+        Ok(Reconciliation {
+            timestamp: 0,
+            venue_id: self.venue_id.clone(),
+            open_orders: vec![],
+            position: None,
+        })
+    }
+
+    // TODO(Phase 6): emit Silent / RateLimited / Disconnected based on adapter timers.
+    fn poll_health(&mut self) -> Vec<VenueHealthEvent> {
+        vec![]
     }
 }
 
@@ -1037,6 +1110,22 @@ pub fn to_kuru_cancel_order(
         side: request.side,
         is_buy: side_to_is_buy(request.side),
     })
+}
+
+pub fn validate_kuru_quote_ladder(
+    request: &KuruQuoteLadderRequest,
+    market: &KuruMarket,
+) -> Result<(), KuruRequestError> {
+    ensure_market_instrument(&request.instrument, market)?;
+    for level in &request.bids {
+        ensure_positive("bid_price", level.price)?;
+        ensure_positive("bid_size", level.size)?;
+    }
+    for level in &request.asks {
+        ensure_positive("ask_price", level.price)?;
+        ensure_positive("ask_size", level.size)?;
+    }
+    Ok(())
 }
 
 pub fn side_to_is_buy(side: Side) -> bool {
@@ -1212,6 +1301,9 @@ fn client_error(error: KuruClientError) -> ExecutionError {
     ExecutionError::new(format!("Kuru client error: {error}"))
 }
 
+// Inline per CLAUDE.md test-placement rule: tests need `FakeKuruClient`, which
+// implements the `KuruExecutionClient` trait and exists only as a test mock —
+// it should not join this crate's public API.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1221,6 +1313,7 @@ mod tests {
         SubmitLimit(KuruLimitOrderRequest),
         SubmitIoc(KuruIocOrderRequest),
         Cancel(KuruCancelOrderRequest),
+        SubmitQuoteLadder(KuruQuoteLadderRequest),
     }
 
     #[derive(Default)]
@@ -1249,6 +1342,14 @@ mod tests {
 
         fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
             self.calls.push(KuruCall::Cancel(request));
+            self.next_error.take().map_or(Ok(()), Err)
+        }
+
+        fn submit_quote_ladder(
+            &mut self,
+            request: KuruQuoteLadderRequest,
+        ) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::SubmitQuoteLadder(request));
             self.next_error.take().map_or(Ok(()), Err)
         }
 
@@ -1649,6 +1750,60 @@ mod tests {
                 .unwrap(),
             TradeUpdate::new(1_711_000_000_000_000_000, Side::Sell, 100.50, 10.5)
         );
+    }
+
+    fn quote_ladder() -> KuruQuoteLadderRequest {
+        KuruQuoteLadderRequest {
+            timestamp: 100,
+            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|ladder|1"),
+            instrument: InstrumentId::from("KURU.MONUSDC"),
+            market_address: "0xmarket".to_owned(),
+            bids: vec![
+                KuruQuoteLevel { price: 99.5, size: 10.0 },
+                KuruQuoteLevel { price: 99.0, size: 20.0 },
+            ],
+            asks: vec![
+                KuruQuoteLevel { price: 100.5, size: 10.0 },
+                KuruQuoteLevel { price: 101.0, size: 20.0 },
+            ],
+            replace_existing: true,
+            post_only: true,
+        }
+    }
+
+    #[test]
+    fn quote_ladder_submit_passes_through_to_client() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+        let ladder = quote_ladder();
+
+        venue.submit_quote_ladder(ladder.clone()).unwrap();
+
+        assert_eq!(
+            venue.client().calls,
+            vec![KuruCall::SubmitQuoteLadder(ladder)]
+        );
+    }
+
+    #[test]
+    fn quote_ladder_rejects_mismatched_instrument() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+        let mut ladder = quote_ladder();
+        ladder.instrument = InstrumentId::from("KURU.ETHUSDC");
+
+        let err = venue.submit_quote_ladder(ladder).unwrap_err();
+        assert!(err.to_string().contains("does not match"));
+        assert!(venue.client().calls.is_empty());
+    }
+
+    #[test]
+    fn quote_ladder_rejects_non_positive_level() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+        let mut ladder = quote_ladder();
+        ladder.bids[0].size = 0.0;
+
+        let err = venue.submit_quote_ladder(ladder).unwrap_err();
+        assert!(err.to_string().contains("bid_size"));
+        assert!(venue.client().calls.is_empty());
     }
 
     fn market() -> KuruMarket {

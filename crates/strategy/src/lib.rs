@@ -66,5 +66,8 @@ impl fmt::Display for StrategyBuildError {
 
 impl std::error::Error for StrategyBuildError {}
 
+// Inline per CLAUDE.md test-placement rule: tests reach into private items —
+// `engine.strategy.state` internals, the `Phase2ProbeActor` test fixture, and
+// shared test helpers that should not join this crate's public API.
 #[cfg(test)]
 mod tests;

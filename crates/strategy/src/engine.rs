@@ -4,7 +4,10 @@ use crate::{
 };
 use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent};
 use algo_mm_config::StrategyConfig;
-use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
+use algo_mm_core::{
+    ActorId, BookEvent, GasBalanceUpdate, InstrumentId, PositionSnapshot, Reconciliation,
+    ReferencePriceTick, SignalId, Timestamp, VenueHealth, VenueHealthEvent,
+};
 use algo_mm_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, OrderStatus,
 };
@@ -218,6 +221,129 @@ impl StrategyEngine {
             action_records,
             fill_record,
         })
+    }
+
+    pub fn on_position_snapshot(
+        &mut self,
+        snapshot: PositionSnapshot,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        let timestamp = snapshot.timestamp;
+        self.strategy.state.latest_position = Some(snapshot.clone());
+        let fair_values = self.signal_snapshots();
+        let books = self.aggregate_books();
+        self.strategy.sync_resting_orders(&self.order_manager);
+        let order_intents = self
+            .strategy
+            .collect_actor_intents_from_position_change(&snapshot, &fair_values, &books);
+        let order_requests = self
+            .order_manager
+            .apply_intents(order_intents.clone(), timestamp)?;
+        let action_records = self.action_records_for_requests(&order_requests, &fair_values);
+        self.strategy.sync_resting_orders(&self.order_manager);
+        Ok(StrategyEngineCycle {
+            signal_notifications: Vec::new(),
+            end_of_packet_signal_notifications: Vec::new(),
+            metrics: self.mark_to_fair_value_from(&fair_values),
+            order_intents,
+            order_requests,
+            action_records,
+        })
+    }
+
+    pub fn on_reference_price(
+        &mut self,
+        tick: ReferencePriceTick,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        // Phase 2: store the tick in state. Engine-to-signal routing arrives in Phase 7
+        // (see strategy_migration.md §"Phase 7 — Reference market feeds").
+        self.strategy
+            .state
+            .reference_prices
+            .insert(tick.instrument.clone(), tick);
+        Ok(empty_cycle())
+    }
+
+    pub fn on_tick(
+        &mut self,
+        _timestamp: Timestamp,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        // Phase 2: heartbeat plumbing only. Tick-driven behaviour (silence detection,
+        // inactive cancel-all) lands in Phase 6 alongside the safety machinery.
+        Ok(empty_cycle())
+    }
+
+    pub fn on_venue_health(
+        &mut self,
+        event: VenueHealthEvent,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        let venue_id = match &event {
+            VenueHealthEvent::Silent { venue, .. }
+            | VenueHealthEvent::SilenceRecovered { venue }
+            | VenueHealthEvent::RateLimited { venue, .. }
+            | VenueHealthEvent::PersistentRateLimit { venue, .. }
+            | VenueHealthEvent::StaleTargetDropped { venue, .. }
+            | VenueHealthEvent::QueueBackup { venue, .. }
+            | VenueHealthEvent::Disconnected { venue }
+            | VenueHealthEvent::Reconnected { venue } => venue.clone(),
+        };
+        let aggregate = self
+            .strategy
+            .state
+            .venue_health
+            .entry(venue_id)
+            .or_insert_with(VenueHealth::default);
+        aggregate.apply_event(&event);
+
+        let timestamp = current_engine_timestamp(&event);
+        let fair_values = self.signal_snapshots();
+        let books = self.aggregate_books();
+        self.strategy.sync_resting_orders(&self.order_manager);
+        let order_intents = self
+            .strategy
+            .collect_actor_intents_from_venue_health(&event, &fair_values, &books);
+        let order_requests = self
+            .order_manager
+            .apply_intents(order_intents.clone(), timestamp)?;
+        let action_records = self.action_records_for_requests(&order_requests, &fair_values);
+        self.strategy.sync_resting_orders(&self.order_manager);
+        Ok(StrategyEngineCycle {
+            signal_notifications: Vec::new(),
+            end_of_packet_signal_notifications: Vec::new(),
+            metrics: self.mark_to_fair_value_from(&fair_values),
+            order_intents,
+            order_requests,
+            action_records,
+        })
+    }
+
+    pub fn on_reconciliation(
+        &mut self,
+        reconciliation: Reconciliation,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        // Phase 2: capture the position from the reconciliation snapshot if present, and
+        // fire the actor `on_position_changed` hook. Full open-order reconciliation (diff
+        // against `OrderManager` live state) is Phase 6 work.
+        if let Some(position) = &reconciliation.position {
+            return self.on_position_snapshot(position.clone());
+        }
+        Ok(empty_cycle())
+    }
+
+    pub fn on_config_update(
+        &mut self,
+        _config: StrategyConfig,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        // Phase 2: no-op acknowledging the update. Hot reload semantics (re-validate,
+        // re-build signal DAG, swap actors atomically) are Phase 5 work.
+        Ok(empty_cycle())
+    }
+
+    pub fn on_gas_balance(
+        &mut self,
+        update: GasBalanceUpdate,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        self.strategy.state.gas_balance = Some(update.balance);
+        Ok(empty_cycle())
     }
 
     fn collect_cycle(
@@ -471,4 +597,27 @@ fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<Signa
         }
     }
     notifications
+}
+
+fn empty_cycle() -> StrategyEngineCycle {
+    StrategyEngineCycle {
+        signal_notifications: Vec::new(),
+        end_of_packet_signal_notifications: Vec::new(),
+        metrics: None,
+        order_intents: Vec::new(),
+        order_requests: Vec::new(),
+        action_records: Vec::new(),
+    }
+}
+
+fn current_engine_timestamp(event: &VenueHealthEvent) -> Timestamp {
+    // Most `VenueHealthEvent` variants carry an event-specific timestamp; pull it where
+    // possible so order requests emitted in response are timestamped consistently with
+    // the trigger. For variants without a natural timestamp (e.g. Reconnected) we fall
+    // back to 0 — Phase 5 will plumb a real engine clock here.
+    match event {
+        VenueHealthEvent::Silent { since, .. } => *since,
+        VenueHealthEvent::RateLimited { cooldown_until, .. } => *cooldown_until,
+        _ => 0,
+    }
 }

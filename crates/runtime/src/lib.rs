@@ -1,5 +1,6 @@
 use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
-use algo_mm_core::{InstrumentId, SignalId};
+use algo_mm_core::{SignalId, VenueId};
+use algo_mm_execution::{VenueRouter, VenueRouterError};
 use algo_mm_feed::Feed;
 use algo_mm_post_trade::{JsonlPostTradeWriter, PostTradeSink};
 use algo_mm_strategy::{
@@ -16,6 +17,7 @@ use algo_mm_venues::kuru::{
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter};
+use std::marker::PhantomData;
 use std::path::Path;
 
 pub type RuntimeJsonlPostTradeSink = JsonlPostTradeWriter<BufWriter<File>>;
@@ -27,6 +29,13 @@ pub enum RuntimeBuildError {
     Io(io::Error),
     MissingField(&'static str),
     UnsupportedVenue(String),
+    Router(VenueRouterError),
+}
+
+impl From<VenueRouterError> for RuntimeBuildError {
+    fn from(error: VenueRouterError) -> Self {
+        Self::Router(error)
+    }
 }
 
 #[derive(Debug)]
@@ -55,25 +64,30 @@ impl<SinkError> From<KuruMarketDataClientError> for KuruRuntimeError<SinkError> 
 }
 
 pub struct KuruRuntime<C, S> {
-    pub runner: StrategyRunner<KuruExecutionVenue<C>, S>,
+    pub runner: StrategyRunner<VenueRouter, S>,
     pub feed: Feed,
     pub trade_side_mode: KuruTradeSideMode,
+    market: KuruMarket,
+    _phantom: PhantomData<fn() -> C>,
 }
 
 impl<C, S> KuruRuntime<C, S>
 where
-    C: KuruExecutionClient,
+    C: KuruExecutionClient + Send + 'static,
     S: PostTradeSink,
 {
     pub fn new(
-        runner: StrategyRunner<KuruExecutionVenue<C>, S>,
-        instrument: impl Into<InstrumentId>,
+        runner: StrategyRunner<VenueRouter, S>,
+        market: KuruMarket,
         trade_side_mode: KuruTradeSideMode,
     ) -> Self {
+        let instrument = market.instrument.clone();
         Self {
             runner,
             feed: Feed::new(instrument),
             trade_side_mode,
+            market,
+            _phantom: PhantomData,
         }
     }
 
@@ -84,17 +98,13 @@ where
         signal_registry: &SignalRegistry,
         trade_side_mode: KuruTradeSideMode,
     ) -> Result<Self, RuntimeBuildError> {
-        let instrument = config
-            .venue
-            .instrument()
-            .cloned()
-            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
+        let market = build_kuru_market(&config.venue)?;
         let runner = build_kuru_runner(config, client, sink, signal_registry)?;
-        Ok(Self::new(runner, instrument, trade_side_mode))
+        Ok(Self::new(runner, market, trade_side_mode))
     }
 
     pub fn market(&self) -> &KuruMarket {
-        self.runner.venue.market()
+        &self.market
     }
 
     pub fn on_depth_snapshot(
@@ -176,6 +186,7 @@ impl fmt::Display for RuntimeBuildError {
             Self::Io(error) => error.fmt(f),
             Self::MissingField(field) => write!(f, "missing runtime config field {field}"),
             Self::UnsupportedVenue(venue_type) => write!(f, "unsupported venue type {venue_type}"),
+            Self::Router(error) => error.fmt(f),
         }
     }
 }
@@ -264,16 +275,19 @@ pub fn build_kuru_runner<C, S>(
     client: C,
     sink: S,
     signal_registry: &SignalRegistry,
-) -> Result<StrategyRunner<KuruExecutionVenue<C>, S>, RuntimeBuildError>
+) -> Result<StrategyRunner<VenueRouter, S>, RuntimeBuildError>
 where
-    C: KuruExecutionClient,
+    C: KuruExecutionClient + Send + 'static,
     S: PostTradeSink,
 {
     let engine = build_strategy_engine(config, signal_registry)?;
     let market = build_kuru_market(&config.venue)?;
     let options = build_kuru_options(&config.venue)?;
     let venue = KuruExecutionVenue::with_options(client, market, options);
-    Ok(StrategyRunner::new(engine, venue, sink))
+    let venue_id = VenueId::new("kuru");
+    let mut router = VenueRouter::new();
+    router.register(venue_id, Box::new(venue))?;
+    Ok(StrategyRunner::new(engine, router, sink))
 }
 
 pub fn open_post_trade_sink(
@@ -319,7 +333,7 @@ mod tests {
     use algo_mm_post_trade::InMemoryPostTradeSink;
     use algo_mm_venues::kuru::{
         KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
-        KuruOrderEvent,
+        KuruOrderEvent, KuruQuoteLadderRequest,
     };
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -329,6 +343,7 @@ mod tests {
         SubmitLimit(KuruLimitOrderRequest),
         SubmitIoc(KuruIocOrderRequest),
         Cancel(KuruCancelOrderRequest),
+        SubmitQuoteLadder(KuruQuoteLadderRequest),
     }
 
     #[derive(Default)]
@@ -350,6 +365,14 @@ mod tests {
 
         fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
             self.calls.push(KuruCall::Cancel(request));
+            Ok(())
+        }
+
+        fn submit_quote_ladder(
+            &mut self,
+            request: KuruQuoteLadderRequest,
+        ) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::SubmitQuoteLadder(request));
             Ok(())
         }
 
@@ -427,8 +450,12 @@ mod tests {
             runner.engine.order_manager.strategy_id().as_str(),
             "Strategy:test"
         );
-        assert_eq!(runner.venue.market().symbol, "MON_USDC");
-        assert!(runner.venue.options().ioc_use_margin);
+        let venue = runner
+            .venue
+            .adapter::<KuruExecutionVenue<FakeKuruClient>>(&VenueId::new("kuru"))
+            .expect("kuru venue registered");
+        assert_eq!(venue.market().symbol, "MON_USDC");
+        assert!(venue.options().ioc_use_margin);
     }
 
     #[test]
@@ -497,15 +524,14 @@ mod tests {
         assert_eq!(cycles.len(), 2);
         assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
         assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
-        assert_eq!(bot.runner.venue.client().calls.len(), 2);
-        assert!(matches!(
-            bot.runner.venue.client().calls[0],
-            KuruCall::SubmitLimit(_)
-        ));
-        assert!(matches!(
-            bot.runner.venue.client().calls[1],
-            KuruCall::SubmitLimit(_)
-        ));
+        let venue = bot
+            .runner
+            .venue
+            .adapter::<KuruExecutionVenue<FakeKuruClient>>(&VenueId::new("kuru"))
+            .expect("kuru venue registered");
+        assert_eq!(venue.client().calls.len(), 2);
+        assert!(matches!(venue.client().calls[0], KuruCall::SubmitLimit(_)));
+        assert!(matches!(venue.client().calls[1], KuruCall::SubmitLimit(_)));
     }
 
     #[test]

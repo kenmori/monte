@@ -1,10 +1,15 @@
 use algo_mm_actors::{OrderIntent, RestingOrder};
 use algo_mm_core::{
     ActorId, ClientOrderId, InstrumentId, OrderType, Side, StrategyId, TimeInForce, Timestamp,
-    VenueOrderId,
+    VenueId, VenueOrderId,
 };
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+
+pub mod venue_router;
+pub use algo_mm_core::{Reconciliation, VenueHealth, VenueHealthEvent, VenueOrderSnapshot};
+pub use venue_router::{VenueRouter, VenueRouterError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderStatus {
@@ -1087,3 +1092,25 @@ mod tests {
         assert!(venue.poll().is_empty());
     }
 }
+
+// `VenueOrderSnapshot`, `Reconciliation`, `VenueHealthEvent`, and `VenueHealth`
+// live in `algo_mm_core` (they are pure data types referenced by both this crate
+// and `algo_mm_actors`, which would otherwise be a dependency cycle). They are
+// re-exported via the top-level `use algo_mm_core::{...}` statement.
+
+pub trait VenueExecutionAdapter: ExecutionVenue + Any + Send {
+    fn venue_id(&self) -> &VenueId;
+    fn instruments(&self) -> &[InstrumentId];
+
+    fn cancel_all(&mut self, reason: &str) -> Result<(), ExecutionError>;
+    fn reconcile(&mut self) -> Result<Reconciliation, ExecutionError>;
+    fn poll_health(&mut self) -> Vec<VenueHealthEvent>;
+
+    fn supports_replace(&self) -> bool {
+        false
+    }
+    fn max_actions_per_second(&self) -> Option<f64> {
+        None
+    }
+}
+

@@ -5,7 +5,10 @@ mod quoter;
 pub use aggressor::Aggressor;
 pub use quoter::Quoter;
 
-use algo_mm_core::{ActorId, BookEvent, ClientOrderId, InstrumentId, Side, Timestamp};
+use algo_mm_core::{
+    ActorId, BookEvent, ClientOrderId, InstrumentId, PositionSnapshot, Side, Timestamp,
+    VenueHealthEvent,
+};
 use algo_mm_valuation::SignalSnapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +123,20 @@ pub trait Actor {
         Vec::new()
     }
     fn on_order_event(&self, _ctx: &ActorContext, _event: &ActorOrderEvent) -> Vec<OrderIntent> {
+        Vec::new()
+    }
+    fn on_position_changed(
+        &self,
+        _ctx: &ActorContext,
+        _snapshot: &PositionSnapshot,
+    ) -> Vec<OrderIntent> {
+        Vec::new()
+    }
+    fn on_venue_health(
+        &self,
+        _ctx: &ActorContext,
+        _event: &VenueHealthEvent,
+    ) -> Vec<OrderIntent> {
         Vec::new()
     }
 }

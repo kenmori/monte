@@ -1,5 +1,9 @@
 use crate::{MarketDataPacket, StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle};
-use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_config::StrategyConfig;
+use algo_mm_core::{
+    GasBalanceUpdate, InstrumentId, PositionSnapshot, Reconciliation, ReferencePriceTick,
+    Timestamp, VenueHealthEvent,
+};
 use algo_mm_execution::{
     ExecutionError, ExecutionVenue, OrderEvent, OrderManagerError, OrderRequest,
 };
@@ -102,6 +106,69 @@ where
             cycles.push(self.on_order_event(event)?);
         }
         Ok(cycles)
+    }
+
+    pub fn on_position_snapshot(
+        &mut self,
+        snapshot: PositionSnapshot,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_position_snapshot(snapshot)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_reference_price(
+        &mut self,
+        tick: ReferencePriceTick,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_reference_price(tick)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_tick(
+        &mut self,
+        timestamp: Timestamp,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_tick(timestamp)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_venue_health(
+        &mut self,
+        event: VenueHealthEvent,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_venue_health(event)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_reconciliation(
+        &mut self,
+        reconciliation: Reconciliation,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_reconciliation(reconciliation)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_config_update(
+        &mut self,
+        config: StrategyConfig,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_config_update(config)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_gas_balance(
+        &mut self,
+        update: GasBalanceUpdate,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_gas_balance(update)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
     }
 
     fn handle_market_data_cycle_outputs(

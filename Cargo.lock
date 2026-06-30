@@ -123,6 +123,7 @@ version = "0.1.0"
 dependencies = [
  "algo-mm-config",
  "algo-mm-core",
+ "algo-mm-execution",
  "algo-mm-feed",
  "algo-mm-post-trade",
  "algo-mm-strategy",

@@ -1,0 +1,449 @@
+# Plan: Migrate kuru-mm-rust HFT strategy into algo-trading framework
+
+## Context
+
+`kuru-mm-rust` (staging) is a production multi-venue HFT market-making strategy quoting Kuru spot (onchain) hedged against perp venues (Lighter, Hyperliquid). It works, but:
+
+- It has no backtesting framework — strategy logic can only be exercised live.
+- Its event bus is `tokio::broadcast` channels carrying a single fat `Event` enum (market data, OMS events, config updates, RPC events, telemetry) — coupling everything to async tokio.
+- Multi-venue support exists but is hand-rolled inside one giant `MultiVenueStrategy` struct.
+- Recent commits (`e641e06`, `88188db`, `8786ed9`, `d576cdc`, `fe25d30`) added critical safety mechanisms (silence detection, stale-target drop, inactive cancel-all, OMS recovery) — these were *fixes for production incidents* and must not regress.
+
+`algo-trading` is a newer Rust framework designed for HFT — deterministic, single-threaded `StrategyEngine`, signal DAG, `Actor`/`ExecutionVenue` traits, post-trade records, historical Avro replay. It has cleaner abstractions but is missing: exchange simulator, multi-venue execution routing, async live harness, non-market-data inputs, per-venue safety machinery, additional venue adapters (Lighter, Hyperliquid), reference price feeds, Monad WS feed.
+
+Goal: a single strategy implementation runnable in either backtest or live by config switch, multi-venue/multi-instrument by construction, with the full safety net from kuru-mm-rust enforced inside the framework — not in the strategy class itself.
+
+## Guiding principles
+
+1. **The sync `StrategyEngine` is load-bearing and stays sync.** Determinism, replayability, the entire backtest investment depend on the engine being a pure function `(input) -> cycle`. Async lives in the harness, never inside engine logic.
+2. **Strategy class = same struct, same code, same JSON config, in both modes.** Live/backtest split lives only at three boundaries: input source, `ExecutionVenue` impls, and `PostTradeSink` impls.
+3. **Multi-venue by routing, not by engine awareness.** Instruments already encode venue prefix (`KURU.MONUSDC`, `LIGHTER.MON-PERP`); a `VenueRouter` implements `ExecutionVenue` and dispatches per-instrument. The engine never knows there's more than one venue.
+4. **Safety mechanisms (rate limits, silence detection, staleness, reconciliation) live in the venue adapter layer.** The engine receives policy-level `VenueHealthEvent`s; the *mechanism* (token bucket, timers, REST recon) is the adapter's responsibility.
+5. **Non-market-data inputs flow through a `LiveInput` enum at the harness level.** Do not pollute `MarketDataPacket`, which has a tight invariant (single timestamp, drives the signal DAG, ends with end-of-packet flush).
+
+## Target architecture
+
+```text
+                  Live mode                         Backtest mode
+            ┌─────────────────────┐         ┌─────────────────────────┐
+            │ tokio I/O tasks     │         │ Recorded LiveInput      │
+            │ (WS, REST, RPC,     │         │ iterator (journal or    │
+            │  Mongo, Slack)      │         │ historical Avro joiner) │
+            └──────────┬──────────┘         └────────────┬────────────┘
+                       │                                 │
+                       │ mpsc::Sender<LiveInput>         │ in-process iterator
+                       ▼                                 ▼
+            ┌─────────────────────────────────────────────────────┐
+            │                  LiveInput stream                   │
+            │   MarketData | OrderEvent | PositionSnapshot |      │
+            │   ReferencePrice | GasBalance | ConfigUpdate |      │
+            │   Tick | VenueHealth | Reconciliation               │
+            └─────────────────────────┬───────────────────────────┘
+                                      │
+                                      ▼
+            ┌─────────────────────────────────────────────────────┐
+            │            StrategyEngine (sync, deterministic)     │
+            │   on_market_data_packet / on_order_event /          │
+            │   on_position_snapshot / on_reference_price /       │
+            │   on_tick / on_venue_health / on_reconciliation     │
+            └─────────────────────────┬───────────────────────────┘
+                                      │ OrderRequests
+                                      ▼
+            ┌─────────────────────────────────────────────────────┐
+            │      VenueRouter : ExecutionVenue                   │
+            │   dispatches by request.instrument → VenueId        │
+            └────┬────────────┬─────────────┬──────────────┬──────┘
+                 ▼            ▼             ▼              ▼
+            ┌────────┐   ┌────────┐    ┌─────────┐    ┌────────┐
+            │ Kuru   │   │ Lighter│    │ HyperL  │    │ Sim    │
+            │ Adapter│   │ Adapter│    │ Adapter │    │ Venue  │
+            │        │   │        │    │         │    │ (BT)   │
+            │  rate  │   │  rate  │    │  rate   │    │ match- │
+            │  limit │   │  limit │    │  limit  │    │  ing   │
+            │  recon │   │  recon │    │  recon  │    │ engine │
+            │  silnc │   │  silnc │    │  silnc  │    │        │
+            │  stale │   │  stale │    │  stale  │    │        │
+            └────────┘   └────────┘    └─────────┘    └────────┘
+```
+
+The diagram makes the discipline visible: the engine is *identical* in both modes; the only swaps happen at the top (input source) and bottom (venue adapters). The strategy struct is the same struct.
+
+## Strategy unification — what flips between modes
+
+| Layer | Live | Backtest |
+|---|---|---|
+| Harness | `algo_mm_live::LiveHarness` (tokio, MPSC, real network) | `algo_mm_backtest::BacktestHarness` (sync, journal/Avro iterator) |
+| Market data source | WS clients (Kuru WS, Lighter WS, Binance/HL ref feeds) | `HistoricalMarketDataReader` |
+| `ExecutionVenue` impls | `KuruExecutionVenue<RealClient>`, `LighterExecutionVenue`, `HyperliquidExecutionVenue` | `SimulatedVenue<PriceTimePriorityEngine>` per instrument |
+| Position source | Adapters emit `PositionSnapshot` from fills + chain WS + REST recon | Simulator emits `PositionSnapshot` from simulated fills + chain replay |
+| Reference price source | Live WS feeds (Binance, Coinbase, HL, OKX) | Recorded reference price ticks |
+| `PostTradeSink` | JSONL + Influx + Slack | JSONL only |
+| Config source | Mongo tailer + file watcher | JSON file (no hot reload) |
+
+**Everything else is the same code.** `StrategyEngine`, `StrategyRuntime`, every `Actor`, every `Signal`, `OrderManager`, `VenueRouter`, the `RuntimeConfig` schema, every `ActionRecord` / `FillRecord` field. The user request — "switching modes = changing a config file" — is satisfied by a `mode: live|backtest` field that selects the harness wiring function.
+
+## Multi-venue / multi-instrument extensibility
+
+**`VenueRouter`** (new) implements `ExecutionVenue` and dispatches by `request.instrument`:
+
+```rust
+// crates/engine/src/venue_router.rs
+pub struct VenueRouter {
+    venues: HashMap<VenueId, Box<dyn VenueExecutionAdapter>>,
+    instrument_to_venue: HashMap<InstrumentId, VenueId>,
+}
+
+impl ExecutionVenue for VenueRouter {
+    fn submit(&mut self, r: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        let venue_id = self.instrument_to_venue.get(&r.instrument)
+            .ok_or_else(|| ExecutionError::new(format!("no venue for {}", r.instrument)))?;
+        self.venues.get_mut(venue_id).unwrap().submit(r)
+    }
+    fn cancel(&mut self, r: CancelOrderRequest) -> Result<(), ExecutionError> { /* mirror */ }
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        self.venues.values_mut().flat_map(|v| v.poll()).collect()
+    }
+}
+```
+
+**Why a router, not a multi-venue engine.** Making `StrategyEngine` aware of `Vec<Venue>` would explode the type surface (cycles become per-venue), break the single-timestamp packet invariant, and gain nothing the kuru-mm-rust strategy doesn't already get from per-instrument routing. The router keeps existing single-venue users (today's Kuru bot) zero-cost: their `KuruExecutionVenue` becomes a `VenueRouter` with one entry.
+
+**Multi-instrument is already largely supported** by the engine (`BTreeMap<InstrumentId, BookEvent>`, per-instrument `Feed`). Gaps to fix:
+- `StrategyRunner` currently takes `V: ExecutionVenue` as a single type — refactor to `Box<dyn ExecutionVenue>` so a router can be substituted.
+- `actors/src/multi_venue/quoter.rs` only supports one quote level. Replace with a per-venue, per-level quoter design where each `Actor` instance owns one `(venue, level)` pair, and a `Portfolio` signal exposes aggregate position. The existing actor model handles this fine — it's just configuration.
+
+## Data parity — every input has a backtest source
+
+`kuru-mm-rust` consumes these inputs; each must have an equivalent producer for backtest.
+
+| Input | Live producer | Backtest producer | Algo-trading entry point |
+|---|---|---|---|
+| Kuru spot orderbook | Monad WS → `MonadWsEvent` → orderbook delta | Avro replay of Kuru depth | `on_market_data_packet` (Snapshot/Level) |
+| Perp venue orderbook (Lighter) | Lighter WS book stream | Avro replay | `on_market_data_packet` |
+| Perp venue orderbook (HL) | HL REST poll | Avro replay | `on_market_data_packet` |
+| Public trades (all venues) | WS trade stream | Avro replay | `on_market_data_packet` (PublicTrade) |
+| Own fills | Venue OMS adapter | Simulator | `on_order_event` (Filled) |
+| Kuru vault position deltas | Monad WS vault logs | Avro replay of vault logs | `on_position_snapshot` |
+| Perp venue position | OMS state + REST recon | Simulator + recorded recon | `on_position_snapshot` |
+| Reference prices (Binance/Coinbase/HL/OKX) | Live WS feeds | Recorded reference ticks | `on_reference_price` |
+| Gas balance | RPC poll | Recorded snapshots (or sim defaults) | `on_gas_balance` (engine-internal state) |
+| Config updates | Mongo tailer | None (loaded at start) | `on_config_update` |
+| Tick (3s heartbeat) | Tokio interval | Synthesized by harness at fixed cadence | `on_tick` |
+| Venue health events | Adapter timers | Simulator can synthesize for fault injection | `on_venue_health` |
+| Reconciliation snapshots | Adapter periodic REST | Simulator periodic state dump | `on_reconciliation` |
+
+**The single most important rule:** if it influences strategy logic in live, it must come through a `LiveInput` variant that the backtest can also produce. No backdoors, no "well in live we also have X but the backtest doesn't see it." A parity test (see §Verification) enforces this.
+
+## Safety machinery — moves into the venue adapter layer
+
+Each safety guard moves from kuru-mm-rust's `MultiVenueStrategy` / `venue_oms_executor` into the `VenueExecutionAdapter` trait, where every venue gets it for free. The strategy receives policy-level events.
+
+| Guard | Today (kuru-mm-rust) | Tomorrow (algo-trading) |
+|---|---|---|
+| **Stale target drop (500ms)** | `venue_oms_executor.rs` `drop_stale_target_work` | Adapter compares `SubmitOrderRequest.timestamp` vs adapter clock; drops + emits `VenueHealthEvent::StaleTargetDropped` |
+| **Silence detection (60s)** | `PerpVenueOmsHealth`, `KuruSpotQuoteHealth` in `strategy.rs` | Adapter tracks `last_outbound_at`, `last_inbound_at`; timer raises `VenueHealthEvent::Silent { since }` |
+| **Silence recovery** | `force_perp_venue_oms_recovery` in strategy | Engine's `on_venue_health` handler emits `OrderIntent::CancelAllForActor` for actors on that venue |
+| **Rate limiting (Lighter)** | `perp_clients/lighter/rate_limit.rs` (token buckets, 17.65ms / 150ms / 10s cooldown) | Port verbatim into `venues/src/lighter/rate_limit.rs`; adapter blocks internally and exposes `VenueHealthEvent::RateLimited` for halt logic |
+| **Reconciliation (10s)** | `venue_oms_executor.reconcile` | Adapter method `reconcile() -> Reconciliation`; harness drives it on a timer and feeds back via `LiveInput::Reconciliation` |
+| **Inactive cancel-all (3s)** | Strategy main-loop interval | Harness `Tick` → strategy state `strategy_active=false` → engine emits `CancelAllForActor` for all actors |
+| **Stream fill dedup** | `deduped_trade_ids` HashSet | Adapter-internal; never exposes duplicate fills |
+| **Startup cleanup** | Strategy bootstrap | `LiveHarness::start()` calls `cancel_all()` on every adapter before opening event loop |
+| **Graceful shutdown** | Panic hook + signal handlers | Harness owns SIGTERM/panic → `cancel_all()` on every adapter |
+| **Channel lag** | `broadcast::RecvError::Lagged` warning | MPSC + bounded channel → backpressure visible as queue depth metric; adapter emits `VenueHealthEvent::QueueBackup` when its inbound channel passes threshold |
+| **Halt on persistent rate limit** | (not implemented today — gap) | Adapter `cooldown_count` exceeds threshold → `VenueHealthEvent::PersistentRateLimit` → engine sets `StrategyMode::Stopped` |
+| **Halt on stale market data** | (partial — kuru lib tracks last update) | Signal validity already propagates (`SignalSnapshot::is_valid`); harness `Tick` invalidates signals whose last-update is older than threshold |
+| **Halt on persistent disconnection** | (gap) | Adapter tracks consecutive reconnect failures → `VenueHealthEvent::Disconnected` → engine halts that venue |
+
+## New traits and types
+
+### crates/execution — extends ExecutionVenue
+
+```rust
+pub trait VenueExecutionAdapter: ExecutionVenue + Send {
+    fn venue_id(&self) -> &VenueId;
+    fn instruments(&self) -> &[InstrumentId];
+
+    fn cancel_all(&mut self, reason: &str) -> Result<(), ExecutionError>;
+    fn reconcile(&mut self) -> Result<Reconciliation, ExecutionError>;
+    fn poll_health(&mut self) -> Vec<VenueHealthEvent>;
+
+    // Capability advertising
+    fn supports_replace(&self) -> bool { false }
+    fn max_actions_per_second(&self) -> Option<f64> { None }
+}
+
+pub struct Reconciliation {
+    pub timestamp: Timestamp,
+    pub venue_id: VenueId,
+    pub open_orders: Vec<VenueOrderSnapshot>,
+    pub position: Option<PositionSnapshot>,
+}
+
+pub enum VenueHealthEvent {
+    Silent           { venue: VenueId, since: Timestamp },
+    SilenceRecovered { venue: VenueId },
+    RateLimited      { venue: VenueId, cooldown_until: Timestamp },
+    PersistentRateLimit { venue: VenueId, hits_in_window: u32 },
+    StaleTargetDropped { venue: VenueId, client_order_id: ClientOrderId, age_ns: u64 },
+    QueueBackup      { venue: VenueId, depth: usize },
+    Disconnected     { venue: VenueId },
+    Reconnected      { venue: VenueId },
+}
+```
+
+### crates/live — new crate
+
+```rust
+pub enum LiveInput {
+    MarketData(MarketDataPacket),
+    OrderEvent(OrderEvent),
+    PositionSnapshot(PositionSnapshot),
+    ReferencePrice(ReferencePriceTick),
+    GasBalance(GasBalanceUpdate),
+    ConfigUpdate(StrategyConfig),
+    Tick(Timestamp),
+    VenueHealth(VenueHealthEvent),
+    Reconciliation(Reconciliation),
+}
+
+pub struct LiveHarness<S: PostTradeSink> {
+    runner: StrategyRunner<VenueRouter, S>,
+    rx: mpsc::Receiver<LiveInput>,
+    journal: Option<JournalWriter>,
+    tick_interval: Duration,
+}
+
+impl<S: PostTradeSink> LiveHarness<S> {
+    pub async fn run(mut self) -> Result<(), HarnessError> { /* drain rx, journal, dispatch */ }
+}
+```
+
+### crates/backtest — new crate (hosts the simulator)
+
+```rust
+pub trait MatchingEngine {
+    fn on_book_update(&mut self, instrument: &InstrumentId, update: &BookUpdate) -> Vec<OrderEvent>;
+    fn on_trade_update(&mut self, instrument: &InstrumentId, update: &TradeUpdate) -> Vec<OrderEvent>;
+    fn on_order_request(&mut self, request: &OrderRequest, timestamp: Timestamp) -> Vec<OrderEvent>;
+}
+
+pub struct SimulatedVenue<M: MatchingEngine> { /* impls VenueExecutionAdapter */ }
+
+pub struct BacktestHarness<S: PostTradeSink> {
+    runner: StrategyRunner<VenueRouter, S>,
+    input_stream: Box<dyn Iterator<Item = LiveInput>>,
+}
+```
+
+### crates/strategy — engine entry points
+
+```rust
+impl StrategyEngine {
+    // existing
+    pub fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<StrategyEngineCycle, _>;
+    pub fn on_order_event(&mut self, event: OrderEvent) -> Result<StrategyEngineOrderEventCycle, _>;
+
+    // new
+    pub fn on_position_snapshot(&mut self, snap: PositionSnapshot) -> Result<StrategyEngineCycle, _>;
+    pub fn on_reference_price(&mut self, tick: ReferencePriceTick) -> Result<StrategyEngineCycle, _>;
+    pub fn on_tick(&mut self, ts: Timestamp) -> Result<StrategyEngineCycle, _>;
+    pub fn on_venue_health(&mut self, ev: VenueHealthEvent) -> Result<StrategyEngineCycle, _>;
+    pub fn on_reconciliation(&mut self, r: Reconciliation) -> Result<Vec<StrategyEngineCycle>, _>;
+    pub fn on_config_update(&mut self, cfg: StrategyConfig) -> Result<StrategyEngineCycle, _>;
+    pub fn on_gas_balance(&mut self, b: GasBalanceUpdate) -> Result<StrategyEngineCycle, _>;
+}
+```
+
+`StrategyState` gains: `latest_position: PositionSnapshot`, `reference_prices: BTreeMap<InstrumentId, ReferencePriceTick>`, `gas_balance: Option<f64>`, `venue_health: HashMap<VenueId, VenueHealth>`. These are read by signals/actors but the engine logic stays small.
+
+The `Actor` trait gets optional hooks: `on_position_changed`, `on_venue_health`. Most actors don't override these.
+
+## Phased work order
+
+Decisions taken (from clarifying questions):
+
+- **First milestone: Kuru-only deterministic backtest end-to-end.** Drives the phase ordering — backtest path before live wiring, perp venues deferred until the abstraction is proven on the easiest case.
+- **Hot config reload: local file watcher.** Drop the MongoDB dep entirely; bot reads a JSON config and a file watcher emits `LiveInput::ConfigUpdate`.
+- **Existing algo-trading Kuru adapter: investigate before scoping.** Add an explicit Phase 0.5 to compare against `KuruQuoteExecutor` and identify porting work.
+- **Quoter at MVP: single-level only.** Match today's `MultiVenueConstantEdgeQuoter`; defer multi-level to a follow-up phase. Acknowledged this means MVP backtest does not match kuru-mm-rust's multi-level production quoting — the diff is expected and the post-MVP multi-level phase reconciles it.
+
+Each phase is independently testable. Estimates assume one engineer working alone.
+
+### Phase 0 — pre-work, no behavior change (1–2 days)
+- Add `VenueId` type to `crates/core`.
+- Define `VenueExecutionAdapter` trait with default impls (so existing `KuruExecutionVenue` compiles unchanged).
+- Add `VenueHealthEvent` and `Reconciliation` types.
+
+**Testable:** existing test suite green.
+
+### Phase 0.5 — Kuru adapter gap analysis (1–2 days, investigation only)
+- Read `crates/venues/src/kuru/mod.rs` and any submodules in full.
+- Compare against `kuru-mm-rust`'s `KuruQuoteExecutor` (nonce management, replace-by-fee, gas estimation, RPC client, signer integration) and `src/main/tx-replacement/`.
+- Produce a written gap list: "covered", "stubbed", "missing".
+- Output is a feeder doc for Phase 4 scope.
+
+**Testable:** the gap list itself; no code changes.
+
+### Phase 1 — VenueRouter (3–5 days)
+- Implement `VenueRouter` in `crates/engine/src/venue_router.rs`.
+- Refactor `StrategyRunner` to accept `Box<dyn ExecutionVenue>` (or keep generic, with `VenueRouter` as the typical V).
+- Update `KuruRuntime` to wire `VenueRouter` with one entry pointing at Kuru.
+
+**Testable:** existing Kuru tests + new unit test with two fake `VenueExecutionAdapter`s, verify instrument-based dispatch + per-venue `cancel_all`.
+
+### Phase 2 — Engine entry points for non-MD inputs (3–5 days)
+- Add `on_position_snapshot`, `on_reference_price`, `on_tick`, `on_venue_health`, `on_reconciliation`, `on_config_update`, `on_gas_balance`.
+- Add corresponding `StrategyState` fields.
+- New built-in `ReferencePrice` signal type in `crates/valuation`.
+- Add `on_position_changed` / `on_venue_health` default hooks on `Actor`.
+
+**Testable:** unit tests per entry point producing correct cycles. No live wiring yet.
+
+### Phase 3 — Monad WS feed + chain position source (5–7 days) — pulled forward
+Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay.
+
+- Port `src/lib/monad-ws-feed/` into `crates/feeds/src/monad_ws`.
+- Emits `MarketDataPacket` (orderbook deltas) and `PositionSnapshot` (vault deltas from chain logs) into `LiveInput`.
+- Add Avro schema + writer in `crates/market_data_backfill` so this stream can be replayed.
+
+**Testable:** replay a recorded Monad day; compare reconstructed books to kuru-mm-rust local books, byte-equal.
+
+### Phase 4 — Exchange simulator (5–7 days)
+- New crate `crates/backtest`.
+- Price-time-priority `PriceTimePriorityEngine: MatchingEngine`.
+- `SimulatedVenue<M>: VenueExecutionAdapter` — supports stale-target drop, rate limit, silence (for fault injection), reconciliation.
+- New `strategy_backtest` binary using `BacktestHarness` with simulated venues.
+
+**Testable:** golden backtests reproducing kuru-mm-rust quoting math (single-level subset) on recorded Monad books. Deterministic — same input → same output byte-for-byte. **This is the first-milestone gate.**
+
+### Phase 5 — LiveHarness + LiveInput + journaling (5–7 days)
+- New crate `crates/live`.
+- `LiveHarness` with tokio MPSC drain loop.
+- Journal writer (NDJSON or Avro) recording every `LiveInput` consumed.
+- Local file watcher emits `LiveInput::ConfigUpdate` (no MongoDB dep).
+- Initially wraps only `KuruExecutionVenue`, with porting work from Phase 0.5's gap list applied here.
+- Tick interval driving `on_tick`.
+
+**Testable:** end-to-end test: harness consumes a recorded `LiveInput` stream, produces identical post-trade records to backtest replay of the same journal. This is the **parity test**, a non-negotiable CI gate from this point forward.
+
+### Phase 6 — Safety machinery in adapters (7–10 days)
+- Generic helpers in new `crates/safety`: `SilenceMonitor`, `StalenessGuard`, `RateLimiter`, `Reconciler`, `FillDeduper`.
+- Kuru adapter gains these (port from `kuru-mm-rust` `venue_oms_executor.rs`).
+- Engine `on_venue_health` issues policy responses (cancel-all on Silent, halt on PersistentRateLimit, etc.).
+- Bounded MPSC channels with queue-depth metrics; adapters emit `QueueBackup` past threshold.
+
+**Testable:** per-guard unit tests; integration tests injecting silence/429/stale-target/queue-backup scenarios and asserting strategy response. Mirror the existing kuru-mm-rust tests.
+
+### Phase 7 — Reference market feeds (3–5 days)
+- Port `src/lib/cefi-feeds/` (Binance / Coinbase / HL / OKX / Lighter reference feeds) into `crates/feeds/src/reference`.
+- Emit `LiveInput::ReferencePrice`.
+- Wire `ReferencePrice` signals (added in Phase 2) to consume them.
+
+### Phase 8 — Lighter perp adapter (7–10 days)
+- Port Lighter REST + WS client (`src/lib/execution/src/perp_clients/lighter/`) into `crates/venues/src/lighter`.
+- Port the rate limiter verbatim (750ms REST, 17.65ms tx normal / 150ms emergency, 10s cooldown on 429, the Premium-budget constants).
+- Implement `LighterExecutionVenue: VenueExecutionAdapter`.
+
+**Testable:** Lighter unit tests against recorded API responses; dual-venue dry-run in shadow mode (no real orders).
+
+### Phase 9 — Hyperliquid perp adapter (3–5 days)
+- Port REST client, simpler than Lighter.
+- Same `VenueExecutionAdapter` pattern.
+
+### Phase 10 — Multi-level quoter + telemetry / alerting (5–7 days)
+- Extend `MultiVenueConstantEdgeQuoter` (or add a sibling actor) to support multiple quote levels per venue. One Actor per `(venue, level)`; a shared `Portfolio` signal exposes aggregate position so per-level skew math matches kuru-mm-rust.
+- Influx sink added alongside JSONL `PostTradeSink`.
+- Slack alerts triggered by `VenueHealthEvent::Silent`, `PersistentRateLimit`, `Disconnected`, drawdown mode changes, config changes.
+
+**Testable:** multi-level shadow run reproduces kuru-mm-rust's production quote ladder within expected tolerance.
+
+### Phase 11 — Cutover (1–2 weeks of shadow + paper trading)
+- Run algo-trading live in shadow mode: real feeds, real strategy, `ShadowExecutionVenue` that no-ops `submit`/`cancel` while logging actions.
+- Daily action-diff vs kuru-mm-rust running production.
+- Once diffs are within bounded tolerance for multiple days, cut over per venue / per market.
+
+## Critical files
+
+### To modify
+- `/Users/kevinz/gm/algo-trading/crates/execution/src/lib.rs` — add `VenueExecutionAdapter`, `VenueHealthEvent`, `Reconciliation`.
+- `/Users/kevinz/gm/algo-trading/crates/strategy/src/engine.rs` — new entry points for non-MD inputs.
+- `/Users/kevinz/gm/algo-trading/crates/strategy/src/state.rs` — `latest_position`, `reference_prices`, `gas_balance`, `venue_health`.
+- `/Users/kevinz/gm/algo-trading/crates/strategy/src/runner.rs` — accept router; dispatch non-MD inputs from harness.
+- `/Users/kevinz/gm/algo-trading/crates/runtime/src/lib.rs` — multi-venue wiring; backtest vs live selection.
+- `/Users/kevinz/gm/algo-trading/crates/actors/src/lib.rs` — optional `on_position_changed`, `on_venue_health` hooks; remove single-level limitation on `MultiVenueConstantEdgeQuoter` (replace with multi-level via per-actor config).
+- `/Users/kevinz/gm/algo-trading/crates/config/src/lib.rs` — `mode: Live | Backtest` field, multi-venue config, reference-feed config.
+- `/Users/kevinz/gm/algo-trading/crates/venues/src/kuru/mod.rs` — implement `VenueExecutionAdapter`, plug in safety helpers.
+
+### To add
+- `/Users/kevinz/gm/algo-trading/crates/engine/src/venue_router.rs`
+- `/Users/kevinz/gm/algo-trading/crates/live/` (new crate: harness, journal)
+- `/Users/kevinz/gm/algo-trading/crates/backtest/` (new crate: matching engine, simulated venue, backtest harness)
+- `/Users/kevinz/gm/algo-trading/crates/safety/` (new crate: silence, staleness, rate-limit, reconcile, fill-dedup helpers reusable across adapters)
+- `/Users/kevinz/gm/algo-trading/crates/venues/src/lighter/{mod,rate_limit,client,stream}.rs`
+- `/Users/kevinz/gm/algo-trading/crates/venues/src/hyperliquid/mod.rs`
+- `/Users/kevinz/gm/algo-trading/crates/feeds/src/monad_ws.rs` (orderbook + vault position deltas)
+- `/Users/kevinz/gm/algo-trading/crates/feeds/src/reference/{binance,coinbase,hyperliquid,okx,lighter}.rs`
+- `/Users/kevinz/gm/algo-trading/crates/post_trade/src/influx.rs`
+- `/Users/kevinz/gm/algo-trading/crates/post_trade/src/slack.rs`
+
+## What to port vs leave behind from kuru-mm-rust
+
+### Port (load-bearing, hard to recreate)
+- `KuruQuoteExecutor` nonce management + replace-by-fee (from `src/lib/kuru/` and `src/main/tx-replacement/`).
+- Lighter rate limiter constants and state machine (`src/lib/execution/src/perp_clients/lighter/rate_limit.rs`).
+- Silence detection state (`PerpVenueOmsHealth`, `KuruSpotQuoteHealth`).
+- Stale-target drop logic (`drop_stale_target_work`, `TARGET_ORDER_STALE_THRESHOLD`).
+- Reconciliation loop and snapshot diffing (`venue_oms_executor.reconcile`).
+- Stream fill dedup (`deduped_trade_ids`).
+- Monad WS event parsing → orderbook deltas + vault position deltas.
+- Reference market feed clients (Binance/Coinbase/HL/OKX/Lighter).
+- Quoter math (`MultiVenueQuoter`).
+- Position manager combining logic (kuru vault + perp venue offsets).
+
+### Leave behind (replaced by algo-trading equivalents)
+- `tokio::broadcast` event bus → MPSC `LiveInput`.
+- The unified `Event` and `Action` enums → split into `LiveInput` plus existing `OrderRequest`/`ActionRecord`.
+- `engine::Strategy` trait + `Executor` trait → replaced by algo-trading's `StrategyEngine` + `VenueExecutionAdapter`.
+- The 3-channel `tokio::select!` loop in `MultiVenueStrategy::run` → replaced by harness drain loop.
+- `position_manager` as a separate task graph → collapsed into adapters that emit `PositionSnapshot` into `LiveInput`.
+- MongoDB-specific config loading → kept behind a `ConfigSource` trait so backtest can use JSON files.
+- Influx as a direct dependency of the strategy → moved behind `PostTradeSink`.
+
+## Verification strategy
+
+Three layers, each gating the next. None are optional.
+
+### (a) Determinism / parity replay — the cornerstone
+The `LiveHarness` writes a journal of every `LiveInput` it consumes (timestamp + payload). The backtest harness can replay that journal and **must produce byte-identical** `StrategyEngineCycle`s and `ActionRecord`s. If a live run can't be deterministically replayed, the migration is wrong. Build this in Phase 4 and protect it with a CI test that fails on any drift.
+
+### (b) Golden backtest diff against kuru-mm-rust
+Capture one production day from kuru-mm-rust (event journal + actions emitted). Replay events through algo-trading. Diff actions. Accept differences only when explainable (clock-driven 3s tick alignment, etc.); RNG-free portions should be exact. This catches porting bugs in actors, quoter math, and signal calculations.
+
+### (c) Shadow-mode live trading
+Before any cutover, run algo-trading subscribed to the same live feeds, computing intents and writing action journals — but with a `ShadowExecutionVenue` that no-ops `submit`/`cancel`. Daily diff: shadow actions vs kuru-mm-rust production actions. Track per-instrument drift over a week. Cut over only when drift is bounded and explainable.
+
+### Per-component tests
+- Unit tests for each new engine entry point (`on_position_snapshot` etc.) and each safety helper (silence/staleness/rate-limit/reconcile/fill-dedup) — port the existing kuru-mm-rust tests.
+- Integration test: dual-venue with two simulated venues, one quoter per venue, verify routing + per-venue cancel-all + per-venue health propagation.
+- Soak test: 24h of recorded data through the live harness running in a loop; watch for memory drift, channel backup, panic safety (graceful shutdown must still cancel all orders on every adapter).
+- Fault injection test: simulator deliberately stops emitting fills for 90s → expect `VenueHealthEvent::Silent` → expect strategy issues `CancelAllForActor` → expect adapter clears orders.
+
+## Considerations not in the original brief
+
+- **Clock abstraction.** Backtest uses event timestamps; live uses wall clock. Centralize behind a `Clock` trait owned by `StrategyEngine` so adapter timer logic (silence, staleness) reads from the same clock as the engine. In backtest, advancing the clock is deterministic; in live, it's `Instant::now()`.
+- **Fault injection in the simulator.** Add explicit modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) to validate strategy response in backtest. Today these only get exercised in production incidents.
+- **Replay determinism vs floating-point.** Avoid summing fills in non-deterministic order. Use ordered iteration (BTreeMap, already standard in algo-trading); avoid HashMap in any path that feeds back into engine state.
+- **Channel capacity tuning.** Current kuru-mm-rust uses 8192 broadcast capacity. With MPSC + bounded channel, sizing should reflect peak burst rate (estimate from telemetry). Add per-channel queue-depth metrics.
+- **Per-venue circuit breakers.** Define explicit thresholds for halt vs degrade: PersistentRateLimit hits > N in window → halt that venue but continue others. Recover automatically only on `SilenceRecovered`/`Reconnected`; require operator intervention on `PersistentRateLimit`.
+- **Order ID coordination.** `OrderManager` generates `client_order_id` from a single nonce. For multi-venue under high throughput, ensure no collisions across venues — the current format includes `strategy_id|actor_id|side|nonce` so this is fine, but verify under load.
+- **Replay-the-day for safety changes.** Whenever a safety guard is changed, replay the previous N days of journals through the new code as a regression check. This is the algo-trading equivalent of staging.
+- **Backtest fidelity caveats — document them.** A simulator can never perfectly reproduce live (latency, partial fills, adversarial flow). State explicitly which behaviors are not simulated so research conclusions are interpreted correctly.
+- **Configuration validation.** Extend `crates/config/src/validation.rs` to validate multi-venue configs: every instrument referenced has a venue, every venue is supported, rate-limit parameters are sane, drawdown thresholds finite.
+- **Post-trade record extension.** Add `venue_id` field to `ActionRecord` and `FillRecord` so multi-venue runs are analyzable.
+
+## Open questions (still to resolve)
+
+1. **Cutover style** — per-venue (Kuru first, then Lighter, then HL), per-market (one market end-to-end, then next), or by config flag (run both bots, gradually shift traffic)? Decide before Phase 11.
+2. **Influx / Slack schemas** — keep current measurement schemas verbatim or rationalize? The existing `strategy_state` measurement is already multi-venue-aware; reusing it would preserve dashboards. Decide before Phase 10.
+3. **Backtest fidelity scope** — does the simulator need to model gas costs, transaction inclusion uncertainty, or chain reorgs for Kuru? Default assumption: no — model as instantaneous fills with fixed latency. Revisit if backtest PnL diverges from production attribution.
+4. **Drawdown mode wiring across venues** — `StrategyMode::Stopped` today applies globally. Multi-venue may want per-venue halt (e.g. halt Lighter, keep Kuru live). Decide on `Mode` granularity before Phase 8.
