@@ -478,35 +478,72 @@ Replace the Phase 1 no-op stubs (`kuru/mod.rs:995-1019`):
 - Parity CI test green on the same journal replayed through backtest and live harnesses.
 - Findings §9 open questions resolved: per-ladder trait shape (5e), signer source (5a — file path), FastLane (deferred), `active_commit_state` (5b — dual state kept for parity), `position_limits` (deferred to Phase 10 with `KuruQuoteIntent`).
 
-### Phase 6 — Safety machinery in adapters (7–10 days)
-- Generic helpers in new `crates/safety`: `SilenceMonitor`, `StalenessGuard`, `RateLimiter`, `Reconciler`, `FillDeduper`.
-- Kuru adapter gains these (port from `kuru-mm-rust` `venue_oms_executor.rs`). Hook points already carved out in Phase 5f — `poll_health` becomes the emit path; `reconcile` becomes the `Reconciler` consumer.
-- Engine `on_venue_health` issues policy responses (cancel-all on Silent, halt on PersistentRateLimit, etc.).
-- Bounded MPSC channels with queue-depth metrics; adapters emit `QueueBackup` past threshold.
+### Phase 6 — Safety machinery in adapters (7–10 days total, split for fast-path)
+
+Split into **6a (lite, live-test blocker)** and **6b (full, post-live)** per the Fast Path §. New crate `crates/safety` in either case — 6a establishes the crate; 6b adds the remaining helpers.
+
+#### 6a — Minimum viable safety (~2–3 days) — required for first live test
+
+Just the two guards without which a Kuru-only live run is reckless even at small notional:
+
+- `SilenceMonitor` — trip if `poll_events` returns empty for > N seconds *while* on-chain gas balance suggests the RPC is reachable (silences ≠ disconnections). Ports the `KuruSpotQuoteHealth` silence timer from kuru-mm-rust.
+- `Reconciler` — periodic snapshot diff between OrderManager's view and the REST-queried on-chain open orders + vault balance. Every N seconds and on startup. Triggers `cancel_all` + strategy `Halt` mode if drift exceeds threshold.
+- Wired into `KuruExecutionVenue` via the Phase 5f `poll_health` / `reconcile` hook points.
+- Engine `on_venue_health` for `Silent` and `ReconciliationDrift` events only (policy: cancel-all + `Halt`). Other health events log-only for now.
+
+**Testable:** unit tests per guard; integration test with `SimulatedVenue` faking a silence (deferred `InjectSilence` mode from 6b is not required for these unit tests — the harness can freeze `poll_events`).
+
+#### 6b — Full safety machinery (~5–7 days) — post-live
+
+Everything else that the original Phase 6 called for:
+
+- `StalenessGuard` — `TARGET_ORDER_STALE_THRESHOLD` drop logic from kuru-mm-rust.
+- `RateLimiter` — Kuru side is simpler than Lighter's per-tx limiter but not zero (RPC rate limits, receipt-poll budget). Deferred until we've observed real-world hit rates.
+- `FillDeduper` — `deduped_trade_ids` port. Kuru's tx-hash cache in 5d already dedups per-tx; a strategy-level dedup adds belt-and-suspenders across restarts.
+- `QueueBackup` metric — bounded MPSC with depth telemetry; adapters emit `QueueBackup` past threshold.
+- Full engine `on_venue_health` policy matrix (cancel-all on Silent, halt on PersistentRateLimit, etc.).
 - **Fault injection modes in `SimulatedVenue`:** `InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`. Trait surface shipped in Phase 4; modes land here so integration tests can exercise the guards. The Phase 4 static-latency queue and OrderManager race tolerance (PendingCancel↔Accepted/Filled) are the required precursors for these modes to produce realistic timing under load.
 
 **Testable:** per-guard unit tests; integration tests injecting silence/429/stale-target/queue-backup scenarios and asserting strategy response. Mirror the existing kuru-mm-rust tests.
 
-### Phase 7 — Reference market feeds (3–5 days)
-- Port `src/lib/cefi-feeds/` (Binance / Coinbase / HL / OKX / Lighter reference feeds) into `crates/market_data/src/reference/`. **Destination changed** from the plan's original `crates/feeds/src/reference` — same rationale as the Phase 3 Monad WS decision: `crates/feeds` doesn't exist and standing it up for a handful of clients is over-scoped; `crates/market_data/` already houses per-exchange capture.
-- Emit `LiveInput::ReferencePrice` (variant already exists on the enum from Phase 4).
-- Wire `ReferencePrice` signals (added in Phase 2) to consume them.
-- **Prerequisite for meaningful live shadow runs.** Today's strategies (`mvceq-weth-1bp`, etc.) use Lighter midpoint as fair value; running the live harness without Phase 7 means live shadow reads Lighter from backtest replay, not from a real feed. Do not schedule Phase 11 shadow work before this phase lands.
+### Phase 7 — Reference market feeds (3–5 days total, split for fast-path)
 
-### Phase 8 — Lighter perp adapter (7–10 days)
+Split into **7a (Lighter only, live-test blocker)** and **7b (rest, post-live)** per the Fast Path §. Destination for both: `crates/market_data/src/reference/` — the Phase 3 Monad WS placement rationale carries over.
+
+#### 7a — Lighter reference feed (~1–2 days) — required for first live test
+
+`crates/market_data/src/lighter.rs` already exists (1133 LOC of WS capture with a `run_from_env()` writer entrypoint) — the reference-feed work is not "port a client" but rather **extract a live-stream API** from what's already there:
+
+- Refactor the existing WS parse loop into a `LighterReferenceStream` that produces `LiveInput::ReferencePrice` items instead of writing Avro.
+- Wire the stream into `LiveHarness` alongside `KuruExecutionVenue`'s feed.
+- `ReferencePrice` signals (added in Phase 2) consume the ticks.
+
+**Testable:** unit test decoding a recorded Lighter WS frame → `ReferencePriceTick`; integration test showing `LinearCombination:fair` (the WETH strategy's fair-value signal) becomes valid within N ms of harness start.
+
+#### 7b — Remaining reference feeds (~2–3 days) — post-live
+
+Same pattern as 7a, applied to `crates/market_data/src/{binance,coinbase,hyperliquid,okx}.rs` (all already exist as writer binaries). Land whenever a strategy needs them. **Not blocking** for `mvceq-weth-1bp` which uses Lighter only.
+
+### Phase 8 — Lighter perp *execution* adapter (7–10 days) — post-live
+
+Note: this is the *execution* adapter, distinct from Phase 7a's *reference-feed* extraction (which uses the same Lighter WS but for read-only midpoint data).
+
 - Port Lighter REST + WS client (`src/lib/execution/src/perp_clients/lighter/`) into `crates/venues/src/lighter`.
 - Port the rate limiter verbatim (750ms REST, 17.65ms tx normal / 150ms emergency, 10s cooldown on 429, the Premium-budget constants).
 - Implement `LighterExecutionVenue: VenueExecutionAdapter`, mirroring Phase 5e/5f's `KuruLiveClient` + `KuruExecutionVenue` split: rate-limited client behind `LighterExecutionClient`-style trait, adapter methods (`cancel_all`, `reconcile`, `poll_health`) backed by real Lighter REST + WS.
 - Register with `VenueRouter` alongside Kuru; per-instrument routing already works (Phase 1).
+- **When needed:** as soon as a strategy adds a hedge leg. `mvceq-weth-1bp` is Kuru-directional and does not need this.
 
 **Testable:** Lighter unit tests against recorded API responses; dual-venue dry-run in shadow mode (no real orders). Parity CI test (Phase 5g) now covers both venues via the router.
 
-### Phase 9 — Hyperliquid perp adapter (3–5 days)
+### Phase 9 — Hyperliquid perp adapter (3–5 days) — post-live
+
 - Port REST client, simpler than Lighter (no per-tx rate limiter, no gas semantics).
 - Same `VenueExecutionAdapter` pattern established by Phase 5f (Kuru) and Phase 8 (Lighter).
 - Register with `VenueRouter`.
 
-### Phase 10 — Multi-level quoter + telemetry / alerting (5–7 days)
+### Phase 10 — Multi-level quoter + telemetry / alerting (5–7 days) — post-live
+
 - Extend `MultiVenueConstantEdgeQuoter` (or add a sibling actor) to support multiple quote levels per venue. One Actor per `(venue, level)`; a shared `Portfolio` signal exposes aggregate position so per-level skew math matches kuru-mm-rust.
 - Adopt `KuruQuoteIntent::position_limits` (findings §9 Q5 deferral) — cancel-only / capital-constrained quoting throttles quotes when vault inventory nears the configured limit. Match kuru-mm-rust production.
 - Influx sink added alongside JSONL `PostTradeSink`.
@@ -514,11 +551,14 @@ Replace the Phase 1 no-op stubs (`kuru/mod.rs:995-1019`):
 
 **Testable:** multi-level shadow run reproduces kuru-mm-rust's production quote ladder within expected tolerance. Phase 4's trade-driven matching + 200ms latency model give the multi-level quoter realistic backtest behavior *before* it goes live — validate the multi-level math end-to-end in `strategy_backtest` first.
 
-### Phase 11 — Cutover (1–2 weeks of shadow + paper trading)
+### Phase 11 — Cutover (1–2 weeks of shadow + paper trading) — post-live
+
+Formalized diff against kuru-mm-rust production. Distinct from the Fast Path's "first live test" milestone — Phase 11 is the *comparison* against production, which requires production to still be running.
+
 - Run algo-trading live in shadow mode: real feeds, real strategy, `ShadowExecutionVenue` that no-ops `submit`/`cancel` while logging actions.
 - Daily action-diff vs kuru-mm-rust running production.
 - Once diffs are within bounded tolerance for multiple days, cut over per venue / per market.
-- **Precursors** (all required, in this order): Phase 5g (harness + parity CI gate), Phase 6 (safety machinery — running real feeds without silence/rate-limit guards is reckless), Phase 7 (reference feeds — otherwise "live shadow" is still backtest replay of Lighter), Phase 8 (Lighter adapter — the strategy uses Lighter for hedging + reference). Phase 10 optional but strongly encouraged before cutover so the shadow diff includes production's actual multi-level ladder.
+- **Precursors** (all required, in this order): Phase 5g (harness + parity CI gate), Phase 6a (lite safety) + Phase 6b (full safety — running real feeds continuously without the full guard set is imprudent), Phase 7a (Lighter feed), Phase 8 (Lighter execution — only if the shadowed strategy has a hedge leg). Phase 10 optional but strongly encouraged so the shadow diff includes production's actual multi-level ladder.
 
 ## Critical files
 
@@ -538,8 +578,9 @@ Replace the Phase 1 no-op stubs (`kuru/mod.rs:995-1019`):
 - `/Users/kevinz/gm/algo-trading/crates/strategy/src/live_input.rs` — **shipped (Phase 4)**. `LiveInput` enum with 9 variants; consumed by both backtest and live harnesses.
 - `/Users/kevinz/gm/algo-trading/crates/venues/src/kuru/live_client.rs` — Phase 5e. `KuruLiveClient: KuruExecutionClient` composing 5a–5d.
 - `/Users/kevinz/gm/algo-trading/crates/live/` — new crate, Phase 5g: `LiveHarness`, journal writer, config file watcher. `algo_mm_bot --live` mode assembled here.
-- `/Users/kevinz/gm/algo-trading/crates/safety/` — new crate, Phase 6: silence, staleness, rate-limit, reconcile, fill-dedup helpers reusable across adapters. `SimulatedVenue` fault-injection modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) land here too — Phase 4 shipped the adapter trait surface, Phase 6 ships the modes.
-- `crates/market_data/src/reference/{binance,coinbase,hyperliquid,okx,lighter}.rs` — Phase 7. Placement decision resolved: `crates/market_data/src/reference/`, consistent with Phase 3's Monad WS placement.
+- `/Users/kevinz/gm/algo-trading/crates/safety/` — new crate. Phase 6a stands up the crate + `SilenceMonitor` + `Reconciler` (live-test blockers). Phase 6b adds `StalenessGuard`, `RateLimiter`, `FillDeduper`, `QueueBackup` metrics, plus `SimulatedVenue` fault-injection modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) — Phase 4 shipped the adapter trait surface, 6b ships the modes.
+- `crates/market_data/src/reference/lighter.rs` — Phase 7a. Extracts a `LighterReferenceStream` from the existing `crates/market_data/src/lighter.rs` (1133 LOC of WS capture) and emits `LiveInput::ReferencePrice`.
+- `crates/market_data/src/reference/{binance,coinbase,hyperliquid,okx}.rs` — Phase 7b (post-live). Same pattern as 7a against the existing writer binaries.
 - `/Users/kevinz/gm/algo-trading/crates/venues/src/lighter/{mod,rate_limit,client,stream}.rs` — Phase 8.
 - `/Users/kevinz/gm/algo-trading/crates/venues/src/hyperliquid/mod.rs` — Phase 9.
 - `/Users/kevinz/gm/algo-trading/crates/market_data/src/monad_ws.rs` — **shipped (Phase 3a)**. Plan originally said `crates/feeds/src/monad_ws.rs`; lives in `crates/market_data/` next to the existing exchange capture code.
