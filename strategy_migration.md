@@ -301,6 +301,50 @@ Decisions taken (from clarifying questions):
 
 Each phase is independently testable. Estimates assume one engineer working alone.
 
+## Fast path to live testing (post-Phase 4)
+
+**Goal:** the earliest defensible moment we can run `Strategy:mvceq-weth-1bp` (or a similar Kuru-only single-level directional quoter) live on Monad with real capital, at conservative notional.
+
+**Required for first live test — do these, in this order:**
+
+| Order | Substage | Est. |
+|---|---|---|
+| 1 | **5a** RPC bootstrap (`OperatorState` + `Provider`) | 3–5 days |
+| 2 | **5b** Onchain event decoding (`sol!` bindings) | 2–3 days |
+| 3 | **5c** `TxnManager` core (gas + signing + broadcast) | 5–7 days |
+| 4 | **5d** `QuoteState` + RBF + confirmation-timeout breaker | 4–6 days |
+| 5 | **5e** `KuruLiveClient: KuruExecutionClient` end-to-end | 4–5 days |
+| 6 | **5f** Real `VenueExecutionAdapter for KuruExecutionVenue` | 3–5 days |
+| 7 | **6-lite** Minimum viable safety: `SilenceMonitor` + `Reconciler` wired into `KuruExecutionVenue` | 2–3 days |
+| 8 | **7-lighter** Extract Lighter live-stream API from existing `crates/market_data/src/lighter.rs` (already 1133 LOC of WS capture); wire to `LiveInput::ReferencePrice` | 1–2 days |
+| 9 | **5g** `crates/live` + `LiveHarness` + journal writer + parity CI gate | 5–7 days |
+| 10 | **Testnet live test**: post + cancel a small quote ladder end-to-end, verify OrderManager sanity, observe fills | 1–2 days |
+| 11 | **Small-notional mainnet live test**: same strategy, capital-capped position limits, monitored | 1–2 days initial + operator-driven soak |
+
+**Total: ~30–45 engineer-days to first mainnet live test.**
+
+Rationale for the reorder vs. the sequential Phase 5→6→7→... plan:
+
+- **Phase 6 split into "6-lite" and "6-full."** For directional Kuru-only trading with capped notional, the *essential* safety guards are (a) silence detection so a stuck WS or RPC dropout doesn't leave stale orders resting for minutes, and (b) reconciliation so we can verify on-chain state matches OrderManager state on start-up and every N minutes. `RateLimiter`, `StalenessGuard`, `FillDeduper` are important but not blocking — Kuru's own confirmation-timeout circuit breaker (5d) plus small notional gives enough runway to add these incrementally post-go-live.
+- **Phase 7 subset for Lighter only.** The MVP strategy uses Lighter midpoint as its only reference. Binance / Coinbase / OKX / Hyperliquid feeds are additive and can land whenever a strategy needs them. Since `crates/market_data/src/lighter.rs` already parses the Lighter WS in full, this substage is nearly zero net-new code — just expose a live-stream API and wire the emitter into the `LiveHarness`.
+- **5g moved after 6-lite and 7-lighter.** Wiring the harness makes sense once the client can actually do something on-chain (5f), safety essentials are in place (6-lite), and the reference feed is producing valid signals (7-lighter). Doing 5g before these means the harness runs an unsafely-wired live client against a fair-value signal that's still coming from replay files.
+
+**Not required for first live test — do after go-live:**
+
+- **6-full**: `RateLimiter`, `StalenessGuard`, `FillDeduper`, `QueueBackup` metrics, engine `on_venue_health` policy responses, fault-injection modes in `SimulatedVenue`. Layered in as we harden the live setup.
+- **Phase 7 (rest)**: Binance / Coinbase / OKX / Hyperliquid reference feeds. Added when a strategy needs them.
+- **Phase 8**: Lighter perp adapter (execution, not just feed). Required for a delta-neutral market maker with a hedge leg — the current `mvceq-weth-1bp` config is Kuru-directional and doesn't need it.
+- **Phase 9**: Hyperliquid perp adapter.
+- **Phase 10**: Multi-level quoter + Influx / Slack. `MultiVenueConstantEdgeQuoter`'s single-level output is enough to prove the pipeline; multi-level is a fidelity boost, not a correctness gate.
+- **Phase 11**: Formalized cutover / shadow diff vs kuru-mm-rust production. Only meaningful once there's production on both sides to diff.
+
+**Risk gating for the aggressive path:**
+
+- Substages 5a–5e all have testnet integration tests; do not proceed to 5f/5g until 5e passes on testnet.
+- The first mainnet run uses `max_position` and `quantity` sized at ~5× smaller than current production kuru-mm-rust to bound worst-case loss on any race we haven't tested.
+- Operator watches the run live for the first 24h; deploy `algo_mm_bot --live` behind a kill switch (config file has a `halt: true` flag the watcher can flip).
+- Journal writer (5g) records every `LiveInput`; if anything goes sideways, we replay via `strategy_backtest` and diff to find where the state machine went off-script.
+
 ### Phase 0 — pre-work, no behavior change (1–2 days) — **shipped**
 - Add `VenueId` type to `crates/core`.
 - Define `VenueExecutionAdapter` trait in `crates/execution` (required structural methods `venue_id` / `instruments` / `cancel_all` / `reconcile` / `poll_health`; default impls for capability hints `supports_replace` / `max_actions_per_second`). No existing impls — `KuruExecutionVenue` compiles unchanged.
