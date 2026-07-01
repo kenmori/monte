@@ -235,7 +235,7 @@ pub enum LiveInput {
 }
 ```
 
-### crates/live — new crate (Phase 5)
+### crates/live — new crate (Phase 5g)
 
 ```rust
 pub struct LiveHarness<S: PostTradeSink> {
@@ -357,51 +357,124 @@ Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay
 
 **Testable:** unit tests for the matching engine and `SimulatedVenue` adapter trait surface; integration test driving a `Quoter`-only strategy through synthetic book updates and asserting quote-ladder + order-event propagation. The **byte-equal-vs-kuru-mm-rust gate** (originally listed as the Phase 4 milestone) requires a recorded production day and remains an operator-driven follow-up; not a sandbox CI test.
 
-### Phase 5 — LiveHarness + LiveInput + journaling (5–7 days)
-- New crate `crates/live`.
-- `LiveHarness` with tokio MPSC drain loop.
-- Journal writer (NDJSON or Avro) recording every `LiveInput` consumed.
-- Local file watcher emits `LiveInput::ConfigUpdate` (no MongoDB dep).
-- Initially wraps only `KuruExecutionVenue`, with porting work from Phase 0.5's gap list applied here.
-- Tick interval driving `on_tick`.
+### Phase 5 — Live Kuru wiring: `KuruLiveClient` + `LiveHarness` + journaling (~4–6 weeks)
 
-**Testable:** end-to-end test: harness consumes a recorded `LiveInput` stream, produces identical post-trade records to backtest replay of the same journal. This is the **parity test**, a non-negotiable CI gate from this point forward.
+**Scope expanded from the original 5–7 days.** The original Phase 5 paragraph collapsed harness+journal into one bullet and hid the on-chain client behind "porting work from Phase 0.5's gap list." That gap list, captured in `phase_0_5_findings.md` §§4–6, is the majority of Phase 5's real work — nonce management, RPC provider, `sol!` event decoding, gas estimation, EIP-2930 signing, replace-by-fee, and confirmation-timeout circuit breaker. Split into substages 5a–5g so each is independently shippable and verifiable.
+
+**Already shipped, pulled forward into earlier phases (do not re-do):**
+- `LiveInput` enum with `ConfigUpdate(StrategyConfig)` variant — Phase 4, `crates/strategy/src/live_input.rs`.
+- `StrategyRunner::on_input` dispatch — Phase 4, `crates/strategy/src/runner.rs`.
+- `submit_quote_ladder` seam on `KuruExecutionClient` + `KuruQuoteLevel` / `KuruQuoteLadderRequest` value types — Phase 1, `crates/venues/src/kuru/mod.rs:763`.
+- `Any` supertrait on `VenueExecutionAdapter` for typed downcast — Phase 1.
+- Minimal `VenueExecutionAdapter` impl on `KuruExecutionVenue` (no-op `cancel_all` / `reconcile` / `poll_health`, marked `TODO(Phase 6)`) — Phase 1. **Note:** the plan attributed these TODOs to Phase 6, but they're 5f work — Phase 6 is the *safety machinery* layered on top, not the initial real implementations.
+
+Substages below follow `phase_0_5_findings.md` §6. Estimates are one engineer working alone.
+
+#### 5a — RPC bootstrap: `OperatorState` + `Provider` (~3–5 days)
+- Port `OperatorState` from `kuru-mm-rust::src/lib/kuru/`: alloy `Provider` setup, `get_transaction_count`, `get_balance` polling.
+- Verbatim constants from findings §7: `NONCE_RESET_TIMEOUT` 120ms, `GAS_BALANCE_REFRESH_TIMEOUT` 250ms, `GAS_BALANCE_REFRESH_INTERVAL` 30s, `IDLE_NONCE_SYNC_INTERVAL` 5s, `NONCE_SYNC_TIMEOUT_WARN_INTERVAL` 5s.
+- Signer source: `PrivateKeySigner` loaded from a file path in the runtime config (findings §9 Q3 resolution: file path, not env var — matches algo-trading's no-MongoDB config surface).
+
+**Testable:** integration test hits Monad testnet RPC, verifies nonce advance + balance read; unit tests with a mock `Provider`.
+
+#### 5b — Onchain event decoding: `sol!` bindings (~2–3 days)
+- Port `IOrderBook` and `IVault` alloy `sol!` bindings from `kuru-mm-rust::src/lib/kuru/`.
+- `MonadWsEvent::Log` → `KuruOrderEvent` decoder path.
+- Reuse Phase 3b's topic-0 hash constants where possible (`kuru_vault.rs` already carries the vault topics).
+
+**Testable:** unit tests against captured production logs (the same fixtures used in kuru-mm-rust); byte-equal decoder output vs kuru-mm-rust on the shared corpus.
+
+#### 5c — `TxnManager` core: gas estimation + signing + broadcast (~5–7 days)
+- Port `TxnManager::construct_tx`: EIP-2930 access-list assembly, gas estimation piecewise formula.
+- Verbatim constants (findings §7): `BASE_GAS_LIMIT` 100k, `GAS_PER_ORDER` 150k, `SAFETY_BUFFER_PERCENT` 115, `MAX_GAS_LIMIT` 10M, `MIN_GAS_LIMIT` 50k, `FALLBACK_BASE_GAS_PRICE` 104 gwei, `BACKRUN_TX_GAS_BUMP` 100k.
+- Broadcast + receipt poll: `BROADCAST_RPC_TIMEOUT` 500ms, `RECEIPT_POLL_INTERVAL` 250ms, `RECEIPT_POLL_OVERALL_TIMEOUT` 2000ms.
+- **Fix during port** (findings §8):
+  - `construct_tx` returns `Result` instead of `.unwrap()`ing the access-list RPC call (fragility §8.1).
+  - `processed_finalized_balance_logs` / `recent_tx_hashes` use `lru::LruCache` instead of `HashSet+VecDeque` (§8.4).
+- **FastLane deferred** (findings §9 Q2) to a clearly-named follow-up phase after 5g; 5c–5g target the non-FastLane path only.
+
+**Testable:** single testnet tx end-to-end (post + cancel); port kuru-mm-rust's price-precision + gas-math unit tests verbatim.
+
+#### 5d — `QuoteState` + RBF + confirmation-timeout breaker (~4–6 days)
+- Port `QuoteState` (inflight tx tracking, dedup on `RECENT_TX_HASH_CACHE_SIZE` = 8192, `FINALIZED_BALANCE_LOG_CACHE_SIZE` = 4096) and `TxnManager::should_send_replacement_tx` (RBF logic).
+- Verbatim constants (§7): `RBF_BUMP_WEI` +1, `RBF_REPLACEMENT_CAP` 2×, `CONFIRMATION_TIMEOUT_CIRCUIT_BREAKER` 5 consecutive timeouts.
+- **Add tests missing from kuru-mm-rust** (findings §8.3): stuck-tx behavior, nonce-resync, circuit-breaker trips. Use `SimulatedVenue`'s Phase 4 latency queue as scaffolding — the 200ms static latency + trade-driven matching + the OrderManager race tolerance already committed make these tests tractable in a way they weren't in kuru-mm-rust.
+
+**Testable:** unit + integration for stuck-tx / RBF; simulator-driven test where a submit gets stuck past `CONFIRMATION_TIMEOUT_CIRCUIT_BREAKER`, the client bumps, then breaks.
+
+#### 5e — `KuruLiveClient: KuruExecutionClient` end-to-end (~4–5 days)
+- New `crates/venues/src/kuru/live_client.rs` composing 5a–5d.
+- Implement all four trait methods: `submit_limit`, `submit_ioc`, `cancel_order`, `submit_quote_ladder`. The ladder method is where "one tx batches multiple quote levels" wins over per-order submission — this is the payoff for the Phase 1 seam.
+- `poll_events` reads from a `MonadWsFeed` (Phase 3a) decoded via 5b.
+- **Resolve findings §9 Q1** (per-ladder trait shape: bids+asks Vec, replace_existing flag, and whether per-level post-only / TIF is needed) before this substage's PR merges; the trait is public.
+
+**Testable:** `KuruExecutionVenue<KuruLiveClient>` passes all existing `venues::kuru::mod.rs` tests plus new ladder tests. Testnet integration test: post a 5-level bid/ask ladder, observe fills, cancel-all — assert byte-identical `KuruOrderEvent` stream to a kuru-mm-rust twin against the same testnet quotes.
+
+#### 5f — Real `VenueExecutionAdapter for KuruExecutionVenue` (~3–5 days)
+Replace the Phase 1 no-op stubs (`kuru/mod.rs:995-1019`):
+- `cancel_all(reason)` → issue cancel txs for every open order via `KuruLiveClient::open_orders_snapshot`.
+- `reconcile()` → REST query for open orders + vault balance snapshot, produce `Reconciliation { venue_orders, position }`.
+- `poll_health()` → emit `VenueHealthEvent`s from internal timers (relies on 5d state; hooks the Phase 6 `SilenceMonitor` in one place).
+
+**Testable:** integration test with `SimulatedVenue`'s fault-injection paths (Phase 6) verifying `cancel_all` emits `CancelAccepted` per resting order and `reconcile` reports correct state after external position deltas.
+
+#### 5g — `crates/live` + `LiveHarness` + journal writer (~5–7 days)
+- New crate `crates/live`.
+- `LiveHarness` with tokio MPSC drain loop; consumes `LiveInput` from adapter senders, drives `StrategyRunner::on_input`.
+- Journal writer (NDJSON, matching the existing `JsonlPostTradeWriter` style) recording every consumed `LiveInput` with an ingest timestamp.
+- Local file watcher (`notify` crate) → emits `LiveInput::ConfigUpdate` on config file change. No MongoDB.
+- Tick interval driving `LiveInput::Tick(Timestamp)`.
+- Extend the `algo_mm_bot` binary (`crates/runtime/src/bin/algo_mm_bot.rs`) with a `--live` mode that assembles `LiveHarness<KuruExecutionVenue<KuruLiveClient>>`. Today's `NoopKuruClient` stays as `--dry-run`.
+
+**Parity test — non-negotiable CI gate.** `LiveHarness` records a journal; `BacktestHarness` replays it. `StrategyEngineCycle` + `ActionRecord` streams must be byte-identical. This is verification layer (a) from §Verification and the cornerstone gate for every subsequent phase.
+
+**Overall Phase 5 exit criteria:**
+- `algo_mm_bot --live --config foo.json` boots `StrategyRunner<VenueRouter, JsonlPostTradeWriter>` with `KuruExecutionVenue<KuruLiveClient>` routed behind it.
+- A testnet run posts + cancels + fills a real quote ladder without OrderManager errors, with realistic (~200ms) round-trip.
+- Parity CI test green on the same journal replayed through backtest and live harnesses.
+- Findings §9 open questions resolved: per-ladder trait shape (5e), signer source (5a — file path), FastLane (deferred), `active_commit_state` (5b — dual state kept for parity), `position_limits` (deferred to Phase 10 with `KuruQuoteIntent`).
 
 ### Phase 6 — Safety machinery in adapters (7–10 days)
 - Generic helpers in new `crates/safety`: `SilenceMonitor`, `StalenessGuard`, `RateLimiter`, `Reconciler`, `FillDeduper`.
-- Kuru adapter gains these (port from `kuru-mm-rust` `venue_oms_executor.rs`).
+- Kuru adapter gains these (port from `kuru-mm-rust` `venue_oms_executor.rs`). Hook points already carved out in Phase 5f — `poll_health` becomes the emit path; `reconcile` becomes the `Reconciler` consumer.
 - Engine `on_venue_health` issues policy responses (cancel-all on Silent, halt on PersistentRateLimit, etc.).
 - Bounded MPSC channels with queue-depth metrics; adapters emit `QueueBackup` past threshold.
+- **Fault injection modes in `SimulatedVenue`:** `InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`. Trait surface shipped in Phase 4; modes land here so integration tests can exercise the guards. The Phase 4 static-latency queue and OrderManager race tolerance (PendingCancel↔Accepted/Filled) are the required precursors for these modes to produce realistic timing under load.
 
 **Testable:** per-guard unit tests; integration tests injecting silence/429/stale-target/queue-backup scenarios and asserting strategy response. Mirror the existing kuru-mm-rust tests.
 
 ### Phase 7 — Reference market feeds (3–5 days)
-- Port `src/lib/cefi-feeds/` (Binance / Coinbase / HL / OKX / Lighter reference feeds) into `crates/feeds/src/reference`.
-- Emit `LiveInput::ReferencePrice`.
+- Port `src/lib/cefi-feeds/` (Binance / Coinbase / HL / OKX / Lighter reference feeds) into `crates/market_data/src/reference/`. **Destination changed** from the plan's original `crates/feeds/src/reference` — same rationale as the Phase 3 Monad WS decision: `crates/feeds` doesn't exist and standing it up for a handful of clients is over-scoped; `crates/market_data/` already houses per-exchange capture.
+- Emit `LiveInput::ReferencePrice` (variant already exists on the enum from Phase 4).
 - Wire `ReferencePrice` signals (added in Phase 2) to consume them.
+- **Prerequisite for meaningful live shadow runs.** Today's strategies (`mvceq-weth-1bp`, etc.) use Lighter midpoint as fair value; running the live harness without Phase 7 means live shadow reads Lighter from backtest replay, not from a real feed. Do not schedule Phase 11 shadow work before this phase lands.
 
 ### Phase 8 — Lighter perp adapter (7–10 days)
 - Port Lighter REST + WS client (`src/lib/execution/src/perp_clients/lighter/`) into `crates/venues/src/lighter`.
 - Port the rate limiter verbatim (750ms REST, 17.65ms tx normal / 150ms emergency, 10s cooldown on 429, the Premium-budget constants).
-- Implement `LighterExecutionVenue: VenueExecutionAdapter`.
+- Implement `LighterExecutionVenue: VenueExecutionAdapter`, mirroring Phase 5e/5f's `KuruLiveClient` + `KuruExecutionVenue` split: rate-limited client behind `LighterExecutionClient`-style trait, adapter methods (`cancel_all`, `reconcile`, `poll_health`) backed by real Lighter REST + WS.
+- Register with `VenueRouter` alongside Kuru; per-instrument routing already works (Phase 1).
 
-**Testable:** Lighter unit tests against recorded API responses; dual-venue dry-run in shadow mode (no real orders).
+**Testable:** Lighter unit tests against recorded API responses; dual-venue dry-run in shadow mode (no real orders). Parity CI test (Phase 5g) now covers both venues via the router.
 
 ### Phase 9 — Hyperliquid perp adapter (3–5 days)
-- Port REST client, simpler than Lighter.
-- Same `VenueExecutionAdapter` pattern.
+- Port REST client, simpler than Lighter (no per-tx rate limiter, no gas semantics).
+- Same `VenueExecutionAdapter` pattern established by Phase 5f (Kuru) and Phase 8 (Lighter).
+- Register with `VenueRouter`.
 
 ### Phase 10 — Multi-level quoter + telemetry / alerting (5–7 days)
 - Extend `MultiVenueConstantEdgeQuoter` (or add a sibling actor) to support multiple quote levels per venue. One Actor per `(venue, level)`; a shared `Portfolio` signal exposes aggregate position so per-level skew math matches kuru-mm-rust.
+- Adopt `KuruQuoteIntent::position_limits` (findings §9 Q5 deferral) — cancel-only / capital-constrained quoting throttles quotes when vault inventory nears the configured limit. Match kuru-mm-rust production.
 - Influx sink added alongside JSONL `PostTradeSink`.
 - Slack alerts triggered by `VenueHealthEvent::Silent`, `PersistentRateLimit`, `Disconnected`, drawdown mode changes, config changes.
 
-**Testable:** multi-level shadow run reproduces kuru-mm-rust's production quote ladder within expected tolerance.
+**Testable:** multi-level shadow run reproduces kuru-mm-rust's production quote ladder within expected tolerance. Phase 4's trade-driven matching + 200ms latency model give the multi-level quoter realistic backtest behavior *before* it goes live — validate the multi-level math end-to-end in `strategy_backtest` first.
 
 ### Phase 11 — Cutover (1–2 weeks of shadow + paper trading)
 - Run algo-trading live in shadow mode: real feeds, real strategy, `ShadowExecutionVenue` that no-ops `submit`/`cancel` while logging actions.
 - Daily action-diff vs kuru-mm-rust running production.
 - Once diffs are within bounded tolerance for multiple days, cut over per venue / per market.
+- **Precursors** (all required, in this order): Phase 5g (harness + parity CI gate), Phase 6 (safety machinery — running real feeds without silence/rate-limit guards is reckless), Phase 7 (reference feeds — otherwise "live shadow" is still backtest replay of Lighter), Phase 8 (Lighter adapter — the strategy uses Lighter for hedging + reference). Phase 10 optional but strongly encouraged before cutover so the shadow diff includes production's actual multi-level ladder.
 
 ## Critical files
 
@@ -417,15 +490,17 @@ Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay
 
 ### To add
 - `/Users/kevinz/gm/algo-trading/crates/execution/src/venue_router.rs` — **shipped (Phase 1)**. Plan originally said `crates/engine/`; lives in `crates/execution/` next to the traits it implements.
-- `/Users/kevinz/gm/algo-trading/crates/live/` (new crate, Phase 5: harness + journal). `LiveInput` itself lives in `crates/strategy/` (Phase 4).
-- `/Users/kevinz/gm/algo-trading/crates/backtest/` (new crate, Phase 4: matching engine, simulated venue, backtest harness, binary).
-- `/Users/kevinz/gm/algo-trading/crates/safety/` (new crate, Phase 6: silence, staleness, rate-limit, reconcile, fill-dedup helpers reusable across adapters).
+- `/Users/kevinz/gm/algo-trading/crates/backtest/` — **shipped (Phase 4)**: matching engine (trade-driven post-Phase-4 refactor), simulated venue with static-latency queue, backtest harness, `strategy_backtest` + `inspect_trades` binaries.
+- `/Users/kevinz/gm/algo-trading/crates/strategy/src/live_input.rs` — **shipped (Phase 4)**. `LiveInput` enum with 9 variants; consumed by both backtest and live harnesses.
+- `/Users/kevinz/gm/algo-trading/crates/venues/src/kuru/live_client.rs` — Phase 5e. `KuruLiveClient: KuruExecutionClient` composing 5a–5d.
+- `/Users/kevinz/gm/algo-trading/crates/live/` — new crate, Phase 5g: `LiveHarness`, journal writer, config file watcher. `algo_mm_bot --live` mode assembled here.
+- `/Users/kevinz/gm/algo-trading/crates/safety/` — new crate, Phase 6: silence, staleness, rate-limit, reconcile, fill-dedup helpers reusable across adapters. `SimulatedVenue` fault-injection modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) land here too — Phase 4 shipped the adapter trait surface, Phase 6 ships the modes.
+- `crates/market_data/src/reference/{binance,coinbase,hyperliquid,okx,lighter}.rs` — Phase 7. Placement decision resolved: `crates/market_data/src/reference/`, consistent with Phase 3's Monad WS placement.
 - `/Users/kevinz/gm/algo-trading/crates/venues/src/lighter/{mod,rate_limit,client,stream}.rs` — Phase 8.
 - `/Users/kevinz/gm/algo-trading/crates/venues/src/hyperliquid/mod.rs` — Phase 9.
 - `/Users/kevinz/gm/algo-trading/crates/market_data/src/monad_ws.rs` — **shipped (Phase 3a)**. Plan originally said `crates/feeds/src/monad_ws.rs`; lives in `crates/market_data/` next to the existing exchange capture code.
 - `/Users/kevinz/gm/algo-trading/crates/market_data/src/kuru_vault.rs` + `crates/market_data/schemas/kuru_vault_event.avsc` + `crates/market_data_archive/src/bin/kuru_vault_data_writer.rs` — **shipped (Phase 3b)**.
 - `/Users/kevinz/gm/algo-trading/crates/market_data/src/replay/kuru_vault.rs` — **shipped (Phase 3c)**.
-- `crates/market_data/src/reference/{binance,coinbase,hyperliquid,okx,lighter}.rs` — Phase 7. Same `crates/feeds/` placement question as monad_ws; will resolve to `crates/market_data/src/reference/` for consistency.
 - `/Users/kevinz/gm/algo-trading/crates/post_trade/src/influx.rs` — Phase 10.
 - `/Users/kevinz/gm/algo-trading/crates/post_trade/src/slack.rs` — Phase 10.
 
@@ -457,7 +532,9 @@ Originally Phase 8. Pulled forward because Kuru-only backtest needs Monad replay
 Three layers, each gating the next. None are optional.
 
 ### (a) Determinism / parity replay — the cornerstone
-The `LiveHarness` writes a journal of every `LiveInput` it consumes (timestamp + payload). The backtest harness can replay that journal and **must produce byte-identical** `StrategyEngineCycle`s and `ActionRecord`s. If a live run can't be deterministically replayed, the migration is wrong. Build this in **Phase 5** (the journal is a Phase 5 artifact) and protect it with a CI test that fails on any drift.
+The `LiveHarness` writes a journal of every `LiveInput` it consumes (timestamp + payload). The backtest harness can replay that journal and **must produce byte-identical** `StrategyEngineCycle`s and `ActionRecord`s. If a live run can't be deterministically replayed, the migration is wrong. Journal writer + parity gate land in **Phase 5g** and protect every subsequent phase.
+
+Phase 4's backtest layer already enforces determinism on the *replay* side: ordered iteration everywhere (`BTreeMap` for the resting book), deterministic fill IDs (`sim-fill-N` counter), no HashMap iteration in the engine hot path. The Phase 4 OrderManager race-tolerance work (PendingCancel absorbs late Accepted/CancelRejected under latency) is a precondition — without it, byte-identical replay of a run that had cancel-vs-fill races would panic on the first race.
 
 ### (b) Golden backtest diff against kuru-mm-rust
 Capture one production day from kuru-mm-rust (event journal + actions emitted). Replay events through algo-trading. Diff actions. Accept differences only when explainable (clock-driven 3s tick alignment, etc.); RNG-free portions should be exact. This catches porting bugs in actors, quoter math, and signal calculations.
@@ -474,7 +551,9 @@ Before any cutover, run algo-trading subscribed to the same live feeds, computin
 ## Considerations not in the original brief
 
 - **Clock abstraction.** Backtest uses event timestamps; live uses wall clock. Centralize behind a `Clock` trait owned by `StrategyEngine` so adapter timer logic (silence, staleness) reads from the same clock as the engine. In backtest, advancing the clock is deterministic; in live, it's `Instant::now()`.
-- **Fault injection in the simulator.** Add explicit modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) to validate strategy response in backtest. Today these only get exercised in production incidents.
+- **Fault injection in the simulator.** Add explicit modes (`InjectSilence`, `InjectRateLimit`, `InjectDisconnection`, `InjectStaleData`) to validate strategy response in backtest. Today these only get exercised in production incidents. **Phase 4 shipped the `SimulatedVenue` trait surface** — the modes themselves are Phase 6 work, alongside the safety machinery they exercise. The static-latency queue and the OrderManager race tolerance already committed give the modes realistic timing without additional plumbing.
+- **Backtest matching semantics — trade-driven, not book-crossing.** The Phase 4 MVP originally used book-crossing fills (strategy resting order fills when recorded best bid/ask crosses its price). The chain-log replay produced sustained crossed-book states from temporally-inconsistent bid/ask updates, causing runaway fake fills (WETHUSDC 2026-06-29 1hr window: 213 artifact fills, +50 WETH position). Refactored to **trade-driven**: fills come from recorded `TradeUpdate`s only, budgeted FIFO across qualifying resting orders. `sanitize_crossed_book` clears external state when `bid >= ask` so IOCs prefer to expire over crossing a stale snapshot. Documented in `strategy_backtest`'s end-of-run diagnostics (`trades_observed`, `fills_emitted`, `crossed_book_clears`).
+- **Backtest static action latency.** `SimulatedVenue::with_latency_ns` queues strategy submit/cancel requests and drains them into the matching engine only when a book/trade update at the effective timestamp arrives. Default 200ms in `strategy_backtest`; disabled (0) in unit tests that need instantaneous behavior. Realistic for chain venues; makes cancel-vs-fill and cross-race-window semantics honest. Outbound latency (fill events → strategy) and per-request-type jitter remain Phase 6 refinements.
 - **Replay determinism vs floating-point.** Avoid summing fills in non-deterministic order. Use ordered iteration (BTreeMap, already standard in algo-trading); avoid HashMap in any path that feeds back into engine state.
 - **Channel capacity tuning.** Current kuru-mm-rust uses 8192 broadcast capacity. With MPSC + bounded channel, sizing should reflect peak burst rate (estimate from telemetry). Add per-channel queue-depth metrics.
 - **Per-venue circuit breakers.** Define explicit thresholds for halt vs degrade: PersistentRateLimit hits > N in window → halt that venue but continue others. Recover automatically only on `SilenceRecovered`/`Reconnected`; require operator intervention on `PersistentRateLimit`.
