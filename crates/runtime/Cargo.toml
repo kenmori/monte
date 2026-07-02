@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+kuru-sdk-executor = ["algo-mm-venues/kuru-sdk-executor"]
+
 [dependencies]
 algo-mm-config.workspace = true
 algo-mm-core.workspace = true

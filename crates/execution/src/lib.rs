@@ -303,6 +303,13 @@ pub trait ExecutionVenue {
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError>;
     fn poll(&mut self) -> Vec<OrderEvent>;
 
+    fn send_many(&mut self, requests: Vec<OrderRequest>) -> Result<(), ExecutionError> {
+        for request in requests {
+            self.send(request)?;
+        }
+        Ok(())
+    }
+
     fn send(&mut self, request: OrderRequest) -> Result<(), ExecutionError> {
         match request {
             OrderRequest::Submit(request) => self.submit(request),

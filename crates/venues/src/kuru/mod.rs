@@ -2,12 +2,13 @@ use algo_mm_core::{
     ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
+    SubmitOrderRequest,
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
@@ -246,6 +247,47 @@ pub struct KuruCancelOrderRequest {
     pub market_address: String,
     pub side: Side,
     pub is_buy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KuruVaultQuoteLevel {
+    pub client_order_id: ClientOrderId,
+    pub instrument: InstrumentId,
+    pub market_address: String,
+    pub side: Side,
+    pub is_buy: bool,
+    pub price: f64,
+    pub size: f64,
+    pub post_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KuruVaultReplaceAllRequest {
+    pub timestamp: Timestamp,
+    pub instrument: InstrumentId,
+    pub market_address: String,
+    pub buys: Vec<KuruVaultQuoteLevel>,
+    pub sells: Vec<KuruVaultQuoteLevel>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KuruVaultCancelAllRequest {
+    pub timestamp: Timestamp,
+    pub instrument: InstrumentId,
+    pub market_address: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KuruVaultCreatedOrder {
+    pub side: Side,
+    pub venue_order_id: VenueOrderId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KuruVaultCommandOutcome {
+    pub created_orders: Vec<KuruVaultCreatedOrder>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -571,6 +613,9 @@ pub enum KuruRequestError {
         field: &'static str,
         value: f64,
     },
+    UnsupportedVaultRequest {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -706,6 +751,9 @@ impl fmt::Display for KuruRequestError {
             Self::InvalidQuantity { field, value } => {
                 write!(f, "invalid Kuru {field}: {value}")
             }
+            Self::UnsupportedVaultRequest { reason } => {
+                write!(f, "unsupported Kuru vault request: {reason}")
+            }
         }
     }
 }
@@ -742,6 +790,206 @@ pub trait KuruExecutionClient {
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError>;
     fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError>;
     fn poll_events(&mut self) -> Vec<KuruOrderEvent>;
+}
+
+pub trait KuruVaultExecutionClient {
+    fn replace_all(
+        &mut self,
+        request: KuruVaultReplaceAllRequest,
+    ) -> Result<KuruVaultCommandOutcome, KuruClientError>;
+
+    fn cancel_all(
+        &mut self,
+        request: KuruVaultCancelAllRequest,
+    ) -> Result<KuruVaultCommandOutcome, KuruClientError>;
+
+    fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
+        Vec::new()
+    }
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KuruSdkVaultConnectionConfig {
+    pub rpc_url: String,
+    pub private_key_env: String,
+    pub entry_point: String,
+    pub vault: String,
+    pub orderbook: String,
+    pub startup_cancel_all: bool,
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+pub struct KuruSdkVaultClient {
+    runtime: tokio::runtime::Runtime,
+    vault: kuru_sdk::VaultHandle<kuru_sdk::AlloyProviderWithSigner>,
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+impl KuruSdkVaultClient {
+    pub fn connect(config: KuruSdkVaultConnectionConfig) -> Result<Self, KuruClientError> {
+        let private_key = std::env::var(&config.private_key_env).map_err(|error| {
+            KuruClientError::new(format!(
+                "failed to read private key env {}: {error}",
+                config.private_key_env
+            ))
+        })?;
+        let signer = private_key.parse().map_err(|error| {
+            KuruClientError::new(format!(
+                "invalid private key in {}: {error}",
+                config.private_key_env
+            ))
+        })?;
+        let provider = kuru_sdk::AlloyProviderWithSigner::new_http(&config.rpc_url, signer)
+            .map_err(|error| KuruClientError::new(error.to_string()))?;
+        let entry_point = parse_sdk_address(&config.entry_point, "entry_point")?;
+        let vault_address = parse_sdk_address(&config.vault, "vault")?;
+        let orderbook = parse_sdk_address(&config.orderbook, "orderbook")?;
+        let execution = kuru_sdk::ExecutionConfig {
+            startup_cancel_all: config.startup_cancel_all,
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                KuruClientError::new(format!("failed to build tokio runtime: {error}"))
+            })?;
+        let vault = runtime
+            .block_on(async move {
+                let sdk = kuru_sdk::KuruSdk::new(
+                    kuru_sdk::KuruSdkConfig::local(provider).with_execution_config(execution),
+                )
+                .await?;
+                sdk.init_vault(kuru_sdk::VaultConfig {
+                    entry_point,
+                    vault: vault_address,
+                    orderbook,
+                })
+                .await
+            })
+            .map_err(|error| KuruClientError::new(error.to_string()))?;
+        Ok(Self { runtime, vault })
+    }
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+impl KuruVaultExecutionClient for KuruSdkVaultClient {
+    fn replace_all(
+        &mut self,
+        request: KuruVaultReplaceAllRequest,
+    ) -> Result<KuruVaultCommandOutcome, KuruClientError> {
+        let levels = kuru_sdk::ReplaceAllLevels {
+            buys: request
+                .buys
+                .iter()
+                .map(sdk_order_level)
+                .collect::<Result<Vec<_>, _>>()?,
+            sells: request
+                .sells
+                .iter()
+                .map(sdk_order_level)
+                .collect::<Result<Vec<_>, _>>()?,
+            reason: request.reason,
+        };
+        let outcome = self
+            .runtime
+            .block_on(self.vault.replace_all(levels))
+            .map_err(|error| KuruClientError::new(error.to_string()))?;
+        sdk_outcome_to_vault_outcome(&outcome)
+    }
+
+    fn cancel_all(
+        &mut self,
+        request: KuruVaultCancelAllRequest,
+    ) -> Result<KuruVaultCommandOutcome, KuruClientError> {
+        let outcome = self
+            .runtime
+            .block_on(self.vault.cancel_all(request.reason))
+            .map_err(|error| KuruClientError::new(error.to_string()))?;
+        sdk_outcome_to_vault_outcome(&outcome)
+    }
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+fn parse_sdk_address<T>(value: &str, field: &'static str) -> Result<T, KuruClientError>
+where
+    T: std::str::FromStr,
+    T::Err: fmt::Display,
+{
+    value
+        .parse()
+        .map_err(|error| KuruClientError::new(format!("invalid Kuru {field} address: {error}")))
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+fn sdk_order_level(level: &KuruVaultQuoteLevel) -> Result<kuru_sdk::OrderLevel, KuruClientError> {
+    kuru_sdk::OrderLevel::decimal(sdk_decimal(level.price), sdk_decimal(level.size))
+        .map_err(|error| KuruClientError::new(error.to_string()))
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+fn sdk_decimal(value: f64) -> String {
+    value.to_string()
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+fn sdk_outcome_to_vault_outcome(
+    outcome: &kuru_sdk::TxOutcome,
+) -> Result<KuruVaultCommandOutcome, KuruClientError> {
+    if outcome.status != kuru_sdk::TxStatus::Confirmed {
+        return Err(KuruClientError::new(format!(
+            "Kuru vault transaction did not confirm: status={:?}, tx={:?}",
+            outcome.status, outcome.tx_hash
+        )));
+    }
+    let Some(receipt) = &outcome.receipt else {
+        return Err(KuruClientError::new(format!(
+            "Kuru vault transaction confirmed without receipt: tx={:?}",
+            outcome.tx_hash
+        )));
+    };
+
+    let mut created_orders = Vec::new();
+    for (index, log) in receipt.logs.iter().enumerate() {
+        if log.topics.is_empty() {
+            continue;
+        }
+        let events = kuru_sdk::decode_orderbook_log(
+            &outcome.market,
+            &kuru_sdk::RpcLog {
+                address: log.address,
+                topics: log.topics.clone(),
+                data: log.data.clone(),
+                block_number: log.block_number,
+                transaction_index: log.transaction_index,
+                log_index: log.log_index,
+                transaction_hash: log.transaction_hash,
+                removed: false,
+            },
+            log.log_index.unwrap_or(index as u64),
+        )
+        .map_err(|error| KuruClientError::new(error.to_string()))?;
+        for event in events {
+            if let kuru_sdk::KuruEventKind::OrderUpdate(update) = event.kind
+                && update.status == kuru_sdk::OrderUpdateStatus::Created
+            {
+                created_orders.push(KuruVaultCreatedOrder {
+                    side: side_from_sdk(update.side),
+                    venue_order_id: VenueOrderId::from(update.order_id.as_u64().to_string()),
+                });
+            }
+        }
+    }
+    Ok(KuruVaultCommandOutcome { created_orders })
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+fn side_from_sdk(side: kuru_sdk::Side) -> Side {
+    match side {
+        kuru_sdk::Side::Buy => Side::Buy,
+        kuru_sdk::Side::Sell => Side::Sell,
+    }
 }
 
 pub trait KuruMarketDataClient {
@@ -915,6 +1163,62 @@ impl<C> KuruExecutionVenue<C> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct KuruVaultActiveOrder {
+    venue_order_id: VenueOrderId,
+    side: Side,
+    price: f64,
+    size: f64,
+}
+
+pub struct KuruVaultExecutionVenue<C> {
+    client: C,
+    market: KuruMarket,
+    options: KuruVenueOptions,
+    pending_events: VecDeque<OrderEvent>,
+    active_orders: BTreeMap<ClientOrderId, KuruVaultActiveOrder>,
+}
+
+impl<C> KuruVaultExecutionVenue<C> {
+    pub fn new(client: C, market: KuruMarket) -> Self {
+        Self::with_options(client, market, KuruVenueOptions::default())
+    }
+
+    pub fn with_options(client: C, market: KuruMarket, options: KuruVenueOptions) -> Self {
+        Self {
+            client,
+            market,
+            options,
+            pending_events: VecDeque::new(),
+            active_orders: BTreeMap::new(),
+        }
+    }
+
+    pub fn market(&self) -> &KuruMarket {
+        &self.market
+    }
+
+    pub fn options(&self) -> KuruVenueOptions {
+        self.options
+    }
+
+    pub fn client(&self) -> &C {
+        &self.client
+    }
+
+    pub fn client_mut(&mut self) -> &mut C {
+        &mut self.client
+    }
+
+    pub fn active_order_count(&self) -> usize {
+        self.active_orders.len()
+    }
+
+    pub fn into_inner(self) -> C {
+        self.client
+    }
+}
+
 impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
         match (request.order_type, request.time_in_force) {
@@ -946,6 +1250,114 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
         self.pending_events
             .extend(self.client.poll_events().into_iter().map(OrderEvent::from));
         self.pending_events.drain(..).collect()
+    }
+}
+
+impl<C: KuruVaultExecutionClient> ExecutionVenue for KuruVaultExecutionVenue<C> {
+    fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        self.send_many(vec![OrderRequest::Submit(request)])
+    }
+
+    fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
+        self.send_many(vec![OrderRequest::Cancel(request)])
+    }
+
+    fn send_many(&mut self, requests: Vec<OrderRequest>) -> Result<(), ExecutionError> {
+        let batch =
+            to_kuru_vault_batch(&requests, &self.market, self.options).map_err(request_error)?;
+        if batch.submits.is_empty() && batch.cancels.is_empty() {
+            return Ok(());
+        }
+
+        let outcome = if batch.submits.is_empty() {
+            self.client
+                .cancel_all(KuruVaultCancelAllRequest {
+                    timestamp: batch.timestamp,
+                    instrument: self.market.instrument.clone(),
+                    market_address: self.market.market_address.clone(),
+                    reason: Some("algo-mm cancel_all".to_owned()),
+                })
+                .map_err(client_error)?
+        } else {
+            self.client
+                .replace_all(KuruVaultReplaceAllRequest {
+                    timestamp: batch.timestamp,
+                    instrument: self.market.instrument.clone(),
+                    market_address: self.market.market_address.clone(),
+                    buys: batch.buys,
+                    sells: batch.sells,
+                    reason: Some("algo-mm replace_all".to_owned()),
+                })
+                .map_err(client_error)?
+        };
+
+        let accepted = assign_vault_created_orders(&batch.submits, outcome.created_orders)
+            .map_err(request_error)?;
+        self.queue_vault_replacement_events(batch.timestamp, &batch.cancels, accepted);
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        self.pending_events
+            .extend(self.client.poll_events().into_iter().map(OrderEvent::from));
+        self.pending_events.drain(..).collect()
+    }
+}
+
+impl<C> KuruVaultExecutionVenue<C> {
+    fn queue_vault_replacement_events(
+        &mut self,
+        timestamp: Timestamp,
+        cancels: &[KuruVaultCancelRequest],
+        accepted: Vec<KuruVaultAcceptedOrder>,
+    ) {
+        let cancel_ids = cancels
+            .iter()
+            .map(|cancel| cancel.client_order_id.clone())
+            .collect::<BTreeSet<_>>();
+        let mut seen_cancel_ids = BTreeSet::new();
+        let active_orders = std::mem::take(&mut self.active_orders);
+
+        for (client_order_id, _) in active_orders {
+            if cancel_ids.contains(&client_order_id) {
+                seen_cancel_ids.insert(client_order_id.clone());
+                self.pending_events.push_back(OrderEvent::CancelAccepted {
+                    timestamp,
+                    client_order_id,
+                });
+            } else {
+                self.pending_events.push_back(OrderEvent::Expired {
+                    timestamp,
+                    client_order_id,
+                });
+            }
+        }
+
+        for cancel in cancels {
+            if !seen_cancel_ids.contains(&cancel.client_order_id) {
+                self.pending_events.push_back(OrderEvent::CancelAccepted {
+                    timestamp,
+                    client_order_id: cancel.client_order_id.clone(),
+                });
+            }
+        }
+
+        for accepted in accepted {
+            self.active_orders.insert(
+                accepted.client_order_id.clone(),
+                KuruVaultActiveOrder {
+                    venue_order_id: accepted.venue_order_id.clone(),
+                    side: accepted.side,
+                    price: accepted.price,
+                    size: accepted.size,
+                },
+            );
+            self.pending_events.push_back(OrderEvent::Accepted {
+                timestamp,
+                client_order_id: accepted.client_order_id,
+                venue_order_id: accepted.venue_order_id,
+            });
+        }
     }
 }
 
@@ -1037,6 +1449,176 @@ pub fn to_kuru_cancel_order(
         side: request.side,
         is_buy: side_to_is_buy(request.side),
     })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct KuruVaultBatch {
+    timestamp: Timestamp,
+    buys: Vec<KuruVaultQuoteLevel>,
+    sells: Vec<KuruVaultQuoteLevel>,
+    submits: Vec<KuruVaultSubmitRequest>,
+    cancels: Vec<KuruVaultCancelRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct KuruVaultSubmitRequest {
+    client_order_id: ClientOrderId,
+    side: Side,
+    price: f64,
+    size: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KuruVaultCancelRequest {
+    client_order_id: ClientOrderId,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct KuruVaultAcceptedOrder {
+    client_order_id: ClientOrderId,
+    venue_order_id: VenueOrderId,
+    side: Side,
+    price: f64,
+    size: f64,
+}
+
+fn to_kuru_vault_batch(
+    requests: &[OrderRequest],
+    market: &KuruMarket,
+    options: KuruVenueOptions,
+) -> Result<KuruVaultBatch, KuruRequestError> {
+    if !options.limit_post_only {
+        return Err(KuruRequestError::UnsupportedVaultRequest {
+            reason: "vault execution requires limit_post_only=true".to_owned(),
+        });
+    }
+
+    let timestamp = requests
+        .iter()
+        .map(|request| match request {
+            OrderRequest::Submit(request) => request.timestamp,
+            OrderRequest::Cancel(request) => request.timestamp,
+        })
+        .max()
+        .unwrap_or(0);
+    let mut buys = Vec::new();
+    let mut sells = Vec::new();
+    let mut submits = Vec::new();
+    let mut cancels = Vec::new();
+
+    for request in requests {
+        match request {
+            OrderRequest::Submit(request) => {
+                let level = to_kuru_vault_quote_level(request, market, options)?;
+                submits.push(KuruVaultSubmitRequest {
+                    client_order_id: request.client_order_id.clone(),
+                    side: request.side,
+                    price: request.price,
+                    size: request.quantity,
+                });
+                match request.side {
+                    Side::Buy => buys.push(level),
+                    Side::Sell => sells.push(level),
+                }
+            }
+            OrderRequest::Cancel(request) => {
+                ensure_market_instrument(&request.instrument, market)?;
+                cancels.push(KuruVaultCancelRequest {
+                    client_order_id: request.client_order_id.clone(),
+                });
+            }
+        }
+    }
+
+    Ok(KuruVaultBatch {
+        timestamp,
+        buys,
+        sells,
+        submits,
+        cancels,
+    })
+}
+
+fn to_kuru_vault_quote_level(
+    request: &SubmitOrderRequest,
+    market: &KuruMarket,
+    options: KuruVenueOptions,
+) -> Result<KuruVaultQuoteLevel, KuruRequestError> {
+    ensure_market_instrument(&request.instrument, market)?;
+    ensure_positive("price", request.price)?;
+    ensure_positive("size", request.quantity)?;
+
+    if request.order_type != OrderType::Limit || request.time_in_force != TimeInForce::Gtc {
+        return Err(KuruRequestError::UnsupportedVaultRequest {
+            reason: format!(
+                "vault execution only supports post-only GTC limit orders, got order_type={:?}, time_in_force={:?}",
+                request.order_type, request.time_in_force
+            ),
+        });
+    }
+
+    Ok(KuruVaultQuoteLevel {
+        client_order_id: request.client_order_id.clone(),
+        instrument: request.instrument.clone(),
+        market_address: market.market_address.clone(),
+        side: request.side,
+        is_buy: side_to_is_buy(request.side),
+        price: request.price,
+        size: request.quantity,
+        post_only: options.limit_post_only,
+    })
+}
+
+fn assign_vault_created_orders(
+    submits: &[KuruVaultSubmitRequest],
+    created_orders: Vec<KuruVaultCreatedOrder>,
+) -> Result<Vec<KuruVaultAcceptedOrder>, KuruRequestError> {
+    if submits.is_empty() {
+        if created_orders.is_empty() {
+            return Ok(Vec::new());
+        }
+        return Err(KuruRequestError::UnsupportedVaultRequest {
+            reason: format!(
+                "vault command created {} orders for an empty replacement",
+                created_orders.len()
+            ),
+        });
+    }
+
+    let mut buy_order_ids = VecDeque::new();
+    let mut sell_order_ids = VecDeque::new();
+    for created in created_orders {
+        match created.side {
+            Side::Buy => buy_order_ids.push_back(created.venue_order_id),
+            Side::Sell => sell_order_ids.push_back(created.venue_order_id),
+        }
+    }
+
+    let mut accepted = Vec::with_capacity(submits.len());
+    for submit in submits {
+        let venue_order_id = match submit.side {
+            Side::Buy => buy_order_ids.pop_front(),
+            Side::Sell => sell_order_ids.pop_front(),
+        }
+        .ok_or_else(|| KuruRequestError::UnsupportedVaultRequest {
+            reason: format!("vault receipt missing created {:?} order", submit.side),
+        })?;
+        accepted.push(KuruVaultAcceptedOrder {
+            client_order_id: submit.client_order_id.clone(),
+            venue_order_id,
+            side: submit.side,
+            price: submit.price,
+            size: submit.size,
+        });
+    }
+
+    if !buy_order_ids.is_empty() || !sell_order_ids.is_empty() {
+        return Err(KuruRequestError::UnsupportedVaultRequest {
+            reason: "vault receipt created more orders than the replacement request".to_owned(),
+        });
+    }
+
+    Ok(accepted)
 }
 
 pub fn side_to_is_buy(side: Side) -> bool {
@@ -1257,6 +1839,53 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Debug, PartialEq)]
+    enum KuruVaultCall {
+        ReplaceAll(KuruVaultReplaceAllRequest),
+        CancelAll(KuruVaultCancelAllRequest),
+    }
+
+    #[derive(Default)]
+    struct FakeKuruVaultClient {
+        calls: Vec<KuruVaultCall>,
+        outcomes: VecDeque<KuruVaultCommandOutcome>,
+        events: VecDeque<KuruOrderEvent>,
+    }
+
+    impl FakeKuruVaultClient {
+        fn push_outcome(&mut self, outcome: KuruVaultCommandOutcome) {
+            self.outcomes.push_back(outcome);
+        }
+
+        fn next_outcome(&mut self) -> Result<KuruVaultCommandOutcome, KuruClientError> {
+            self.outcomes
+                .pop_front()
+                .ok_or_else(|| KuruClientError::new("missing fake vault outcome"))
+        }
+    }
+
+    impl KuruVaultExecutionClient for FakeKuruVaultClient {
+        fn replace_all(
+            &mut self,
+            request: KuruVaultReplaceAllRequest,
+        ) -> Result<KuruVaultCommandOutcome, KuruClientError> {
+            self.calls.push(KuruVaultCall::ReplaceAll(request));
+            self.next_outcome()
+        }
+
+        fn cancel_all(
+            &mut self,
+            request: KuruVaultCancelAllRequest,
+        ) -> Result<KuruVaultCommandOutcome, KuruClientError> {
+            self.calls.push(KuruVaultCall::CancelAll(request));
+            self.next_outcome()
+        }
+
+        fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
+            self.events.drain(..).collect()
+        }
+    }
+
     #[test]
     fn limit_submit_maps_to_post_only_kuru_request() {
         let market = market();
@@ -1428,6 +2057,176 @@ mod tests {
         let error = venue.submit(request).unwrap_err();
 
         assert!(error.message().contains("does not match Kuru market"));
+        assert!(venue.client().calls.is_empty());
+    }
+
+    #[test]
+    fn vault_send_many_replaces_bid_and_ask_quotes_atomically() {
+        let mut client = FakeKuruVaultClient::default();
+        client.push_outcome(vault_outcome([(Side::Buy, "101"), (Side::Sell, "102")]));
+        let mut venue = KuruVaultExecutionVenue::new(client, market());
+
+        venue
+            .send_many(vec![
+                OrderRequest::Submit(limit_submit(Side::Buy)),
+                OrderRequest::Submit(limit_submit(Side::Sell)),
+            ])
+            .unwrap();
+
+        assert_eq!(venue.active_order_count(), 2);
+        assert_eq!(
+            venue.client().calls,
+            vec![KuruVaultCall::ReplaceAll(KuruVaultReplaceAllRequest {
+                timestamp: 100,
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                market_address: "0xmarket".to_owned(),
+                buys: vec![KuruVaultQuoteLevel {
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    market_address: "0xmarket".to_owned(),
+                    side: Side::Buy,
+                    is_buy: true,
+                    price: 99.5,
+                    size: 10.0,
+                    post_only: true,
+                }],
+                sells: vec![KuruVaultQuoteLevel {
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    market_address: "0xmarket".to_owned(),
+                    side: Side::Sell,
+                    is_buy: false,
+                    price: 99.5,
+                    size: 10.0,
+                    post_only: true,
+                }],
+                reason: Some("algo-mm replace_all".to_owned()),
+            })]
+        );
+        assert_eq!(
+            venue.poll(),
+            vec![
+                OrderEvent::Accepted {
+                    timestamp: 100,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    venue_order_id: VenueOrderId::from("101"),
+                },
+                OrderEvent::Accepted {
+                    timestamp: 100,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+                    venue_order_id: VenueOrderId::from("102"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn vault_replacement_expires_previous_quotes_and_accepts_new_quotes() {
+        let mut client = FakeKuruVaultClient::default();
+        client.push_outcome(vault_outcome([(Side::Buy, "101"), (Side::Sell, "102")]));
+        client.push_outcome(vault_outcome([(Side::Buy, "201")]));
+        let mut venue = KuruVaultExecutionVenue::new(client, market());
+        venue
+            .send_many(vec![
+                OrderRequest::Submit(limit_submit(Side::Buy)),
+                OrderRequest::Submit(limit_submit(Side::Sell)),
+            ])
+            .unwrap();
+        let _ = venue.poll();
+
+        let mut new_bid = limit_submit(Side::Buy);
+        new_bid.timestamp = 200;
+        new_bid.client_order_id = ClientOrderId::from("Strategy:s|Quoter:q|buy|2");
+        new_bid.price = 99.6;
+        venue
+            .send_many(vec![OrderRequest::Submit(new_bid)])
+            .unwrap();
+
+        assert_eq!(venue.active_order_count(), 1);
+        assert_eq!(
+            venue.poll(),
+            vec![
+                OrderEvent::Expired {
+                    timestamp: 200,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                },
+                OrderEvent::Expired {
+                    timestamp: 200,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+                },
+                OrderEvent::Accepted {
+                    timestamp: 200,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|2"),
+                    venue_order_id: VenueOrderId::from("201"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn vault_cancel_uses_cancel_all_and_clears_local_quote_set() {
+        let mut client = FakeKuruVaultClient::default();
+        client.push_outcome(vault_outcome([(Side::Buy, "101"), (Side::Sell, "102")]));
+        client.push_outcome(KuruVaultCommandOutcome::default());
+        let mut venue = KuruVaultExecutionVenue::new(client, market());
+        venue
+            .send_many(vec![
+                OrderRequest::Submit(limit_submit(Side::Buy)),
+                OrderRequest::Submit(limit_submit(Side::Sell)),
+            ])
+            .unwrap();
+        let _ = venue.poll();
+
+        venue
+            .send_many(vec![OrderRequest::Cancel(CancelOrderRequest {
+                timestamp: 300,
+                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                venue_order_id: Some(VenueOrderId::from("101")),
+                actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+            })])
+            .unwrap();
+
+        assert_eq!(venue.active_order_count(), 0);
+        assert_eq!(
+            venue.client().calls[1],
+            KuruVaultCall::CancelAll(KuruVaultCancelAllRequest {
+                timestamp: 300,
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                market_address: "0xmarket".to_owned(),
+                reason: Some("algo-mm cancel_all".to_owned()),
+            })
+        );
+        assert_eq!(
+            venue.poll(),
+            vec![
+                OrderEvent::CancelAccepted {
+                    timestamp: 300,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                },
+                OrderEvent::Expired {
+                    timestamp: 300,
+                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn vault_rejects_ioc_orders_before_client_call() {
+        let mut venue = KuruVaultExecutionVenue::new(FakeKuruVaultClient::default(), market());
+        let mut request = limit_submit(Side::Buy);
+        request.order_type = OrderType::Ioc;
+        request.time_in_force = TimeInForce::Ioc;
+
+        let error = venue.submit(request).unwrap_err();
+
+        assert!(
+            error
+                .message()
+                .contains("vault execution only supports post-only GTC limit orders")
+        );
         assert!(venue.client().calls.is_empty());
     }
 
@@ -1669,6 +2468,18 @@ mod tests {
             time_in_force: TimeInForce::Gtc,
             price: 99.5,
             quantity: 10.0,
+        }
+    }
+
+    fn vault_outcome<const N: usize>(orders: [(Side, &str); N]) -> KuruVaultCommandOutcome {
+        KuruVaultCommandOutcome {
+            created_orders: orders
+                .into_iter()
+                .map(|(side, venue_order_id)| KuruVaultCreatedOrder {
+                    side,
+                    venue_order_id: VenueOrderId::from(venue_order_id),
+                })
+                .collect(),
         }
     }
 }

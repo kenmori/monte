@@ -121,7 +121,13 @@ fn parses_valid_runtime_json() {
     let venue = config.venue.as_kuru().unwrap();
     assert_eq!(venue.instrument, Some(InstrumentId::from("KURU.MONUSDC")));
     assert_eq!(venue.market_address.as_deref(), Some("0xmarket"));
+    assert_eq!(venue.rpc_url.as_deref(), Some("https://rpc.example"));
+    assert_eq!(venue.entry_point.as_deref(), Some("0xentrypoint"));
+    assert_eq!(venue.vault.as_deref(), Some("0xvault"));
+    assert_eq!(venue.orderbook.as_deref(), Some("0xorderbook"));
     assert_eq!(venue.symbol.as_deref(), Some("MON_USDC"));
+    assert_eq!(venue.private_key_env.as_deref(), Some("PRIVATE_KEY"));
+    assert_eq!(venue.startup_cancel_all, Some(true));
     assert_eq!(venue.limit_post_only, Some(true));
     assert_eq!(
         config.post_trade.unwrap().jsonl_path.as_deref(),
@@ -815,7 +821,13 @@ fn valid_runtime_json_with_strategy(strategy: &str) -> String {
     "type": "Kuru",
     "instrument": "KURU.MONUSDC",
     "market_address": "0xmarket",
+    "rpc_url": "https://rpc.example",
+    "entry_point": "0xentrypoint",
+    "vault": "0xvault",
+    "orderbook": "0xorderbook",
     "symbol": "MON_USDC",
+    "private_key_env": "PRIVATE_KEY",
+    "startup_cancel_all": true,
     "limit_post_only": true,
     "ioc_fill_or_kill": false,
     "ioc_use_margin": false

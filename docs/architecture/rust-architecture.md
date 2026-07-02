@@ -209,10 +209,25 @@ Responsibilities:
 Current execution boundary:
 
 - `KuruExecutionVenue<C>` implements `ExecutionVenue` over a `KuruExecutionClient` trait.
+- `KuruVaultExecutionVenue<C>` implements vault-only execution over a
+  `KuruVaultExecutionClient` trait. It receives a strategy cycle's order
+  requests as one batch and sends either one vault `replace_all` or one vault
+  `cancel_all`.
+- The SDK-backed vault client is behind the `kuru-sdk-executor` Cargo feature.
+  It reads the private key from the configured env var, defaulting to
+  `PRIVATE_KEY`; RPC URL, entry point, vault, and orderbook addresses come from
+  `RuntimeConfig.venue`.
 - GTC limit orders map to Kuru limit order requests and default to `post_only = true`.
+- Vault execution only accepts post-only GTC limit orders. IOC requests are
+  rejected before a client call because the current SDK vault path is quote
+  replacement, not taker execution.
+- Vault `replace_all` cancels and recreates the full vault quote set. The
+  adapter therefore expires any locally known quote IDs not explicitly canceled
+  and accepts newly created IDs from the confirmed receipt so the strategy does
+  not retain stale on-chain order IDs.
 - IOC buy orders are represented as quote spend size equal to `limit_price * base_quantity`, with `min_amount_out` equal to the desired base quantity.
 - IOC sell orders are represented as base size equal to the desired base quantity, with `min_amount_out` equal to `limit_price * base_quantity`.
-- Cancel requests require a `VenueOrderId`; if the OrderManager has not seen an accepted venue ID yet, the Kuru adapter rejects the cancel before calling the client.
+- Direct orderbook cancel requests require a `VenueOrderId`; if the OrderManager has not seen an accepted venue ID yet, the direct Kuru adapter rejects the cancel before calling the client.
 - Kuru client events normalize into `execution::OrderEvent` before Strategy state, Actor callbacks, or post-trade records see them.
 
 Current market-data boundary:
