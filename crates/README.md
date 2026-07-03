@@ -1,5 +1,29 @@
 # Crate Layout
 
+## Table of Contents
+
+- [Dependency Shape](#dependency-shape)
+- [Target Boundaries](#target-boundaries)
+- [Domain Crates](#domain-crates)
+  - [`core`](#core)
+  - [`config`](#config)
+  - [`feed`](#feed)
+  - [`valuation`](#valuation)
+  - [`engine`](#engine)
+  - [`actors`](#actors)
+  - [`execution`](#execution)
+  - [`post_trade`](#post_trade)
+- [Orchestration Crates](#orchestration-crates)
+  - [`strategy`](#strategy)
+  - [`runtime`](#runtime)
+- [Integration Crates](#integration-crates)
+  - [`venues`](#venues)
+  - [`market_data`](#market_data)
+  - [`market_data_archive`](#market_data_archive)
+  - [`market_data_backfill`](#market_data_backfill)
+  - [`signal_dump`](#signal_dump)
+- [Boundary Rules](#boundary-rules)
+
 This workspace is organized around dependency direction: small domain crates at
 the bottom, exchange/data integrations at the edge, reusable processing in the
 middle, and runtime assembly at the top.
@@ -9,7 +33,7 @@ middle, and runtime assembly at the top.
 ```text
 core, config, feed
   -> valuation, engine, actors, execution, post_trade
-  -> strategy
+  -> strategy, simulator
   -> venues, market_data
   -> market_data_archive, market_data_backfill, signal_dump
   -> runtime
@@ -35,6 +59,9 @@ These are the boundaries this workspace should move toward as it grows:
   dumping, and live trading.
 - `actors` and `strategy` contain trading behavior: actor definitions, strategy
   logic, risk gates, PnL, and drawdown controls.
+- `simulator` contains venue-agnostic exchange simulation for backtests. It
+  consumes normalized market-data/order-book updates and emits normalized
+  execution events without synthesizing market data.
 - `runtime` turns config into running processes. It should assemble the engine,
   data source, strategy, venue adapter, and sinks, but should not own domain
   logic.
@@ -99,6 +126,16 @@ venue-agnostic strategy loop. The generic market-data packet/callback engine
 lives in `engine`; this crate owns strategy-specific state, PnL/drawdown
 controls, actor execution, and order-flow orchestration.
 
+### `simulator`
+
+Order-book exchange simulation for historical and backtest execution. It
+implements the gateway-facing exchange model, consumes normalized market-data
+packets/updates, models fixed submit/cancel latency in market-data time, tracks
+queue position behind real book orders, and emits normalized order events for
+accepted, canceled, rejected, and filled simulated orders. It should not create
+synthetic market-data updates. See [`simulator/README.md`](simulator/README.md)
+for the queue-position and fill-matching rules.
+
 ### `runtime`
 
 Live/runtime assembly. It turns `RuntimeConfig` into a configured strategy
@@ -154,6 +191,8 @@ engine, but the sampling/lookahead policy lives here.
   `market_data_backfill`.
 - Put signal sampling and lookahead logic in `signal_dump`.
 - Put strategy decision logic in `actors` and `strategy`, not in `runtime`.
+- Put exchange simulation and queue-position models in `simulator`, not in
+  `venues`, `strategy`, or `runtime`.
 - Put process assembly, config-to-runtime wiring, and operator binaries in
   `runtime`.
 - Avoid adding new top-level venue-specific crates; add venue modules under

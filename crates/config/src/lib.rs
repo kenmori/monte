@@ -95,7 +95,19 @@ pub struct KuruVenueConfig {
     #[serde(default)]
     pub market_address: Option<String>,
     #[serde(default)]
+    pub rpc_url: Option<String>,
+    #[serde(default)]
+    pub entry_point: Option<String>,
+    #[serde(default)]
+    pub vault: Option<String>,
+    #[serde(default)]
+    pub orderbook: Option<String>,
+    #[serde(default)]
     pub symbol: Option<String>,
+    #[serde(default)]
+    pub private_key_env: Option<String>,
+    #[serde(default)]
+    pub startup_cancel_all: Option<bool>,
     #[serde(default)]
     pub limit_post_only: Option<bool>,
     #[serde(default)]
@@ -104,6 +116,12 @@ pub struct KuruVenueConfig {
     pub ioc_use_margin: Option<bool>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
+}
+
+impl KuruVenueConfig {
+    pub fn orderbook_address(&self) -> Option<&str> {
+        self.orderbook.as_deref().or(self.market_address.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

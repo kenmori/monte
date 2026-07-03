@@ -1,8 +1,13 @@
 # CLI Commands
 
-Audience: quant researchers, operators, and contributors.
+Status: lists current CLI entry points.
 
-Status: current command index.
+## Table of Contents
+
+- [Research And Replay](#research-and-replay)
+- [Market Data Operations](#market-data-operations)
+- [Deployment](#deployment)
+- [Database Loading](#database-loading)
 
 ## Research And Replay
 

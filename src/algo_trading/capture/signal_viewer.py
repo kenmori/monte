@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -66,11 +66,12 @@ def build_signal_viewer(
     if not signals:
         raise ValueError("signals must include at least one signal")
     viewer_instruments = _viewer_instruments(instrument)
+    capture_signals = _viewer_capture_signals(signals)
 
     spec = DataCaptureSpec(
         signals=list(signals),
         samplers=[],
-        capture_signals=list(signals),
+        capture_signals=capture_signals,
         init_ts=_viewer_timestamp(init_time) if init_time is not None else None,
         start_ts=_viewer_timestamp(starttime),
         end_ts=_viewer_timestamp(endtime),
@@ -144,6 +145,11 @@ def build_signal_viewer(
     if not trace_path.is_file():
         temp_dir.cleanup()
         raise FileNotFoundError(f"signal viewer trace was not written: {trace_path}")
+    try:
+        _annotate_viewer_trace(trace_path, signals)
+    except Exception:
+        temp_dir.cleanup()
+        raise
 
     server = SignalViewerServer(
         temp_dir=temp_dir,
@@ -176,6 +182,64 @@ def _viewer_instruments(instrument: str | Sequence[str]) -> list[str]:
     if any(not item for item in instruments):
         raise ValueError("instrument entries must be non-empty")
     return instruments
+
+
+def _viewer_capture_signals(signals: Sequence[Signal]) -> list[Signal]:
+    capture_signals: dict[str, Signal] = {}
+    for signal in signals:
+        for closure_signal in signal.closure():
+            capture_signals.setdefault(closure_signal.id, closure_signal)
+    return list(capture_signals.values())
+
+
+def _annotate_viewer_trace(trace_path: Path, signals: Sequence[Signal]) -> None:
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    trace["top_level_signals"] = [
+        {"id": signal.id, "label": signal.readable_str()} for signal in signals
+    ]
+    trace["signal_tree"] = [_signal_tree(signal) for signal in signals]
+    trace_path.write_text(f"{json.dumps(trace, indent=2)}\n", encoding="utf-8")
+
+
+def _signal_tree(signal: Signal) -> JsonObject:
+    return {
+        "id": signal.id,
+        "label": signal.readable_str(),
+        "children": [
+            _signal_tree_child(role, dependency)
+            for role, dependency in _signal_dependency_roles(signal)
+        ],
+    }
+
+
+def _signal_tree_child(role: str, signal: Signal) -> JsonObject:
+    node = _signal_tree(signal)
+    node["role"] = role
+    return node
+
+
+def _signal_dependency_roles(signal: Signal) -> list[tuple[str, Signal]]:
+    roles: list[tuple[str, Signal]] = []
+    for key, value in signal.params.items():
+        roles.extend(_signal_roles_in_value(str(key), value))
+    return roles
+
+
+def _signal_roles_in_value(role: str, value: Any) -> list[tuple[str, Signal]]:
+    if isinstance(value, Signal):
+        return [(role, value)]
+    if isinstance(value, Mapping):
+        roles: list[tuple[str, Signal]] = []
+        for key, item in value.items():
+            roles.extend(_signal_roles_in_value(f"{role}.{key}", item))
+        return roles
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        roles = []
+        for index, item in enumerate(value):
+            item_role = f"s{index}" if role == "signals" else f"{role}[{index}]"
+            roles.extend(_signal_roles_in_value(item_role, item))
+        return roles
+    return []
 
 
 def _prefetch_viewer_market_data(
@@ -358,8 +422,8 @@ def _viewer_html(title: str) -> str:
   --ask: #b42318;
   --accent: #315c96;
   --accent-soft: #e8f0fb;
-  --book-header-height: 30px;
-  --book-level-height: 28px;
+  --book-header-height: 28px;
+  --book-level-height: 24px;
   --book-visible-levels: 30;
   --book-viewport-height: calc(var(--book-header-height) + (var(--book-level-height) * var(--book-visible-levels)));
 }}
@@ -418,7 +482,7 @@ button:disabled {{ opacity: 0.35; cursor: default; }}
 }}
 main {{
   display: grid;
-  grid-template-columns: minmax(760px, 1.6fr) minmax(360px, 0.8fr);
+  grid-template-columns: max-content minmax(360px, 1fr);
   gap: 12px;
   padding: 12px;
   align-items: start;
@@ -431,11 +495,24 @@ section {{
 }}
 .order-books {{
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
   gap: 12px;
   grid-row: 1 / span 2;
+  align-items: flex-start;
+  overflow-x: auto;
+  max-width: calc(100vw - 24px);
+  padding-bottom: 2px;
+}}
+.order-books.aligned-books .book-scroll.shared-scroll-follower {{
+  overflow: hidden;
+  scrollbar-width: none;
+}}
+.order-books.aligned-books .book-scroll.shared-scroll-follower::-webkit-scrollbar {{
+  display: none;
 }}
 .order-book-panel {{
+  width: calc(var(--book-panel-width, 40ch) + 46px);
   overflow: hidden;
   transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }}
@@ -454,6 +531,23 @@ section {{
   padding: 9px 10px;
   border-bottom: 1px solid var(--line);
   font-weight: 650;
+}}
+.collapse-toggle {{
+  border-radius: 4px;
+  pointer-events: none;
+  font-size: 13px;
+  height: 22px;
+  line-height: 1;
+  width: 24px;
+}}
+.collapsible-panel > .section-title {{
+  cursor: pointer;
+}}
+.collapsible-panel.collapsed .content {{
+  display: none;
+}}
+.collapsible-panel.collapsed .section-title {{
+  border-bottom: 0;
 }}
 .content {{ padding: 10px; }}
 .label {{ color: var(--muted); font-size: 11px; }}
@@ -485,7 +579,8 @@ section {{
 .book-scroll {{
   height: var(--book-viewport-height);
   max-height: var(--book-viewport-height);
-  overflow-y: auto;
+  overflow: auto;
+  padding: 0 10px 10px;
   position: relative;
 }}
 .book-marker-layer {{
@@ -503,17 +598,22 @@ section {{
   border-top: 2px solid var(--signal-color);
 }}
 table {{
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
 }}
+.book-col-qty {{ width: var(--book-qty-width, 12ch); }}
+.book-col-price {{ width: var(--book-price-width, 10ch); }}
 th, td {{
   border-bottom: 1px solid #edf0f5;
   height: var(--book-level-height);
   line-height: 16px;
-  padding: 4px 6px;
+  padding: 3px 4px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }}
 td {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }}
 thead tr {{ height: var(--book-header-height); }}
@@ -521,10 +621,12 @@ tbody tr {{ height: var(--book-level-height); }}
 th {{
   color: var(--muted);
   font-weight: 600;
+  height: var(--book-header-height);
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 4;
   background: var(--panel);
+  box-shadow: 0 1px 0 #edf0f5;
 }}
 .bid {{ color: var(--bid); }}
 .ask {{ color: var(--ask); }}
@@ -546,19 +648,94 @@ th {{
   display: grid;
   gap: 8px;
 }}
-.signal-row {{
+.timeline-panel .content {{
+  padding: 6px 0;
+}}
+.timeline-legend {{
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  margin-bottom: 6px;
+  padding: 0 6px;
+}}
+.timeline-legend-item {{
+  align-items: center;
+  display: inline-flex;
+  gap: 5px;
+}}
+.timeline-swatch {{
+  border-radius: 999px;
+  display: inline-block;
+  height: 3px;
+  width: 18px;
+}}
+.timeline-svg {{
+  background: #fff;
+  border: 1px solid #edf0f5;
+  border-radius: 6px;
+  cursor: zoom-in;
+  display: block;
+  height: 190px;
+  touch-action: none;
+  width: 100%;
+}}
+.timeline-empty {{
+  color: var(--muted);
+  padding: 10px 0;
+}}
+.signal-tree {{
+  display: grid;
+  gap: 5px;
+}}
+.signal-node {{
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   border: 1px solid var(--line);
-  border-left: 4px solid var(--signal-color);
   border-radius: 6px;
-  padding: 8px;
+  padding: 7px 8px 7px calc(8px + var(--signal-depth, 0) * 16px);
+  background: #fff;
 }}
-.signal-row.changed {{
+.signal-node.top-level {{
+  border-left: 4px solid var(--signal-color);
+}}
+.signal-node.child {{
+  border-left: 2px solid #cfd6e3;
+}}
+.signal-node.changed {{
   border-color: var(--accent);
-  border-left-color: var(--signal-color);
   background: var(--accent-soft);
+}}
+.signal-label {{
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}}
+.signal-line {{
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}}
+.signal-role {{
+  border: 1px solid #cfd6e3;
+  border-radius: 4px;
+  color: var(--muted);
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 4px;
+}}
+.signal-id {{
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
 }}
 .detail-column {{
   display: grid;
@@ -608,45 +785,63 @@ pre {{
   </div>
   <div class="toolbar">
     <div class="nav-stack">
-      <button id="prev-eop" title="Previous end-of-packet">&laquo;</button>
-      <button id="prev-update" title="Previous market update">&lsaquo;</button>
+      <button id="prev-eop" title="Previous packet">&laquo;</button>
+      <button id="prev-update" title="Previous update in packet">&lsaquo;</button>
     </div>
     <span class="status progress" id="position"></span>
     <div class="nav-stack">
-      <button id="next-eop" title="Next end-of-packet">&raquo;</button>
-      <button id="next-update" title="Next market update">&rsaquo;</button>
+      <button id="next-eop" title="Next packet">&raquo;</button>
+      <button id="next-update" title="Next update in packet">&rsaquo;</button>
     </div>
   </div>
 </header>
 <main>
   <div class="order-books" id="order-books"></div>
   <div class="detail-column">
-    <section class="signals-panel">
-      <div class="section-title">Signals</div>
+    <section class="timeline-panel collapsible-panel" data-panel="timeline">
+      <div class="section-title" onclick="togglePanel('timeline')"><span>Timeline</span><button class="collapse-toggle" type="button" aria-expanded="true" title="Collapse Timeline">-</button></div>
+      <div class="content"><div id="timeline"></div></div>
+    </section>
+    <section class="signals-panel collapsible-panel" data-panel="signals">
+      <div class="section-title" onclick="togglePanel('signals')"><span>Signals</span><button class="collapse-toggle" type="button" aria-expanded="true" title="Collapse Signals">-</button></div>
       <div class="content"><div class="signals" id="signals"></div></div>
     </section>
-    <section class="update-panel">
-      <div class="section-title">Update</div>
+    <section class="update-panel collapsible-panel" data-panel="update">
+      <div class="section-title" onclick="togglePanel('update')"><span>Update</span><button class="collapse-toggle" type="button" aria-expanded="true" title="Collapse Update">-</button></div>
       <div class="content"><div class="update-grid" id="update"></div></div>
     </section>
   </div>
 </main>
-<footer class="keyboard-hint">Use down arrow to advance to the next packet, right arrow to advance to the next update.</footer>
+<footer class="keyboard-hint">Use left/right arrows to move between packets; up/down arrows move within the current packet.</footer>
 <script>
 const pageTitle = {title_json};
 let trace = null;
 let index = 0;
 let packetOrdinalByIndex = new Map();
 let hideEmptyLevels = false;
+let bookDisplayMeta = new Map();
+let syncingBookScroll = false;
+let timelineModel = null;
+let timelineView = null;
+let timelineHoverIndex = null;
+let timelineResizeTimer = null;
+let timelineResizeObserver = null;
+let timelineSvgWidth = 720;
 const PRICE_SCALE = 100000000;
 const DENSE_LEVEL_LIMIT = 50;
+const ALIGNED_BOOK_MIDPOINT_TOLERANCE = 0.05;
+const TIMELINE_WIDTH_FALLBACK = 720;
+const TIMELINE_MIN_WIDTH = 320;
+const TIMELINE_HEIGHT = 190;
+const TIMELINE_PAD = {{ left: 8, right: 8, top: 10, bottom: 44 }};
+const TIMELINE_MIN_SPAN = 8;
+const TIMELINE_ZOOM_IN_FACTOR = 0.9;
+const TIMELINE_ZOOM_OUT_FACTOR = 1.12;
+const TIMELINE_BID_COLOR = "#2563eb";
+const TIMELINE_ASK_COLOR = "#b42318";
+const TIMELINE_VALUATION_COLOR = "#0f766e";
 const signalPalette = ["#315c96", "#b42318", "#0f766e", "#7c3aed", "#b45309", "#0e7490", "#be185d", "#4d7c0f"];
 
-const bookFmt = new Intl.NumberFormat(undefined, {{
-  minimumFractionDigits: 8,
-  maximumFractionDigits: 8,
-  useGrouping: false,
-}});
 const $ = (id) => document.getElementById(id);
 
 function findFrame(start, dir, predicate) {{
@@ -656,13 +851,44 @@ function findFrame(start, dir, predicate) {{
   return start;
 }}
 
-function move(delta) {{
-  index = Math.max(0, Math.min(trace.frames.length - 1, index + delta));
+function defaultFrameIndex() {{
+  const found = trace.frames.findIndex(frame => (
+    packetPosition(frame) === 0 && frame.kind === "end_of_packet"
+  ));
+  return found >= 0 ? found : 0;
+}}
+
+function packetFrameIndex(packetOrdinal) {{
+  const eop = trace.frames.findIndex(frame => (
+    packetPosition(frame) === packetOrdinal && frame.kind === "end_of_packet"
+  ));
+  if (eop >= 0) return eop;
+  const firstInPacket = trace.frames.findIndex(frame => packetPosition(frame) === packetOrdinal);
+  return firstInPacket >= 0 ? firstInPacket : index;
+}}
+
+function frameInCurrentPacket(dir) {{
+  const packetIndex = trace.frames[index].packet_index;
+  return findFrame(index, dir, frame => frame.packet_index === packetIndex);
+}}
+
+function hasUpdateInCurrentPacket(dir) {{
+  return frameInCurrentPacket(dir) !== index;
+}}
+
+function hasPacket(dir) {{
+  const target = packetPosition(trace.frames[index]) + dir;
+  return target >= 0 && target <= lastPacketPosition();
+}}
+
+function moveUpdateInPacket(dir) {{
+  index = frameInCurrentPacket(dir);
   render();
 }}
 
-function moveEop(dir) {{
-  index = findFrame(index, dir, frame => frame.kind === "end_of_packet");
+function movePacket(dir) {{
+  if (!hasPacket(dir)) return;
+  index = packetFrameIndex(packetPosition(trace.frames[index]) + dir);
   render();
 }}
 
@@ -696,14 +922,14 @@ function updatePosition(frame) {{
 
 function frameIndexFromUrl() {{
   const params = new URLSearchParams(window.location.search);
-  if (!params.has("packet") || !params.has("update")) return 0;
+  if (!params.has("packet") || !params.has("update")) return defaultFrameIndex();
   const packet = Number(params.get("packet"));
   const update = Number(params.get("update"));
-  if (!Number.isInteger(packet) || !Number.isInteger(update)) return 0;
+  if (!Number.isInteger(packet) || !Number.isInteger(update)) return defaultFrameIndex();
   const found = trace.frames.findIndex(frame => (
     packetPosition(frame) === packet && updatePosition(frame) === update
   ));
-  return found >= 0 ? found : 0;
+  return found >= 0 ? found : defaultFrameIndex();
 }}
 
 function updateUrl(frame) {{
@@ -726,8 +952,111 @@ function priceFromInt(price) {{
   return price / PRICE_SCALE;
 }}
 
-function cell(value, cls = "") {{
-  const shown = value === undefined || value === null ? "" : bookFmt.format(value);
+function decimalPlaces(value) {{
+  if (!Number.isFinite(value)) return 0;
+  const text = String(value);
+  if (!text.includes("e")) {{
+    const decimals = text.split(".")[1] || "";
+    return decimals.replace(/0+$/, "").length;
+  }}
+  const [coefficient, exponentText] = text.split("e");
+  const exponent = Number(exponentText);
+  const coefficientDecimals = (coefficient.split(".")[1] || "").length;
+  return Math.max(0, coefficientDecimals - exponent);
+}}
+
+function formatBookNumber(value, decimals) {{
+  if (value === undefined || value === null || !Number.isFinite(value)) return "";
+  return Number(value).toFixed(decimals);
+}}
+
+function updateBookStats(stats, value, kind) {{
+  if (!Number.isFinite(value)) return;
+  const decimalKey = kind === "price" ? "priceDecimals" : "quantityDecimals";
+  const valuesKey = kind === "price" ? "priceValues" : "quantityValues";
+  stats[decimalKey] = Math.max(stats[decimalKey], decimalPlaces(value));
+  stats[valuesKey].push(value);
+}}
+
+function emptyBookStats(instrument) {{
+  return {{
+    instrument,
+    priceDecimals: 0,
+    quantityDecimals: 0,
+    priceValues: [],
+    quantityValues: [],
+    priceWidthCh: "Price".length,
+    quantityWidthCh: "Bid Qty".length,
+    panelWidthCh: 40,
+  }};
+}}
+
+function statsForInstrument(statsByInstrument, instrument) {{
+  const key = instrument || "";
+  if (!statsByInstrument.has(key)) {{
+    statsByInstrument.set(key, emptyBookStats(key));
+  }}
+  return statsByInstrument.get(key);
+}}
+
+function updateStatsFromBook(statsByInstrument, book) {{
+  const stats = statsForInstrument(statsByInstrument, book.instrument || "");
+  for (const level of [...(book.bids || []), ...(book.asks || [])]) {{
+    updateBookStats(stats, level.price, "price");
+    updateBookStats(stats, level.quantity, "quantity");
+  }}
+  if (book.best_bid) {{
+    updateBookStats(stats, book.best_bid.price, "price");
+    updateBookStats(stats, book.best_bid.quantity, "quantity");
+  }}
+  if (book.best_ask) {{
+    updateBookStats(stats, book.best_ask.price, "price");
+    updateBookStats(stats, book.best_ask.quantity, "quantity");
+  }}
+}}
+
+function finalizeBookStats(stats) {{
+  for (const value of stats.priceValues) {{
+    stats.priceWidthCh = Math.max(stats.priceWidthCh, formatBookNumber(value, stats.priceDecimals).length);
+  }}
+  for (const value of stats.quantityValues) {{
+    stats.quantityWidthCh = Math.max(stats.quantityWidthCh, formatBookNumber(value, stats.quantityDecimals).length);
+  }}
+  stats.quantityWidthCh = Math.max(stats.quantityWidthCh, "Ask Qty".length);
+  stats.priceWidthCh = Math.max(stats.priceWidthCh, "Price".length);
+  stats.panelWidthCh = stats.quantityWidthCh * 2 + stats.priceWidthCh + 6;
+  delete stats.priceValues;
+  delete stats.quantityValues;
+  return stats;
+}}
+
+function inferBookDisplayMeta(frames) {{
+  const statsByInstrument = new Map();
+  for (const frame of frames) {{
+    for (const book of frameBooks(frame)) {{
+      updateStatsFromBook(statsByInstrument, book);
+    }}
+  }}
+  for (const [instrument, stats] of statsByInstrument) {{
+    statsByInstrument.set(instrument, finalizeBookStats(stats));
+  }}
+  return statsByInstrument;
+}}
+
+function bookMeta(book) {{
+  return bookDisplayMeta.get(book.instrument || "") || finalizeBookStats(emptyBookStats(book.instrument || ""));
+}}
+
+function bookPanelStyle(meta) {{
+  return [
+    `--book-qty-width:${{meta.quantityWidthCh}}ch`,
+    `--book-price-width:${{meta.priceWidthCh}}ch`,
+    `--book-panel-width:${{meta.panelWidthCh}}ch`,
+  ].join(";");
+}}
+
+function cell(value, cls = "", decimals = 0) {{
+  const shown = formatBookNumber(value, decimals);
   return `<td class="${{cls}}">${{shown}}</td>`;
 }}
 
@@ -738,10 +1067,10 @@ function priceCellClass(bidQuantity, askQuantity, impliedSide = "") {{
   return impliedSide;
 }}
 
-function bookRow(bidQuantity, price, askQuantity, rowClass = "", priceKey = null, impliedSide = "") {{
+function bookRow(bidQuantity, price, askQuantity, meta, rowClass = "", priceKey = null, impliedSide = "") {{
   const attrs = priceKey === null ? "" : ` data-price-int="${{priceKey}}"`;
   const priceClass = priceCellClass(bidQuantity, askQuantity, impliedSide);
-  return `<tr class="${{rowClass}}"${{attrs}}>${{cell(bidQuantity, "bid")}}${{cell(price, priceClass)}}${{cell(askQuantity, "ask")}}</tr>`;
+  return `<tr class="${{rowClass}}"${{attrs}}>${{cell(bidQuantity, "bid", meta.quantityDecimals)}}${{cell(price, priceClass, meta.priceDecimals)}}${{cell(askQuantity, "ask", meta.quantityDecimals)}}</tr>`;
 }}
 
 function sideMap(levels) {{
@@ -785,6 +1114,73 @@ function inferredBookStep(book) {{
   return step || PRICE_SCALE;
 }}
 
+function bookMidpointInt(book) {{
+  if (!book.best_bid || !book.best_ask) return null;
+  const bid = priceInt(book.best_bid.price);
+  const ask = priceInt(book.best_ask.price);
+  if (bid === null || ask === null) return null;
+  return Math.round((bid + ask) / 2);
+}}
+
+function closeBookMidpoints(midpoints) {{
+  if (midpoints.length < 2) return false;
+  const lowest = Math.min(...midpoints);
+  const highest = Math.max(...midpoints);
+  const average = midpoints.reduce((sum, value) => sum + Math.abs(value), 0) / midpoints.length;
+  if (average === 0) return highest === lowest;
+  return (highest - lowest) / average <= ALIGNED_BOOK_MIDPOINT_TOLERANCE;
+}}
+
+function floorToStep(value, step) {{
+  return Math.floor(value / step) * step;
+}}
+
+function ceilToStep(value, step) {{
+  return Math.ceil(value / step) * step;
+}}
+
+function alignedBookStep(books) {{
+  let step = null;
+  for (const book of books) {{
+    const bookStep = inferredBookStep(book);
+    if (bookStep <= 0) continue;
+    step = step === null ? bookStep : gcd(step, bookStep);
+  }}
+  return step || PRICE_SCALE;
+}}
+
+function alignedBookLayout(books) {{
+  if (hideEmptyLevels || books.length < 2) return null;
+  const midpoints = books.map(bookMidpointInt);
+  if (midpoints.some(value => value === null) || !closeBookMidpoints(midpoints)) return null;
+
+  const allPrices = [];
+  for (const book of books) {{
+    for (const level of [...(book.bids || []), ...(book.asks || [])]) {{
+      const key = priceInt(level.price);
+      if (key !== null) allPrices.push(key);
+    }}
+  }}
+  if (!allPrices.length) return null;
+
+  const step = alignedBookStep(books);
+  const lowestGrid = floorToStep(Math.min(...allPrices), step);
+  const highestGrid = ceilToStep(Math.max(...allPrices), step);
+  const maxRows = Math.floor((highestGrid - lowestGrid) / step) + 1;
+  const rowCount = Math.min(DENSE_LEVEL_LIMIT, maxRows);
+  const averageMidpoint = midpoints.reduce((sum, value) => sum + value, 0) / midpoints.length;
+  const center = Math.round(averageMidpoint / step) * step;
+  const desiredTop = center + Math.floor((rowCount - 1) / 2) * step;
+  const minTop = lowestGrid + (rowCount - 1) * step;
+  const maxTop = highestGrid;
+  return {{
+    step,
+    top: Math.min(Math.max(desiredTop, minTop), maxTop),
+    rowCount,
+    midpoint: center,
+  }};
+}}
+
 function denseBookWindow(prices, step, bestBid, bestAsk) {{
   const highest = Math.max(...prices);
   const lowest = Math.min(...prices);
@@ -805,31 +1201,31 @@ function denseBookWindow(prices, step, bestBid, bestAsk) {{
   }};
 }}
 
-function renderCompactBook(book) {{
+function renderCompactBook(book, meta) {{
   const rows = [];
   const depth = Math.max(book.bids.length, book.asks.length, trace.book_depth || 0);
   const asks = book.asks.slice(0, depth).reverse();
   const bids = book.bids.slice(0, depth);
   for (const ask of asks) {{
-    rows.push(bookRow(null, ask.price, ask.quantity, "", priceInt(ask.price)));
+    rows.push(bookRow(null, ask.price, ask.quantity, meta, "", priceInt(ask.price)));
   }}
   for (let i = 0; i < bids.length; i++) {{
     const rowClass = i === 0 && asks.length ? "book-bid-start" : "";
-    rows.push(bookRow(bids[i].quantity, bids[i].price, null, rowClass, priceInt(bids[i].price)));
+    rows.push(bookRow(bids[i].quantity, bids[i].price, null, meta, rowClass, priceInt(bids[i].price)));
   }}
   return rows;
 }}
 
-function renderDenseBook(book) {{
+function renderDenseBook(book, meta, layout = null) {{
   const bidLevels = sideMap(book.bids);
   const askLevels = sideMap(book.asks);
   const prices = [...bidLevels.keys(), ...askLevels.keys()];
   if (!prices.length) return [];
 
-  const step = inferredBookStep(book);
+  const step = layout?.step ?? inferredBookStep(book);
   const bestBid = book.best_bid ? priceInt(book.best_bid.price) : maxMapKey(bidLevels);
   const bestAsk = book.best_ask ? priceInt(book.best_ask.price) : minMapKey(askLevels);
-  const {{ top, rowCount }} = denseBookWindow(prices, step, bestBid, bestAsk);
+  const {{ top, rowCount }} = layout ?? denseBookWindow(prices, step, bestBid, bestAsk);
   const rows = [];
   let addedBidStart = false;
   for (let i = 0; i < rowCount; i++) {{
@@ -847,7 +1243,7 @@ function renderDenseBook(book) {{
             : "";
     const rowClass = !addedBidStart && bestBid !== null && bestAsk !== null && price <= bestBid ? "book-bid-start" : "";
     if (rowClass) addedBidStart = true;
-    rows.push(bookRow(bid?.quantity ?? null, priceFromInt(price), ask?.quantity ?? null, rowClass, price, side));
+    rows.push(bookRow(bid?.quantity ?? null, priceFromInt(price), ask?.quantity ?? null, meta, rowClass, price, side));
   }}
   return rows;
 }}
@@ -879,13 +1275,14 @@ function frameUpdatedInstruments(frame) {{
 function orderBookPanelHtml(book, bookIndex, isUpdating) {{
   const cls = isUpdating ? "order-book-panel updating" : "order-book-panel";
   const instrument = book.instrument || "";
-  return `<section class="${{cls}}" data-book-index="${{bookIndex}}" data-instrument="${{escapeHtml(instrument)}}">
+  const meta = bookMeta(book);
+  return `<section class="${{cls}}" data-book-index="${{bookIndex}}" data-instrument="${{escapeHtml(instrument)}}" style="${{bookPanelStyle(meta)}}">
     <div class="section-title">
-      <span>Order Book</span>
       <span class="pill book-instrument">${{escapeHtml(instrument)}}</span>
     </div>
     <div class="content book-scroll">
       <table>
+        <colgroup><col class="book-col-qty"><col class="book-col-price"><col class="book-col-qty"></colgroup>
         <thead><tr><th class="bid">Bid Qty</th><th>Price</th><th class="ask">Ask Qty</th></tr></thead>
         <tbody class="book"></tbody>
       </table>
@@ -894,25 +1291,73 @@ function orderBookPanelHtml(book, bookIndex, isUpdating) {{
   </section>`;
 }}
 
-function centerBookAtMidpoint(book, panel) {{
-  if (hideEmptyLevels || !book.best_bid || !book.best_ask) return;
-  const midpoint = Math.round((priceInt(book.best_bid.price) + priceInt(book.best_ask.price)) / 2);
+function scrollTopForPrice(panel, price) {{
   const scroll = panel.querySelector(".book-scroll");
-  if (!scroll) return;
+  if (!scroll) return null;
   const rows = Array.from(scroll.querySelectorAll("tbody tr[data-price-int]"));
   let target = null;
   let bestDistance = Infinity;
   for (const row of rows) {{
-    const distance = Math.abs(Number(row.dataset.priceInt) - midpoint);
+    const distance = Math.abs(Number(row.dataset.priceInt) - price);
     if (distance < bestDistance) {{
       target = row;
       bestDistance = distance;
     }}
   }}
-  if (!target) return;
+  if (!target) return null;
+  return target.offsetTop - scroll.clientHeight / 2 + target.offsetHeight / 2;
+}}
+
+function setSharedBookScrollTop(scrollTop) {{
+  syncingBookScroll = true;
+  for (const scroll of document.querySelectorAll(".book-scroll")) {{
+    scroll.scrollTop = scrollTop;
+  }}
+  syncingBookScroll = false;
+}}
+
+function centerBookAtMidpoint(book, panel) {{
+  if (hideEmptyLevels || !book.best_bid || !book.best_ask) return;
+  const midpoint = Math.round((priceInt(book.best_bid.price) + priceInt(book.best_ask.price)) / 2);
+  const scrollTop = scrollTopForPrice(panel, midpoint);
+  if (scrollTop === null) return;
+  const scroll = panel.querySelector(".book-scroll");
   requestAnimationFrame(() => {{
-    scroll.scrollTop = target.offsetTop - scroll.clientHeight / 2 + target.offsetHeight / 2;
+    scroll.scrollTop = scrollTop;
   }});
+}}
+
+function centerAlignedBooks(layout) {{
+  const firstPanel = document.querySelector(".order-book-panel");
+  if (!firstPanel) return;
+  const scrollTop = scrollTopForPrice(firstPanel, layout.midpoint);
+  if (scrollTop === null) return;
+  requestAnimationFrame(() => setSharedBookScrollTop(scrollTop));
+}}
+
+function syncBookScroll(source) {{
+  if (syncingBookScroll) return;
+  syncingBookScroll = true;
+  for (const scroll of document.querySelectorAll(".book-scroll")) {{
+    if (scroll !== source) scroll.scrollTop = source.scrollTop;
+  }}
+  syncingBookScroll = false;
+}}
+
+function setupSharedBookScroll(aligned) {{
+  const scrolls = Array.from(document.querySelectorAll(".book-scroll"));
+  for (const [index, scroll] of scrolls.entries()) {{
+    scroll.classList.toggle("shared-scroll-primary", Boolean(aligned) && index === 0);
+    scroll.classList.toggle("shared-scroll-follower", Boolean(aligned) && index !== 0);
+    scroll.onscroll = aligned ? () => syncBookScroll(scroll) : null;
+    scroll.onwheel = aligned && index !== 0
+      ? event => {{
+          event.preventDefault();
+          scrolls[0].scrollTop += event.deltaY;
+          syncBookScroll(scrolls[0]);
+        }}
+      : null;
+  }}
 }}
 
 function scrollBookToTop() {{
@@ -932,6 +1377,456 @@ function signalPriceValue(snapshot) {{
   if (typeof snapshot.value === "number" && Number.isFinite(snapshot.value)) return snapshot.value;
   const value = Number(snapshot.value);
   return Number.isFinite(value) ? value : null;
+}}
+
+function topLevelSignals() {{
+  if (Array.isArray(trace.top_level_signals) && trace.top_level_signals.length) {{
+    return trace.top_level_signals;
+  }}
+  return trace.signals;
+}}
+
+function signalTree() {{
+  if (Array.isArray(trace.signal_tree) && trace.signal_tree.length) return trace.signal_tree;
+  return topLevelSignals().map(signal => ({{ id: signal.id, children: [] }}));
+}}
+
+function signalInfoById() {{
+  return new Map(trace.signals.map(signal => [signal.id, signal]));
+}}
+
+function signalInfo(signalId, byId = signalInfoById()) {{
+  return byId.get(signalId) || {{ id: signalId, label: signalId }};
+}}
+
+function signalValueText(frame, signalId) {{
+  const snapshot = frame.signals[signalId] || {{ is_valid: false, formatted: "" }};
+  return snapshot.is_valid ? snapshot.formatted : "invalid";
+}}
+
+function togglePanel(panelName) {{
+  const panel = document.querySelector(`[data-panel="${{panelName}}"]`);
+  if (!panel) return;
+  const collapsed = !panel.classList.contains("collapsed");
+  panel.classList.toggle("collapsed", collapsed);
+  const button = panel.querySelector(".collapse-toggle");
+  if (button) {{
+    button.textContent = collapsed ? "+" : "-";
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.title = `${{collapsed ? "Expand" : "Collapse"}} ${{panelName[0].toUpperCase() + panelName.slice(1)}}`;
+  }}
+}}
+
+function timelinePrice(book, side) {{
+  const level = side === "bid" ? book?.best_bid : book?.best_ask;
+  if (!level) return null;
+  const price = Number(level.price);
+  return Number.isFinite(price) ? price : null;
+}}
+
+function fullTimelineView(sampleCount) {{
+  return {{ start: 0, end: Math.max(0, sampleCount - 1) }};
+}}
+
+function timelineMaxSpan() {{
+  return Math.max(1, (timelineModel?.samples?.length || 1) - 1);
+}}
+
+function timelineMinSpan() {{
+  return Math.min(TIMELINE_MIN_SPAN, timelineMaxSpan());
+}}
+
+function normalizedTimelineView(view) {{
+  const maxSpan = timelineMaxSpan();
+  const minSpan = timelineMinSpan();
+  let start = Number.isFinite(view?.start) ? view.start : 0;
+  let end = Number.isFinite(view?.end) ? view.end : maxSpan;
+  let span = Math.max(minSpan, Math.min(maxSpan, end - start));
+  if (span >= maxSpan) return {{ start: 0, end: maxSpan }};
+  start = Math.max(0, Math.min(maxSpan - span, start));
+  end = start + span;
+  return {{ start, end }};
+}}
+
+function currentTimelineView() {{
+  if (!timelineModel?.samples?.length) return {{ start: 0, end: 0 }};
+  timelineView = normalizedTimelineView(timelineView || fullTimelineView(timelineModel.samples.length));
+  return timelineView;
+}}
+
+function measureTimelineWidth() {{
+  const timeline = $("timeline");
+  const content = timeline?.closest(".content") || timeline;
+  const measured = Math.floor(content?.getBoundingClientRect().width || timeline?.getBoundingClientRect().width || TIMELINE_WIDTH_FALLBACK);
+  return Math.max(TIMELINE_MIN_WIDTH, measured);
+}}
+
+function timelineX(sampleIndex) {{
+  const view = currentTimelineView();
+  const width = timelineSvgWidth - TIMELINE_PAD.left - TIMELINE_PAD.right;
+  if (view.end <= view.start) return TIMELINE_PAD.left + width / 2;
+  return TIMELINE_PAD.left + ((sampleIndex - view.start) / (view.end - view.start)) * width;
+}}
+
+function timelineY(value, minValue, maxValue) {{
+  const height = TIMELINE_HEIGHT - TIMELINE_PAD.top - TIMELINE_PAD.bottom;
+  return TIMELINE_PAD.top + ((maxValue - value) / (maxValue - minValue)) * height;
+}}
+
+function timelinePlotBottom() {{
+  return TIMELINE_HEIGHT - TIMELINE_PAD.bottom;
+}}
+
+function timelinePlotWidth() {{
+  return timelineSvgWidth - TIMELINE_PAD.left - TIMELINE_PAD.right;
+}}
+
+function timelineVisibleValueRange() {{
+  if (!timelineModel?.samples?.length) return {{ minValue: 0, maxValue: 1 }};
+  const view = currentTimelineView();
+  const firstSample = Math.max(0, Math.floor(view.start) - 1);
+  const lastSample = Math.min(timelineModel.samples.length - 1, Math.ceil(view.end) + 1);
+  const values = [];
+  for (let sampleIndex = firstSample; sampleIndex <= lastSample; sampleIndex++) {{
+    const sample = timelineModel.samples[sampleIndex];
+    values.push(sample.bid, sample.ask, sample.valuation);
+  }}
+  const finiteValues = values.filter(value => Number.isFinite(value));
+  if (!finiteValues.length) return {{ minValue: timelineModel.minValue, maxValue: timelineModel.maxValue }};
+  let minValue = Math.min(...finiteValues);
+  let maxValue = Math.max(...finiteValues);
+  if (minValue === maxValue) {{
+    const bump = timelineBasePriceTickSize();
+    minValue -= bump;
+    maxValue += bump;
+  }}
+  return {{ minValue, maxValue }};
+}}
+
+function timelinePriceDecimals() {{
+  return Math.max(0, Math.min(8, timelineModel?.priceDecimals ?? 8));
+}}
+
+function timelineBasePriceTickSize() {{
+  return Math.pow(10, -timelinePriceDecimals());
+}}
+
+function niceTimelineTickMultiple(rawMultiple) {{
+  if (rawMultiple <= 1) return 1;
+  const exponent = Math.floor(Math.log10(rawMultiple));
+  const base = Math.pow(10, exponent);
+  const normalized = rawMultiple / base;
+  if (normalized <= 1) return base;
+  if (normalized <= 2) return 2 * base;
+  if (normalized <= 5) return 5 * base;
+  return 10 * base;
+}}
+
+function timelineYTickStep(range) {{
+  const base = timelineBasePriceTickSize();
+  const span = Math.max(base, range.maxValue - range.minValue);
+  const rawMultiple = Math.ceil(span / (base * 10));
+  return base * niceTimelineTickMultiple(rawMultiple);
+}}
+
+function timelineYTicks(range) {{
+  const step = timelineYTickStep(range);
+  const decimals = Math.max(timelinePriceDecimals(), decimalPlaces(step));
+  const fuzz = step / 1000;
+  const start = Math.ceil((range.minValue - fuzz) / step) * step;
+  const end = Math.floor((range.maxValue + fuzz) / step) * step;
+  const ticks = [];
+  for (let value = start; value <= end + fuzz; value += step) {{
+    ticks.push(Number(value.toFixed(decimals)));
+  }}
+  return ticks;
+}}
+
+function formatTimelineYTick(value) {{
+  return Number.isFinite(value) ? value.toFixed(timelinePriceDecimals()) : "";
+}}
+
+function timelineYGrid(range) {{
+  return timelineYTicks(range).map(value => {{
+    const y = timelineY(value, range.minValue, range.maxValue).toFixed(2);
+    const labelY = Math.max(TIMELINE_PAD.top + 10, Math.min(timelinePlotBottom() - 3, Number(y) - 3));
+    const right = timelineSvgWidth - TIMELINE_PAD.right;
+    const label = escapeHtml(formatTimelineYTick(value));
+    return `<line x1="${{TIMELINE_PAD.left}}" y1="${{y}}" x2="${{right}}" y2="${{y}}" stroke="#c7d0df" stroke-width="1.1" stroke-dasharray="3 4"></line><line x1="${{TIMELINE_PAD.left}}" y1="${{y}}" x2="${{TIMELINE_PAD.left + 5}}" y2="${{y}}" stroke="#aeb7c5" stroke-width="1.2"></line><text x="${{TIMELINE_PAD.left + 7}}" y="${{labelY.toFixed(2)}}" text-anchor="start" fill="#697386" stroke="#fff" stroke-width="3" paint-order="stroke" font-size="10">${{label}}</text>`;
+  }}).join("");
+}}
+
+function timelinePath(samples, key, minValue, maxValue) {{
+  const pieces = [];
+  const view = currentTimelineView();
+  const firstSample = Math.max(0, Math.floor(view.start) - 1);
+  const lastSample = Math.min(samples.length - 1, Math.ceil(view.end) + 1);
+  let previous = null;
+  for (let sampleIndex = firstSample; sampleIndex <= lastSample; sampleIndex++) {{
+    const value = samples[sampleIndex][key];
+    if (!Number.isFinite(value)) continue;
+    const x = timelineX(sampleIndex).toFixed(2);
+    const y = timelineY(value, minValue, maxValue).toFixed(2);
+    if (!previous) {{
+      pieces.push(`M${{x}} ${{y}}`);
+    }} else {{
+      pieces.push(`H${{x}}V${{y}}`);
+    }}
+    previous = {{ x, y }};
+  }}
+  return pieces.join(" ");
+}}
+
+function formatTimelineValue(value) {{
+  if (!Number.isFinite(value)) return "";
+  const decimals = Math.abs(value) >= 1 ? 4 : 8;
+  return value.toFixed(decimals).replace(/0+$/, "").replace(/\\.$/, "");
+}}
+
+function buildTimelineModel() {{
+  const valuationSignal = topLevelSignals()[0] || null;
+  const samples = [];
+  let priceDecimals = 0;
+  trace.frames.forEach((frame, frameIndex) => {{
+    if (frame.kind !== "end_of_packet") return;
+    const book = frameBooks(frame)[0] || null;
+    if (book) priceDecimals = Math.max(priceDecimals, bookMeta(book).priceDecimals || 0);
+    const valuation = valuationSignal
+      ? signalPriceValue(frame.signals[valuationSignal.id])
+      : null;
+    samples.push({{
+      frameIndex,
+      packetOrdinal: packetPosition(frame),
+      timestamp: frame.timestamp,
+      bid: timelinePrice(book, "bid"),
+      ask: timelinePrice(book, "ask"),
+      valuation,
+    }});
+  }});
+  const values = samples.flatMap(sample => [sample.bid, sample.ask, sample.valuation])
+    .filter(value => Number.isFinite(value));
+  if (!samples.length || !values.length) return {{ samples: [] }};
+  let minValue = Math.min(...values);
+  let maxValue = Math.max(...values);
+  if (minValue === maxValue) {{
+    const bump = Math.max(Math.abs(minValue) * 0.001, 0.000001);
+    minValue -= bump;
+    maxValue += bump;
+  }}
+  return {{
+    samples,
+    minValue,
+    maxValue,
+    priceDecimals,
+    valuationLabel: valuationSignal?.label || valuationSignal?.id || "Valuation",
+  }};
+}}
+
+function selectedTimelineIndex(frame) {{
+  if (!timelineModel?.samples?.length) return -1;
+  const exact = timelineModel.samples.findIndex(sample => sample.frameIndex === index);
+  if (exact >= 0) return exact;
+  const packetOrdinal = packetPosition(frame);
+  return timelineModel.samples.findIndex(sample => sample.packetOrdinal === packetOrdinal);
+}}
+
+function validTimelineHoverIndex() {{
+  if (!timelineModel?.samples?.length) return -1;
+  if (!Number.isInteger(timelineHoverIndex)) return -1;
+  if (timelineHoverIndex < 0 || timelineHoverIndex >= timelineModel.samples.length) return -1;
+  return timelineHoverIndex;
+}}
+
+function timelineIndexInView(sampleIndex) {{
+  const view = currentTimelineView();
+  return sampleIndex >= view.start && sampleIndex <= view.end;
+}}
+
+function timelinePointCircles(sample, sampleIndex, range, radius = 3.5) {{
+  if (!sample || !timelineIndexInView(sampleIndex)) return "";
+  const x = timelineX(sampleIndex).toFixed(2);
+  return [
+    ["bid", TIMELINE_BID_COLOR],
+    ["ask", TIMELINE_ASK_COLOR],
+    ["valuation", TIMELINE_VALUATION_COLOR],
+  ].map(([key, color]) => {{
+    const value = sample[key];
+    if (!Number.isFinite(value)) return "";
+    const y = timelineY(value, range.minValue, range.maxValue).toFixed(2);
+    return `<circle cx="${{x}}" cy="${{y}}" r="${{radius}}" fill="${{color}}" stroke="#fff" stroke-width="1.5"></circle>`;
+  }}).join("");
+}}
+
+function readableTimelineTimestamp(sample) {{
+  const raw = String(sample?.timestamp || "");
+  if (!raw) return "";
+  const normalized = raw.replace(/\\.(\\d{{3}})\\d+Z$/, ".$1Z");
+  const parsed = new Date(normalized);
+  if (!Number.isNaN(parsed.getTime())) {{
+    return parsed.toISOString().replace("T", " ").replace(".000Z", " UTC");
+  }}
+  return raw.replace("T", " ").replace("Z", " UTC");
+}}
+
+function timelineTargetText(sample) {{
+  if (!sample) return "Hover timeline to preview click target";
+  return `target packet ${{sample.packetOrdinal}} | valuation ${{formatTimelineValue(sample.valuation)}} | ${{readableTimelineTimestamp(sample)}}`;
+}}
+
+function timelineIndicator(sample, sampleIndex, color, range, dash = "") {{
+  if (!sample || !timelineIndexInView(sampleIndex)) return "";
+  const x = timelineX(sampleIndex).toFixed(2);
+  const dashAttr = dash ? ` stroke-dasharray="${{dash}}"` : "";
+  return `<line x1="${{x}}" y1="${{TIMELINE_PAD.top}}" x2="${{x}}" y2="${{timelinePlotBottom()}}" stroke="${{color}}" stroke-width="1.2"${{dashAttr}}></line>${{timelinePointCircles(sample, sampleIndex, range, color === "#111827" ? 4.5 : 3.5)}}`;
+}}
+
+function timelineValuationLabel(sample, sampleIndex, range) {{
+  if (!sample || !timelineIndexInView(sampleIndex) || !Number.isFinite(sample.valuation)) return "";
+  const text = formatTimelineValue(sample.valuation);
+  if (!text) return "";
+  const x = timelineX(sampleIndex);
+  const y = timelineY(sample.valuation, range.minValue, range.maxValue);
+  const width = text.length * 6;
+  const placeLeft = x + width + 12 > timelineSvgWidth - TIMELINE_PAD.right;
+  const labelX = placeLeft ? x - width - 8 : x + 8;
+  const textY = Math.max(TIMELINE_PAD.top + 10, Math.min(timelinePlotBottom() - 3, y - 6));
+  return `<text x="${{labelX.toFixed(2)}}" y="${{textY.toFixed(2)}}" fill="${{TIMELINE_VALUATION_COLOR}}" stroke="#fff" stroke-width="3" paint-order="stroke" font-size="10" font-weight="600">${{escapeHtml(text)}}</text>`;
+}}
+
+function timelineZoomIndicator() {{
+  if (!timelineModel?.samples?.length || timelineModel.samples.length < 2) return "";
+  const view = currentTimelineView();
+  const maxSpan = timelineMaxSpan();
+  const y = TIMELINE_HEIGHT - 16;
+  const left = TIMELINE_PAD.left;
+  const width = timelinePlotWidth();
+  const startX = left + (view.start / maxSpan) * width;
+  const endX = left + (view.end / maxSpan) * width;
+  const zoomRatio = maxSpan > 0 ? (view.end - view.start) / maxSpan : 1;
+  const label = `${{Math.max(1, Math.round(100 / Math.max(zoomRatio, 0.000001)))}}x`;
+  return `<line x1="${{left}}" y1="${{y}}" x2="${{timelineSvgWidth - TIMELINE_PAD.right}}" y2="${{y}}" stroke="#d9dee8" stroke-width="4" stroke-linecap="round"></line><line x1="${{startX.toFixed(2)}}" y1="${{y}}" x2="${{endX.toFixed(2)}}" y2="${{y}}" stroke="#315c96" stroke-width="5" stroke-linecap="round"></line><text x="${{timelineSvgWidth - TIMELINE_PAD.right}}" y="${{TIMELINE_HEIGHT - 4}}" text-anchor="end" fill="#697386" font-size="10">${{label}}</text>`;
+}}
+
+function renderTimeline(frame) {{
+  if (!timelineModel || !timelineModel.samples.length) {{
+    $("timeline").innerHTML = `<div class="timeline-empty">No end-of-packet timeline data</div>`;
+    return;
+  }}
+  timelineSvgWidth = measureTimelineWidth();
+  currentTimelineView();
+  const yRange = timelineVisibleValueRange();
+  const selectedIndex = selectedTimelineIndex(frame);
+  const selectedSample = selectedIndex >= 0 ? timelineModel.samples[selectedIndex] : null;
+  const targetIndex = validTimelineHoverIndex();
+  const targetSample = targetIndex >= 0 ? timelineModel.samples[targetIndex] : null;
+  const labelIndex = targetSample ? targetIndex : selectedIndex;
+  const labelSample = targetSample || selectedSample;
+  const targetText = timelineTargetText(targetSample);
+  $("timeline").innerHTML = `
+    <div class="timeline-legend">
+      <span class="timeline-legend-item"><span class="timeline-swatch" style="background:${{TIMELINE_BID_COLOR}}"></span>Best bid</span>
+      <span class="timeline-legend-item"><span class="timeline-swatch" style="background:${{TIMELINE_ASK_COLOR}}"></span>Best ask</span>
+      <span class="timeline-legend-item"><span class="timeline-swatch" style="background:${{TIMELINE_VALUATION_COLOR}}"></span>Valuation</span>
+      <span class="status">${{escapeHtml(targetText)}}</span>
+    </div>
+    <svg class="timeline-svg" viewBox="0 0 ${{timelineSvgWidth}} ${{TIMELINE_HEIGHT}}" role="img" aria-label="Best bid, best ask, and valuation over end-of-packet frames" onclick="timelineClick(event)" onmousemove="timelineHover(event)" onmouseleave="timelineHoverLeave()">
+      ${{timelineYGrid(yRange)}}
+      <path d="${{timelinePath(timelineModel.samples, "bid", yRange.minValue, yRange.maxValue)}}" fill="none" stroke="${{TIMELINE_BID_COLOR}}" stroke-width="1.8"></path>
+      <path d="${{timelinePath(timelineModel.samples, "ask", yRange.minValue, yRange.maxValue)}}" fill="none" stroke="${{TIMELINE_ASK_COLOR}}" stroke-width="1.8"></path>
+      <path d="${{timelinePath(timelineModel.samples, "valuation", yRange.minValue, yRange.maxValue)}}" fill="none" stroke="${{TIMELINE_VALUATION_COLOR}}" stroke-width="1.8"></path>
+      ${{timelineIndicator(selectedSample, selectedIndex, "#697386", yRange, "3 3")}}
+      ${{timelineIndicator(targetSample, targetIndex, "#111827", yRange)}}
+      ${{timelineValuationLabel(labelSample, labelIndex, yRange)}}
+      ${{timelineZoomIndicator()}}
+    </svg>`;
+  setupTimelineWheel();
+}}
+
+function timelineSampleIndexForEvent(event) {{
+  const rect = event.currentTarget.getBoundingClientRect();
+  const svgX = ((event.clientX - rect.left) / rect.width) * timelineSvgWidth;
+  const left = TIMELINE_PAD.left;
+  const width = timelineSvgWidth - TIMELINE_PAD.left - TIMELINE_PAD.right;
+  const ratio = Math.max(0, Math.min(1, (svgX - left) / width));
+  const view = currentTimelineView();
+  return view.start + ratio * (view.end - view.start);
+}}
+
+function timelineClick(event) {{
+  if (!timelineModel?.samples?.length) return;
+  const hovered = validTimelineHoverIndex();
+  const sampleIndex = hovered >= 0 ? hovered : Math.max(0, Math.min(
+    timelineModel.samples.length - 1,
+    Math.round(timelineSampleIndexForEvent(event)),
+  ));
+  const sample = timelineModel.samples[sampleIndex];
+  if (!sample) return;
+  index = sample.frameIndex;
+  render();
+}}
+
+function timelineHover(event) {{
+  if (!timelineModel?.samples?.length) return;
+  const nextIndex = Math.max(0, Math.min(
+    timelineModel.samples.length - 1,
+    Math.round(timelineSampleIndexForEvent(event)),
+  ));
+  if (timelineHoverIndex === nextIndex) return;
+  timelineHoverIndex = nextIndex;
+  renderTimeline(trace.frames[index]);
+}}
+
+function timelineHoverLeave() {{
+  if (timelineHoverIndex === null) return;
+  timelineHoverIndex = null;
+  renderTimeline(trace.frames[index]);
+}}
+
+function timelineWheel(event) {{
+  if (!timelineModel?.samples?.length || timelineModel.samples.length < 2) return;
+  event.preventDefault();
+  const view = currentTimelineView();
+  const span = view.end - view.start;
+  if (span <= 0) return;
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {{
+    const rect = event.currentTarget.getBoundingClientRect();
+    const pan = (event.deltaX / Math.max(rect.width, 1)) * span;
+    timelineView = normalizedTimelineView({{ start: view.start + pan, end: view.end + pan }});
+    renderTimeline(trace.frames[index]);
+    return;
+  }}
+  const anchor = timelineSampleIndexForEvent(event);
+  const ratio = (anchor - view.start) / span;
+  const zoom = event.deltaY > 0 ? TIMELINE_ZOOM_OUT_FACTOR : TIMELINE_ZOOM_IN_FACTOR;
+  const nextSpan = span * zoom;
+  timelineView = normalizedTimelineView({{
+    start: anchor - ratio * nextSpan,
+    end: anchor + (1 - ratio) * nextSpan,
+  }});
+  renderTimeline(trace.frames[index]);
+}}
+
+function setupTimelineWheel() {{
+  const svg = document.querySelector(".timeline-svg");
+  if (svg) svg.addEventListener("wheel", timelineWheel, {{ passive: false }});
+}}
+
+function scheduleTimelineResizeRender() {{
+  if (timelineResizeTimer !== null) window.clearTimeout(timelineResizeTimer);
+  timelineResizeTimer = window.setTimeout(() => {{
+    timelineResizeTimer = null;
+    if (trace?.frames?.length) renderTimeline(trace.frames[index]);
+  }}, 150);
+}}
+
+function setupTimelineResize() {{
+  window.addEventListener("resize", scheduleTimelineResizeRender);
+  const timeline = $("timeline");
+  const target = timeline?.closest(".content") || timeline;
+  if (window.ResizeObserver && target && !timelineResizeObserver) {{
+    timelineResizeObserver = new ResizeObserver(scheduleTimelineResizeRender);
+    timelineResizeObserver.observe(target);
+  }}
 }}
 
 function signalMarkerTop(price, panel) {{
@@ -966,7 +1861,7 @@ function renderSignalMarkers(frame, panel) {{
 
   layer.style.height = `${{scroll.scrollHeight}}px`;
   const markers = [];
-  trace.signals.forEach((signal, signalIndex) => {{
+  topLevelSignals().forEach((signal, signalIndex) => {{
     const price = signalPriceValue(frame.signals[signal.id]);
     const top = price === null ? null : signalMarkerTop(price, panel);
     if (top === null) return;
@@ -978,29 +1873,36 @@ function renderSignalMarkers(frame, panel) {{
   layer.innerHTML = markers.join("");
 }}
 
-function renderBook(book, frame, panel) {{
-  const rows = hideEmptyLevels ? renderCompactBook(book) : renderDenseBook(book);
+function renderBook(book, frame, panel, layout = null) {{
+  const meta = bookMeta(book);
+  const rows = hideEmptyLevels ? renderCompactBook(book, meta) : renderDenseBook(book, meta, layout);
   const tbody = panel.querySelector(".book");
   if (!tbody) return;
   tbody.innerHTML = rows.join("");
-  centerBookAtMidpoint(book, panel);
+  if (!layout) centerBookAtMidpoint(book, panel);
   renderSignalMarkers(frame, panel);
 }}
 
 function renderOrderBooks(frame) {{
   const books = frameBooks(frame);
   const updated = frameUpdatedInstruments(frame);
+  const orderBooks = $("order-books");
   if (!books.length) {{
-    $("order-books").innerHTML = `<section class="order-book-panel"><div class="section-title">Order Book</div><div class="content">No order books</div></section>`;
+    orderBooks.classList.remove("aligned-books");
+    orderBooks.innerHTML = `<section class="order-book-panel"><div class="content">No order books</div></section>`;
     return;
   }}
-  $("order-books").innerHTML = books.map((book, bookIndex) => (
+  const layout = alignedBookLayout(books);
+  orderBooks.classList.toggle("aligned-books", Boolean(layout));
+  orderBooks.innerHTML = books.map((book, bookIndex) => (
     orderBookPanelHtml(book, bookIndex, updated.has(book.instrument))
   )).join("");
-  for (const panel of $("order-books").querySelectorAll(".order-book-panel")) {{
+  for (const panel of orderBooks.querySelectorAll(".order-book-panel")) {{
     const book = books[Number(panel.dataset.bookIndex)];
-    if (book) renderBook(book, frame, panel);
+    if (book) renderBook(book, frame, panel, layout);
   }}
+  setupSharedBookScroll(layout);
+  if (layout) centerAlignedBooks(layout);
 }}
 
 function updatePayload(frame) {{
@@ -1023,12 +1925,24 @@ function renderUpdate(frame) {{
 
 function renderSignals(frame) {{
   const changed = new Set((frame.notifications || []).map(n => n.id));
-  $("signals").innerHTML = trace.signals.map((signal, signalIndex) => {{
-    const snapshot = frame.signals[signal.id] || {{ is_valid: false, formatted: "" }};
-    const value = snapshot.is_valid ? snapshot.formatted : "invalid";
-    const cls = changed.has(signal.id) ? "signal-row changed" : "signal-row";
-    return `<div class="${{cls}}" style="--signal-color:${{signalColor(signalIndex)}}"><div><div class="label">${{escapeHtml(signal.id)}}</div><div>${{escapeHtml(signal.label)}}</div></div><div class="value">${{escapeHtml(value)}}</div></div>`;
-  }}).join("");
+  const byId = signalInfoById();
+  $("signals").innerHTML = `<div class="signal-tree">${{signalTree().map((node, signalIndex) => (
+    renderSignalNode(node, frame, changed, byId, 0, signalIndex)
+  )).join("")}}</div>`;
+}}
+
+function renderSignalNode(node, frame, changed, byId, depth, signalIndex) {{
+  const info = signalInfo(node.id, byId);
+  const label = node.label || info.readable_label || info.label || info.id;
+  const role = node.role ? `<span class="signal-role">${{escapeHtml(String(node.role))}}</span>` : "";
+  const value = signalValueText(frame, node.id);
+  const classes = [
+    "signal-node",
+    depth === 0 ? "top-level" : "child",
+    changed.has(node.id) ? "changed" : "",
+  ].filter(Boolean).join(" ");
+  const children = Array.isArray(node.children) ? node.children : [];
+  return `<div class="${{classes}}" style="--signal-color:${{signalColor(signalIndex)}}; --signal-depth:${{depth}}"><div><div class="signal-line">${{role}}<span class="signal-label">${{escapeHtml(String(label))}}</span></div><div class="signal-id">${{escapeHtml(info.id)}}</div></div><div class="value">${{escapeHtml(value)}}</div></div>${{children.map(child => renderSignalNode(child, frame, changed, byId, depth + 1, signalIndex)).join("")}}`;
 }}
 
 function render() {{
@@ -1041,12 +1955,13 @@ function render() {{
   $("frame-kind").textContent = frame.kind.replaceAll("_", " ");
   updateUrl(frame);
   renderOrderBooks(frame);
+  renderTimeline(frame);
   renderSignals(frame);
   renderUpdate(frame);
-  $("prev-update").disabled = index === 0;
-  $("next-update").disabled = index >= trace.frames.length - 1;
-  $("prev-eop").disabled = !trace.frames.slice(0, index).some(frame => frame.kind === "end_of_packet");
-  $("next-eop").disabled = !trace.frames.slice(index + 1).some(frame => frame.kind === "end_of_packet");
+  $("prev-update").disabled = !hasUpdateInCurrentPacket(-1);
+  $("next-update").disabled = !hasUpdateInCurrentPacket(1);
+  $("prev-eop").disabled = !hasPacket(-1);
+  $("next-eop").disabled = !hasPacket(1);
 }}
 
 function escapeHtml(value) {{
@@ -1056,12 +1971,16 @@ function escapeHtml(value) {{
 async function boot() {{
   trace = await fetch("/trace.json").then(response => response.json());
   if (!trace.frames.length) throw new Error("trace has no frames");
+  bookDisplayMeta = inferBookDisplayMeta(trace.frames);
   buildPacketOrdinals();
+  timelineModel = buildTimelineModel();
+  timelineView = timelineModel?.samples?.length ? fullTimelineView(timelineModel.samples.length) : null;
+  setupTimelineResize();
   index = frameIndexFromUrl();
-  $("prev-update").onclick = () => move(-1);
-  $("next-update").onclick = () => move(1);
-  $("prev-eop").onclick = () => moveEop(-1);
-  $("next-eop").onclick = () => moveEop(1);
+  $("prev-update").onclick = () => moveUpdateInPacket(-1);
+  $("next-update").onclick = () => moveUpdateInPacket(1);
+  $("prev-eop").onclick = () => movePacket(-1);
+  $("next-eop").onclick = () => movePacket(1);
   $("hide-empty-levels").onchange = event => {{
     hideEmptyLevels = event.target.checked;
     render();
@@ -1070,10 +1989,12 @@ async function boot() {{
     }}
   }};
   window.addEventListener("keydown", event => {{
-    if (event.key === "ArrowLeft") move(-1);
-    if (event.key === "ArrowRight") move(1);
-    if (event.key === "ArrowUp") moveEop(-1);
-    if (event.key === "ArrowDown") moveEop(1);
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === "ArrowLeft") movePacket(-1);
+    if (event.key === "ArrowRight") movePacket(1);
+    if (event.key === "ArrowUp") moveUpdateInPacket(-1);
+    if (event.key === "ArrowDown") moveUpdateInPacket(1);
   }});
   render();
 }}

@@ -1,8 +1,13 @@
 # Replay Vs Live
 
-Audience: quant researchers, strategy engineers, and operators.
+Status: describes current replay behavior and planned live-production shape.
 
-Status: current behavior plus target production shape.
+## Table of Contents
+
+- [SignalDump](#signaldump)
+- [Historical Strategy Replay](#historical-strategy-replay)
+- [Live Trading](#live-trading)
+- [Why This Matters](#why-this-matters)
 
 The system is designed so research and live trading share the same core path:
 

@@ -1,8 +1,16 @@
 # Deployment
 
-Audience: operators and strategy engineers deploying services.
+Status: describes current generated-service workflow and links to planned deployment design.
 
-Status: current generated-service workflow plus target design references.
+## Table of Contents
+
+- [Generate Services](#generate-services)
+- [Validate Config](#validate-config)
+- [Generated Bundle](#generated-bundle)
+- [Host Deployment](#host-deployment)
+- [Architecture Reference](#architecture-reference)
+
+## Generate Services
 
 Production service scaffolding is generated from a JSON config:
 
@@ -12,6 +20,8 @@ PYTHONPATH=src python3 scripts/deployment_services.py generate \
   --output-dir /tmp/algo-mm-production-services
 ```
 
+## Validate Config
+
 Validate before deploying:
 
 ```sh
@@ -19,6 +29,8 @@ PYTHONPATH=src python3 scripts/deployment_services.py validate \
   --config deploy/production-services.json \
   --repo-root .
 ```
+
+## Generated Bundle
 
 The generated bundle can include:
 
@@ -28,8 +40,12 @@ The generated bundle can include:
 - environment-file template.
 - install instructions.
 
+## Host Deployment
+
 For host bootstrapping and installation, see the deployment host helpers in
 `src/algo_trading/deployment/hosts.py`.
+
+## Architecture Reference
 
 For deeper production architecture, see
 [Live Deployment Design](../architecture/live-deployment-design.md).

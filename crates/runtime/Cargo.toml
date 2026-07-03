@@ -5,12 +5,20 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+kuru-sdk-executor = ["algo-mm-venues/kuru-sdk-executor"]
+
 [dependencies]
 algo-mm-config.workspace = true
 algo-mm-core.workspace = true
 algo-mm-execution.workspace = true
 algo-mm-feed.workspace = true
+algo-mm-market-data.workspace = true
 algo-mm-post-trade.workspace = true
+algo-mm-simulator.workspace = true
 algo-mm-strategy.workspace = true
 algo-mm-venues.workspace = true
 algo-mm-valuation.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

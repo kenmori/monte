@@ -1,12 +1,46 @@
 # Rust System Architecture
 
-Audience: Rust contributors and strategy engineers changing runtime internals.
+Status: describes planned Rust architecture, with notes on current implementation.
 
-Status: mixed current implementation and target architecture.
+## Table of Contents
+
+- [1. Goals](#1-goals)
+- [2. Current Workspace Layout](#2-current-workspace-layout)
+  - [`core`](#core)
+  - [`config`](#config)
+  - [`feed`](#feed)
+  - [`valuation`](#valuation)
+  - [`actors`](#actors)
+  - [`strategy`](#strategy)
+  - [`execution`](#execution)
+  - [`kuru`](#kuru)
+  - [`bot`](#bot)
+  - [`market_data`](#market_data)
+  - [`post_trade`](#post_trade)
+- [3. Runtime Modes](#3-runtime-modes)
+  - [`algo_mm_bot` / Future `strategy-runner`](#algo_mm_bot-future-strategy-runner)
+  - [`signal_dump`](#signal_dump)
+- [4. JSON Ingestion And Validation](#4-json-ingestion-and-validation)
+- [5. Core Traits](#5-core-traits)
+- [6. Event Loop And Dependency Graph](#6-event-loop-and-dependency-graph)
+  - [Target Graph Model](#target-graph-model)
+  - [Current Implementation Model](#current-implementation-model)
+  - [Packet Lifecycle](#packet-lifecycle)
+  - [Current Order Event Lifecycle](#current-order-event-lifecycle)
+- [7. Strategy State And Position Accounting](#7-strategy-state-and-position-accounting)
+- [8. Actor Execution Flow](#8-actor-execution-flow)
+  - [Quoter](#quoter)
+  - [Aggressor](#aggressor)
+- [9. Execution And Order Lifecycle](#9-execution-and-order-lifecycle)
+- [10. Data Capture Architecture](#10-data-capture-architecture)
+- [11. Post-Trade Records](#11-post-trade-records)
+- [12. Error Handling](#12-error-handling)
+- [13. Testing Strategy](#13-testing-strategy)
+- [14. Open Decisions](#14-open-decisions)
 
 This document describes the target Rust architecture for running Strategies and
 DataCapture jobs defined by the JSON formats described in
-[Strategy Logic](../strategy-logic/system-behavior.md).
+[Object Configuration](object-configuration.md).
 
 The Rust system is the execution and validation layer. The Python library is a convenience layer for generating JSON specs; Rust must not rely on Python objects or Python-side validation being correct.
 
@@ -175,10 +209,25 @@ Responsibilities:
 Current execution boundary:
 
 - `KuruExecutionVenue<C>` implements `ExecutionVenue` over a `KuruExecutionClient` trait.
+- `KuruVaultExecutionVenue<C>` implements vault-only execution over a
+  `KuruVaultExecutionClient` trait. It receives a strategy cycle's order
+  requests as one batch and sends either one vault `replace_all` or one vault
+  `cancel_all`.
+- The SDK-backed vault client is behind the `kuru-sdk-executor` Cargo feature.
+  It reads the private key from the configured env var, defaulting to
+  `PRIVATE_KEY`; RPC URL, entry point, vault, and orderbook addresses come from
+  `RuntimeConfig.venue`.
 - GTC limit orders map to Kuru limit order requests and default to `post_only = true`.
+- Vault execution only accepts post-only GTC limit orders. IOC requests are
+  rejected before a client call because the current SDK vault path is quote
+  replacement, not taker execution.
+- Vault `replace_all` cancels and recreates the full vault quote set. The
+  adapter therefore expires any locally known quote IDs not explicitly canceled
+  and accepts newly created IDs from the confirmed receipt so the strategy does
+  not retain stale on-chain order IDs.
 - IOC buy orders are represented as quote spend size equal to `limit_price * base_quantity`, with `min_amount_out` equal to the desired base quantity.
 - IOC sell orders are represented as base size equal to the desired base quantity, with `min_amount_out` equal to `limit_price * base_quantity`.
-- Cancel requests require a `VenueOrderId`; if the OrderManager has not seen an accepted venue ID yet, the Kuru adapter rejects the cancel before calling the client.
+- Direct orderbook cancel requests require a `VenueOrderId`; if the OrderManager has not seen an accepted venue ID yet, the direct Kuru adapter rejects the cancel before calling the client.
 - Kuru client events normalize into `execution::OrderEvent` before Strategy state, Actor callbacks, or post-trade records see them.
 
 Current market-data boundary:
@@ -439,7 +488,7 @@ The current Rust code shares market-data processing through `MarketDataEngine`.
 - It owns persistent `Feed` objects keyed by `InstrumentId`; those feeds are constructed at startup from the explicit feed list.
 - It owns `ValuationRuntime`.
 - It applies book snapshots, book level updates, and trade updates to the relevant Feed.
-- It emits a `MarketDataEngineCycle` per update containing the changed Feed view and ordered Signal notifications. Packet-tail callback ordering is described in [Packet Lifecycle](../concepts/packet-lifecycle.md).
+- It emits a `MarketDataEngineCycle` per update containing the changed Feed view and ordered Signal notifications. Packet-tail callback ordering is described in [Packet Lifecycle](packet-lifecycle.md).
 
 Historical packet production sits outside `MarketDataEngine`:
 
@@ -494,7 +543,7 @@ pre-reset end-of-packet Signal changes, and order events.
 
 Callback ordering for market updates, end-of-packet observation, and
 after-packet cleanup is documented in
-[Packet Lifecycle](../concepts/packet-lifecycle.md). That page is the canonical
+[Packet Lifecycle](packet-lifecycle.md). That page is the canonical
 runtime reference for where Signals, Actors, and DataCapture are called.
 
 ### Current Order Event Lifecycle

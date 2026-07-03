@@ -687,12 +687,22 @@ fn validate_kuru_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError
             "missing instrument",
         ));
     }
-    validate_required_string_option(
-        venue.market_address.as_deref(),
-        "venue.market_address",
+    if venue.orderbook_address().is_none() {
+        errors.push(ValidationError::new(
+            "venue.orderbook",
+            "missing orderbook or market_address string field",
+        ));
+    }
+    validate_required_string_option(venue.symbol.as_deref(), "venue.symbol", errors);
+    validate_optional_non_empty_string(venue.rpc_url.as_deref(), "venue.rpc_url", errors);
+    validate_optional_non_empty_string(venue.entry_point.as_deref(), "venue.entry_point", errors);
+    validate_optional_non_empty_string(venue.vault.as_deref(), "venue.vault", errors);
+    validate_optional_non_empty_string(venue.orderbook.as_deref(), "venue.orderbook", errors);
+    validate_optional_non_empty_string(
+        venue.private_key_env.as_deref(),
+        "venue.private_key_env",
         errors,
     );
-    validate_required_string_option(venue.symbol.as_deref(), "venue.symbol", errors);
 }
 
 pub(crate) fn validate_post_trade(
@@ -907,6 +917,16 @@ fn validate_required_string_option(
         Some(value) if !value.trim().is_empty() => {}
         Some(_) => errors.push(ValidationError::new(path, "must be non-empty")),
         None => errors.push(ValidationError::new(path, "missing string field")),
+    }
+}
+
+fn validate_optional_non_empty_string(
+    value: Option<&str>,
+    path: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    if value.is_some_and(|value| value.trim().is_empty()) {
+        errors.push(ValidationError::new(path, "must be non-empty"));
     }
 }
 

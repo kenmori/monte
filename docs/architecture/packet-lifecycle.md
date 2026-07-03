@@ -1,8 +1,17 @@
 # Packet Lifecycle
 
-Audience: strategy engineers, quant researchers, and Rust contributors.
+Status: describes current Rust packet lifecycle behavior.
 
-Status: current Rust behavior.
+## Table of Contents
+
+- [Main Objects](#main-objects)
+- [Packet Boundary](#packet-boundary)
+- [Market Update Processing](#market-update-processing)
+- [Strategy Consumer](#strategy-consumer)
+- [DataCapture Consumer](#datacapture-consumer)
+- [End-Of-Packet](#end-of-packet)
+- [After-Packet](#after-packet)
+- [Summary](#summary)
 
 This page describes what happens after a live or historical market-data source
 has already normalized exchange data into `MarketDataPacket` and

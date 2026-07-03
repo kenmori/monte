@@ -238,9 +238,7 @@ where
         &mut self,
         requests: &[OrderRequest],
     ) -> Result<(), StrategyRunnerError<S::Error>> {
-        for request in requests {
-            self.venue.send(request.clone())?;
-        }
+        self.venue.send_many(requests.to_vec())?;
         Ok(())
     }
 

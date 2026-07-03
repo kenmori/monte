@@ -1,0 +1,193 @@
+# Signal Viewer
+
+Status: describes current signal viewer behavior.
+
+## Table of Contents
+
+- [Quick Start](#quick-start)
+- [Python Usage](#python-usage)
+- [Reading The Viewer](#reading-the-viewer)
+- [Troubleshooting](#troubleshooting)
+
+The signal viewer is a local browser UI for inspecting a packet-level
+SignalDump trace. Use it when a signal value looks surprising and you want to
+step through the exact market-data updates, one or more order books,
+end-of-packet frames, and signal notifications that produced it.
+
+## Quick Start
+
+From the repo root:
+
+```sh
+PYTHONPATH=src python3 examples/signal_viewer.py
+```
+
+The example builds a `PriceForSize` signal for `KURU.MONUSDC`, replays one
+minute of historical data, prints a local URL, and opens the browser. The
+server blocks the Python process; press Ctrl-C to stop it when you are done.
+
+The default command runs the Rust `signal_dump` binary through Cargo:
+
+```sh
+cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
+  --trace-json \
+  --viewer-instrument KURU.MONUSDC \
+  --book-depth 50 \
+  --spec /tmp/spec.json \
+  --output-path /tmp/trace.json
+```
+
+The Python helper writes the temporary spec and trace paths for you.
+When you want to inspect more than one order book, pass more than one viewer
+instrument; the CLI form repeats `--viewer-instrument` once per book.
+
+## Python Usage
+
+```python
+from algo_trading.capture import build_signal_viewer
+from algo_trading.signals import PriceForSize
+
+instrument = "KURU.MONUSDC"
+signal = PriceForSize(instrument, target_qty=10_000, metric="mean")
+
+build_signal_viewer(
+    instrument,
+    [signal],
+    "2026-06-29 01:00:00Z",
+    "2026-06-29 01:01:00Z",
+    book_depth=50,
+)
+```
+
+The first argument controls which order books are displayed. Pass a string for
+one book or a list of strings for multiple books:
+
+```python
+build_signal_viewer(
+    ["COINBASE.MONUSD", "BINANCE.MONUSDTP"],
+    [signal],
+    "2026-06-30 01:00:00Z",
+    "2026-06-30 01:05:00Z",
+    init_time="2026-06-30 01:00:00Z",
+    source_from_cloud=True,
+)
+```
+
+The equivalent direct `signal_dump` invocation repeats `--viewer-instrument`:
+
+```sh
+cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
+  --trace-json \
+  --viewer-instrument COINBASE.MONUSD \
+  --viewer-instrument BINANCE.MONUSDTP \
+  --book-depth 50 \
+  --spec /tmp/spec.json \
+  --output-path /tmp/trace.json
+```
+
+Useful options:
+
+- `init_time`: warm up signals before the displayed start time.
+- `market_data_root`: override `MARKET_DATA_ROOT` for this run.
+- `market_data_config_path`: override `MARKET_DATA_CONFIG` for this run.
+- `binary_path`: use a prebuilt `signal_dump` binary or command.
+- `book_depth`: choose how many book levels the trace records.
+- `source_from_cloud=True`: fetch the required feed partitions from object
+  storage before building the trace. The helper uses the same manifest and
+  rclone-backed fetch path as the historical research tooling.
+- `remote`: rclone remote, for example `hetzner:team-market-data`. If omitted,
+  the helper uses `MARKET_DATA_RCLONE_REMOTE` or builds a temporary rclone S3
+  config from `MARKET_DATA_S3_*` environment variables.
+- `catalog_root`: local cache for fetched partition manifests. If omitted, the
+  helper uses `MARKET_DATA_CATALOG_ROOT` or a sibling `algo-mm-catalog`
+  directory next to `MARKET_DATA_ROOT`.
+- `open_browser=False`: print the URL without opening a browser.
+- `block=False`: return a `SignalViewerServer` instead of blocking the current
+  process.
+
+For faster repeated local runs, prebuild the binary once:
+
+```sh
+cargo build -p algo-mm-signal-dump --bin signal_dump
+```
+
+Then pass it to the helper:
+
+```python
+build_signal_viewer(
+    instrument,
+    [signal],
+    starttime,
+    endtime,
+    binary_path="target/debug/signal_dump",
+)
+```
+
+## Reading The Viewer
+
+The viewer shows one frame at a time:
+
+- `market_update` frames appear after each normalized market-data update.
+- `end_of_packet` frames appear after SignalDump runs the before-end-of-packet
+  signal phase for a packet.
+- Each order book panel shows bid quantity, price, and ask quantity. Multiple
+  panels are shown side by side in a horizontal strip. When dense ladders for
+  multiple instruments have close midpoints, their price rows share one aligned
+  grid and one vertical scroll.
+- The order book updated by the current market update, or by the packet shown
+  on an end-of-packet frame, gets a subtle yellow highlight.
+- Signal rows highlight when the end-of-packet notification list says a signal
+  changed.
+- Nested signal rows include the child's role in its parent, such as `s0` under
+  an `Expression` or `input` under an `EMA`.
+- The timeline above the signal tree plots the first displayed book's best bid,
+  best ask, and the first top-level signal value at each end-of-packet frame.
+  Series are drawn as step lines, holding each value until the next packet
+  sample.
+  Scrolling over the timeline zooms horizontally around the cursor; horizontal
+  trackpad scrolling pans the zoomed range. The chart fills the available panel
+  width and redraws after browser or panel resizes. A bottom overview bar shows
+  the visible zoom window relative to the full trace.
+- The timeline draws dotted y-grid lines and left-edge ticks at visible book
+  price levels. Hovering snaps a target indicator to the nearest packet and
+  shows the packet number, valuation value, and
+  timestamp that a click will navigate to. The hovered packet's valuation value
+  is labeled as plain text next to its plotted point, falling back to the
+  selected packet when the cursor is outside the chart.
+- The Timeline, Signals, and Update panels can be collapsed by clicking their
+  headers.
+- Price-valued signals are drawn as horizontal markers on each visible book
+  when their value falls inside that book's visible price window.
+
+Navigation:
+
+- The viewer opens on the end-of-packet frame for packet 0 unless the URL asks
+  for a specific packet and update.
+- Left/right arrows move to the previous or next packet.
+- Up/down arrows move between updates within the current packet.
+- The double-arrow buttons jump between packets.
+- The single-arrow buttons move between updates within the current packet.
+- `Hide empty levels` switches from a dense price ladder to compact populated
+  levels. Compact mode disables shared price-grid alignment.
+
+The URL includes `packet` and `update` query parameters, so refreshing or
+sharing the local URL keeps the same trace position while the server is
+running.
+
+## Troubleshooting
+
+- If the trace fails before the browser opens, read the raised command, stdout,
+  and stderr. The Python helper includes all three in the exception.
+- If no market data is found, set `market_data_root` or export
+  `MARKET_DATA_ROOT` to the local historical data directory.
+- If your spec spans multiple feed instruments, pass the instrument or list of
+  instruments you want to inspect as the first `build_signal_viewer` argument.
+  The helper forwards each one as a repeated `--viewer-instrument` flag.
+- If a trace JSON file is consumed by older tooling, use the legacy
+  `viewer_instrument` and `book` fields. Newer traces also include
+  `viewer_instruments` and per-frame `books`.
+- Keep windows short while debugging. The viewer materializes every market
+  update and end-of-packet frame into one JSON trace.
+
+See [SignalDump](../core-workflow/signal-dump.md) and
+[Signals](../concepts/signals.md) for the capture model behind the viewer.

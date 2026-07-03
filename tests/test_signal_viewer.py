@@ -12,7 +12,7 @@ import unittest
 from urllib.request import urlopen
 
 from algo_trading.capture import build_signal_viewer
-from algo_trading.signals import PriceForSize
+from algo_trading.signals import Constant, Expression, PriceForSize
 
 
 class SignalViewerTests(unittest.TestCase):
@@ -68,13 +68,17 @@ class SignalViewerTests(unittest.TestCase):
 
                 with urlopen(server.url, timeout=2) as response:
                     html = response.read().decode("utf-8")
-                self.assertIn("Previous market update", html)
-                self.assertIn("Next end-of-packet", html)
+                self.assertIn("Previous update in packet", html)
+                self.assertIn("Next packet", html)
                 self.assertIn("<th>Price</th>", html)
                 self.assertIn("<th class=\"ask\">Ask Qty</th>", html)
                 self.assertNotIn("<th class=\"bid\">Bid</th>", html)
-                self.assertIn("minimumFractionDigits: 8", html)
-                self.assertIn("useGrouping: false", html)
+                self.assertIn("let bookDisplayMeta = new Map()", html)
+                self.assertIn("function decimalPlaces(value)", html)
+                self.assertIn("function inferBookDisplayMeta(frames)", html)
+                self.assertIn("bookDisplayMeta = inferBookDisplayMeta(trace.frames)", html)
+                self.assertIn("return Number(value).toFixed(decimals)", html)
+                self.assertNotIn("minimumFractionDigits: 8", html)
                 self.assertLess(
                     html.index("id=\"prev-eop\""),
                     html.index("id=\"prev-update\""),
@@ -106,52 +110,240 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertIn("function updateUrl(frame)", html)
                 self.assertIn("window.history.replaceState", html)
                 self.assertIn("index = frameIndexFromUrl()", html)
+                self.assertIn("function defaultFrameIndex()", html)
+                self.assertIn("packetPosition(frame) === 0 && frame.kind === \"end_of_packet\"", html)
+                self.assertIn("function movePacket(dir)", html)
+                self.assertIn("function moveUpdateInPacket(dir)", html)
                 self.assertIn("function frameTimestamp(frame)", html)
                 self.assertIn("${frame.timestamp_ns} [${frame.timestamp}]", html)
-                self.assertIn("if (event.key === \"ArrowUp\") moveEop(-1)", html)
-                self.assertIn("if (event.key === \"ArrowDown\") moveEop(1)", html)
+                self.assertIn("if (event.key === \"ArrowLeft\") movePacket(-1)", html)
+                self.assertIn("if (event.key === \"ArrowRight\") movePacket(1)", html)
+                self.assertIn("if (event.key === \"ArrowUp\") moveUpdateInPacket(-1)", html)
+                self.assertIn("if (event.key === \"ArrowDown\") moveUpdateInPacket(1)", html)
                 self.assertIn(
-                    "Use down arrow to advance to the next packet, right arrow to advance to the next update.",
+                    "Use left/right arrows to move between packets; up/down arrows move within the current packet.",
                     html,
                 )
                 self.assertIn("class=\"nav-stack\"", html)
+                self.assertIn("timeline-panel", html)
+                self.assertIn("collapsible-panel", html)
+                self.assertIn("data-panel=\"timeline\"", html)
+                self.assertIn("data-panel=\"signals\"", html)
+                self.assertIn("data-panel=\"update\"", html)
+                self.assertIn("onclick=\"togglePanel('timeline')\"", html)
+                self.assertIn("onclick=\"togglePanel('signals')\"", html)
+                self.assertIn("onclick=\"togglePanel('update')\"", html)
+                self.assertIn("class=\"collapse-toggle\"", html)
+                self.assertIn("pointer-events: none", html)
+                self.assertIn("function togglePanel(panelName)", html)
+                self.assertIn("aria-expanded=\"true\"", html)
+                self.assertIn("id=\"timeline\"", html)
+                self.assertIn(".timeline-panel .content", html)
+                self.assertIn("padding: 6px 0", html)
+                self.assertIn("let timelineView = null", html)
+                self.assertIn("let timelineHoverIndex = null", html)
+                self.assertIn("let timelineResizeTimer = null", html)
+                self.assertIn("let timelineResizeObserver = null", html)
+                self.assertIn("let timelineSvgWidth = 720", html)
+                self.assertIn("const TIMELINE_WIDTH_FALLBACK = 720", html)
+                self.assertIn("const TIMELINE_MIN_WIDTH = 320", html)
+                self.assertIn("const TIMELINE_PAD = { left: 8, right: 8", html)
+                self.assertIn("const TIMELINE_MIN_SPAN = 8", html)
+                self.assertIn("const TIMELINE_ZOOM_IN_FACTOR = 0.9", html)
+                self.assertIn("const TIMELINE_ZOOM_OUT_FACTOR = 1.12", html)
+                self.assertIn("const TIMELINE_BID_COLOR = \"#2563eb\"", html)
+                self.assertIn("const TIMELINE_ASK_COLOR = \"#b42318\"", html)
+                self.assertIn("const TIMELINE_VALUATION_COLOR = \"#0f766e\"", html)
+                self.assertIn("function buildTimelineModel()", html)
+                self.assertIn("function measureTimelineWidth()", html)
+                self.assertIn("timelineSvgWidth = measureTimelineWidth()", html)
+                self.assertIn("viewBox=\"0 0 ${timelineSvgWidth} ${TIMELINE_HEIGHT}\"", html)
+                self.assertIn("function timelineVisibleValueRange()", html)
+                self.assertIn("function timelinePriceDecimals()", html)
+                self.assertIn("function timelineYTickStep(range)", html)
+                self.assertIn("function timelineYTicks(range)", html)
+                self.assertIn("function formatTimelineYTick(value)", html)
+                self.assertIn("function timelineYGrid(range)", html)
+                self.assertIn("timelineYTicks(range).map(value", html)
+                self.assertIn("value.toFixed(timelinePriceDecimals())", html)
+                self.assertIn("stroke=\"#c7d0df\"", html)
+                self.assertIn("stroke-width=\"1.1\"", html)
+                self.assertIn("stroke-dasharray=\"3 4\"", html)
+                self.assertIn("stroke=\"#aeb7c5\"", html)
+                self.assertIn("text-anchor=\"start\"", html)
+                self.assertIn("paint-order=\"stroke\"", html)
+                self.assertNotIn("function timelineXGridPath()", html)
+                self.assertNotIn("stroke=\"#f6f7fa\"", html)
+                self.assertIn("pieces.push(`H${x}V${y}`)", html)
+                self.assertIn("function timelineValuationLabel(sample, sampleIndex, range)", html)
+                self.assertNotIn("<rect x=\"${labelX.toFixed(2)}\"", html)
+                self.assertIn("const labelIndex = targetSample ? targetIndex : selectedIndex", html)
+                self.assertIn("const labelSample = targetSample || selectedSample", html)
+                self.assertIn("function timelineZoomIndicator()", html)
+                self.assertIn("function readableTimelineTimestamp(sample)", html)
+                self.assertIn("function timelineHover(event)", html)
+                self.assertIn("function timelineHoverLeave()", html)
+                self.assertIn("function renderTimeline(frame)", html)
+                self.assertIn("function timelineClick(event)", html)
+                self.assertIn("function timelineWheel(event)", html)
+                self.assertIn("function setupTimelineWheel()", html)
+                self.assertIn("addEventListener(\"wheel\", timelineWheel, { passive: false })", html)
+                self.assertIn(
+                    "event.deltaY > 0 ? TIMELINE_ZOOM_OUT_FACTOR : TIMELINE_ZOOM_IN_FACTOR",
+                    html,
+                )
+                self.assertIn("function setupTimelineResize()", html)
+                self.assertIn("function scheduleTimelineResizeRender()", html)
+                self.assertIn("window.addEventListener(\"resize\"", html)
+                self.assertIn("new ResizeObserver(scheduleTimelineResizeRender)", html)
+                self.assertIn("timelineResizeObserver.observe(target)", html)
+                self.assertIn("timelineResizeTimer = window.setTimeout", html)
+                self.assertIn("onclick=\"timelineClick(event)\"", html)
+                self.assertIn("onmousemove=\"timelineHover(event)\"", html)
+                self.assertIn("onmouseleave=\"timelineHoverLeave()\"", html)
+                self.assertIn("target packet", html)
+                self.assertIn("target packet ${sample.packetOrdinal} | valuation", html)
+                self.assertNotIn("packet ${selectedSample.packetOrdinal} | bid", html)
+                self.assertIn("timelineModel = buildTimelineModel()", html)
+                self.assertIn("timelineView = timelineModel?.samples?.length ? fullTimelineView", html)
+                self.assertIn("setupTimelineResize()", html)
+                self.assertIn("Best bid", html)
+                self.assertIn("Best ask", html)
+                self.assertIn("Valuation", html)
                 self.assertIn("order-book-panel", html)
                 self.assertIn("id=\"order-books\"", html)
                 self.assertIn("order-book-panel updating", html)
-                self.assertIn("grid-template-columns: minmax(760px, 1.6fr)", html)
-                self.assertIn(
-                    "grid-template-columns: repeat(auto-fit, minmax(360px, 1fr))",
-                    html,
-                )
+                self.assertIn("grid-template-columns: max-content minmax(360px, 1fr)", html)
+                self.assertIn("grid-auto-flow: column", html)
+                self.assertIn("grid-auto-columns: max-content", html)
+                self.assertIn("overflow-x: auto", html)
+                self.assertIn("aligned-books", html)
+                self.assertIn("shared-scroll-follower", html)
+                self.assertIn("const ALIGNED_BOOK_MIDPOINT_TOLERANCE = 0.05", html)
+                self.assertIn("width: calc(var(--book-panel-width, 40ch) + 46px)", html)
+                self.assertNotIn(".order-books {\n  display: flex", html)
+                self.assertNotIn("<span>Order Book</span>", html)
+                self.assertIn("book-col-qty", html)
+                self.assertIn("bookPanelStyle(meta)", html)
+                self.assertIn("border-collapse: separate", html)
+                self.assertIn("height: var(--book-header-height)", html)
+                self.assertIn("z-index: 4", html)
                 self.assertIn("update-value", html)
                 self.assertNotIn("meta-grid", html)
                 self.assertIn("id=\"hide-empty-levels\"", html)
                 self.assertIn("Hide empty levels", html)
                 self.assertIn("let hideEmptyLevels = false", html)
                 self.assertIn("book-scroll", html)
+                self.assertIn("padding: 0 10px 10px", html)
                 self.assertIn("--book-visible-levels: 30", html)
                 self.assertIn("height: var(--book-viewport-height)", html)
                 self.assertIn("function frameUpdatedInstruments(frame)", html)
                 self.assertIn("packet_instruments", html)
                 self.assertIn("function priceCellClass(bidQuantity, askQuantity", html)
-                self.assertIn("function bookRow(bidQuantity, price, askQuantity", html)
-                self.assertIn("cell(bidQuantity, \"bid\")", html)
-                self.assertIn("cell(askQuantity, \"ask\")", html)
+                self.assertIn("function bookRow(bidQuantity, price, askQuantity, meta", html)
+                self.assertIn("cell(bidQuantity, \"bid\", meta.quantityDecimals)", html)
+                self.assertIn("cell(askQuantity, \"ask\", meta.quantityDecimals)", html)
                 self.assertIn("const DENSE_LEVEL_LIMIT = 50", html)
-                self.assertIn("function renderDenseBook(book)", html)
+                self.assertIn("function renderDenseBook(book, meta, layout = null)", html)
                 self.assertIn("function denseBookWindow", html)
+                self.assertIn("function alignedBookLayout(books)", html)
+                self.assertIn("function closeBookMidpoints(midpoints)", html)
+                self.assertIn("function setupSharedBookScroll(aligned)", html)
+                self.assertIn("function centerAlignedBooks(layout)", html)
                 self.assertIn("function centerBookAtMidpoint(book, panel)", html)
                 self.assertIn("function scrollBookToTop()", html)
                 self.assertIn("scroll.scrollTop = 0", html)
                 self.assertIn("signalPalette", html)
                 self.assertIn("function renderSignalMarkers(frame, panel)", html)
+                self.assertIn("function topLevelSignals()", html)
+                self.assertIn("function signalTree()", html)
+                self.assertIn("function renderSignalNode(", html)
+                self.assertIn(".signal-node.top-level", html)
+                self.assertIn("signal-label", html)
+                self.assertIn("signal-role", html)
+                self.assertIn("node.role ? `<span class=\"signal-role\">", html)
+                self.assertIn("node.label || info.readable_label || info.label || info.id", html)
                 self.assertIn("signal-marker", html)
                 self.assertNotIn("signal-marker-label", html)
 
                 with urlopen(f"{server.url}trace.json", timeout=2) as response:
                     served_trace = json.loads(response.read())
                 self.assertEqual(served_trace["signals"][0]["id"], signal.id)
+                self.assertEqual(
+                    served_trace["top_level_signals"],
+                    [{"id": signal.id, "label": signal.readable_str()}],
+                )
+                self.assertEqual(
+                    signal.readable_str(),
+                    "PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)",
+                )
+                self.assertEqual(
+                    served_trace["signal_tree"],
+                    [{"id": signal.id, "label": signal.readable_str(), "children": []}],
+                )
                 self.assertIn(server.url, stdout.getvalue())
+            finally:
+                server.shutdown()
+
+    def test_build_signal_viewer_captures_constituent_signal_tree(self) -> None:
+        with TemporaryDirectory() as root:
+            fake_signal_dump = Path(root) / "fake_signal_dump.py"
+            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
+            fake_signal_dump.chmod(0o755)
+
+            left = Constant(1)
+            right = Constant(2)
+            signal = Expression("s0 + s1", [left, right])
+            server = build_signal_viewer(
+                "KURU.MONUSDC",
+                [signal],
+                "2026-06-29 01:00:00Z",
+                "2026-06-29 01:01:00Z",
+                binary_path=[sys.executable, fake_signal_dump],
+                book_depth=2,
+                open_browser=False,
+                block=False,
+            )
+            try:
+                spec = json.loads(server.trace_path.with_name("spec.json").read_text())
+                self.assertEqual(spec["capture_signals"], [left.id, right.id, signal.id])
+
+                trace = json.loads(server.trace_path.read_text())
+                self.assertEqual(
+                    [item["id"] for item in trace["signals"]],
+                    [left.id, right.id, signal.id],
+                )
+                self.assertEqual(
+                    trace["top_level_signals"],
+                    [{"id": signal.id, "label": signal.readable_str()}],
+                )
+                self.assertEqual(
+                    trace["signal_tree"],
+                    [
+                        {
+                            "id": signal.id,
+                            "label": signal.readable_str(),
+                            "children": [
+                                {
+                                    "id": left.id,
+                                    "label": left.readable_str(),
+                                    "role": "s0",
+                                    "children": [],
+                                },
+                                {
+                                    "id": right.id,
+                                    "label": right.readable_str(),
+                                    "role": "s1",
+                                    "children": [],
+                                },
+                            ],
+                        }
+                    ],
+                )
+                self.assertEqual(
+                    sorted(trace["frames"][0]["signals"]),
+                    sorted([left.id, right.id, signal.id]),
+                )
             finally:
                 server.shutdown()
 
@@ -295,7 +487,7 @@ parser.add_argument("--output-path", required=True)
 args = parser.parse_args()
 
 spec = json.loads(Path(args.spec).read_text())
-signal_id = spec["capture_signals"][0]
+signal_ids = spec["capture_signals"]
 viewer_instrument = args.viewer_instrument[0]
 
 def book(instrument):
@@ -316,7 +508,7 @@ trace = {
     "start": spec["start_ts"],
     "end": spec["end_ts"],
     "book_depth": args.book_depth,
-    "signals": [{"id": signal_id, "label": "price_for_size"}],
+    "signals": [{"id": signal_id, "label": signal_id} for signal_id in signal_ids],
     "frames": [
         {
             "index": 0,
@@ -338,6 +530,7 @@ trace = {
             "books": [book(instrument) for instrument in args.viewer_instrument],
             "signals": {
                 signal_id: {"is_valid": True, "formatted": "1.050000", "value": 1.05}
+                for signal_id in signal_ids
             },
             "notifications": [],
         },
@@ -358,9 +551,11 @@ trace = {
             "books": [book(instrument) for instrument in args.viewer_instrument],
             "signals": {
                 signal_id: {"is_valid": True, "formatted": "1.050000", "value": 1.05}
+                for signal_id in signal_ids
             },
             "notifications": [
                 {"id": signal_id, "value_dirty": True, "validity_changed": False}
+                for signal_id in signal_ids
             ],
         },
     ],

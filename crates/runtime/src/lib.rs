@@ -9,10 +9,14 @@ use algo_mm_strategy::{
 };
 use algo_mm_valuation::SignalRegistry;
 use algo_mm_venues::kuru::{
-    KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest, KuruDepthUpdate,
+    KuruBookState, KuruClientError, KuruDepthSnapshot, KuruDepthSnapshotRequest, KuruDepthUpdate,
     KuruExecutionClient, KuruExecutionVenue, KuruMarket, KuruMarketDataClient,
     KuruMarketDataClientError, KuruMarketDataError, KuruOrderBookTradeEvent, KuruTradeSideMode,
     KuruTradeStreamUpdate, KuruVenueOptions,
+};
+#[cfg(feature = "kuru-sdk-executor")]
+use algo_mm_venues::kuru::{
+    KuruSdkVaultClient, KuruSdkVaultConnectionConfig, KuruVaultExecutionVenue,
 };
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -27,6 +31,7 @@ pub enum RuntimeBuildError {
     Config(ConfigError),
     Strategy(StrategyEngineBuildError),
     Io(io::Error),
+    KuruClient(KuruClientError),
     MissingField(&'static str),
     UnsupportedVenue(String),
     Router(VenueRouterError),
@@ -184,6 +189,7 @@ impl fmt::Display for RuntimeBuildError {
             Self::Config(error) => error.fmt(f),
             Self::Strategy(error) => write!(f, "{error:?}"),
             Self::Io(error) => error.fmt(f),
+            Self::KuruClient(error) => error.fmt(f),
             Self::MissingField(field) => write!(f, "missing runtime config field {field}"),
             Self::UnsupportedVenue(venue_type) => write!(f, "unsupported venue type {venue_type}"),
             Self::Router(error) => error.fmt(f),
@@ -208,6 +214,12 @@ impl From<StrategyEngineBuildError> for RuntimeBuildError {
 impl From<io::Error> for RuntimeBuildError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
+    }
+}
+
+impl From<KuruClientError> for RuntimeBuildError {
+    fn from(error: KuruClientError) -> Self {
+        Self::KuruClient(error)
     }
 }
 
@@ -237,9 +249,10 @@ pub fn build_kuru_market(venue: &VenueConfig) -> Result<KuruMarket, RuntimeBuild
             .clone()
             .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?,
         venue
-            .market_address
+            .orderbook
             .clone()
-            .ok_or(RuntimeBuildError::MissingField("venue.market_address"))?,
+            .or_else(|| venue.market_address.clone())
+            .ok_or(RuntimeBuildError::MissingField("venue.orderbook"))?,
         venue
             .symbol
             .clone()
@@ -288,6 +301,55 @@ where
     let mut router = VenueRouter::new();
     router.register(venue_id, Box::new(venue))?;
     Ok(StrategyRunner::new(engine, router, sink))
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+pub fn build_kuru_vault_sdk_runner<S>(
+    config: &RuntimeConfig,
+    sink: S,
+    signal_registry: &SignalRegistry,
+) -> Result<StrategyRunner<KuruVaultExecutionVenue<KuruSdkVaultClient>, S>, RuntimeBuildError>
+where
+    S: PostTradeSink,
+{
+    let engine = build_strategy_engine(config, signal_registry)?;
+    let market = build_kuru_market(&config.venue)?;
+    let options = build_kuru_options(&config.venue)?;
+    let client_config = build_kuru_vault_sdk_connection_config(&config.venue)?;
+    let client = KuruSdkVaultClient::connect(client_config)?;
+    let venue = KuruVaultExecutionVenue::with_options(client, market, options);
+    Ok(StrategyRunner::new(engine, venue, sink))
+}
+
+#[cfg(feature = "kuru-sdk-executor")]
+pub fn build_kuru_vault_sdk_connection_config(
+    venue: &VenueConfig,
+) -> Result<KuruSdkVaultConnectionConfig, RuntimeBuildError> {
+    let venue = ensure_kuru_venue(venue)?;
+    Ok(KuruSdkVaultConnectionConfig {
+        rpc_url: venue
+            .rpc_url
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.rpc_url"))?,
+        private_key_env: venue
+            .private_key_env
+            .clone()
+            .unwrap_or_else(|| "PRIVATE_KEY".to_owned()),
+        entry_point: venue
+            .entry_point
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.entry_point"))?,
+        vault: venue
+            .vault
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.vault"))?,
+        orderbook: venue
+            .orderbook
+            .clone()
+            .or_else(|| venue.market_address.clone())
+            .ok_or(RuntimeBuildError::MissingField("venue.orderbook"))?,
+        startup_cancel_all: venue.startup_cancel_all.unwrap_or(true),
+    })
 }
 
 pub fn open_post_trade_sink(

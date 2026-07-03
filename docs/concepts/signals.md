@@ -1,47 +1,56 @@
 # Signals
 
-Audience: quant researchers and strategy engineers.
+## Table of Contents
 
-Status: current behavior.
+- [Python Construction](#python-construction)
+- [Validity](#validity)
+- [Impulses](#impulses)
 
 Signals are deterministic values computed from market data or other signals.
 They are the core feature layer used by SignalDump, replay, and live actors.
 
 The detailed signal reference lives in
 [Valuation Signals](../../crates/valuation/SIGNALS.md). Python wrappers live in
-`src/algo_trading/signals.py`.
+the package under `src/algo_trading/signals/`.
 
-## Price And Depth Signals
+See [Writing A New Signal](../core-workflow/writing-a-new-signal.md) when the
+existing Signal library cannot express the behavior you need.
 
-- `Midpoint`: best bid/ask midpoint.
-- `PriceForSize`: average fill price for a target base quantity.
-- `PriceForNotional`: average fill price for a target quote notional.
-- `BookField`: price or quantity at a zero-indexed aggregate book level.
+## Python Construction
 
-## Trade And Metadata Signals
+Signals are ordinary Python objects until they are serialized into a Strategy or
+DataCapture spec. Nested Signals serialize as deterministic ID references, while
+the top-level spec includes the full Signal definitions.
 
-- `TradeAttrImpulse`: trade `side`, `price`, `quantity`, or
-  `signed_quantity`.
-- `TradePacketAccumulatorImpulse`: packet-local trade `count`, `quantity`,
-  `signed_quantity`, or `average_price`.
-- `BlockchainAttr`: chain metadata such as block number, transaction index,
-  log index, and transaction hash.
-- `MarketDataCounter`: cumulative packet or update count.
+```python
+from algo_trading.signals import (
+    BookField,
+    Expression,
+    LinearCombination,
+    Midpoint,
+    PriceForSize,
+)
 
-## Composition Signals
+depth_price = PriceForSize(
+    instrument="COINBASE.MONUSD",
+    target_qty=10_000,
+    metric="mean",
+)
+okx_midpoint = Midpoint("OKX.MONUSDT")
 
-- `Constant`: fixed numeric value.
-- `Accumulator`: rolling sum that snapshots an input at the pre-reset
-  end-of-packet boundary when a snap signal is nonzero.
-- `Hold`: stores the latest input value observed when an update signal is
-  nonzero, for example last trade price from trade price and quantity impulses.
-- `Expression`: arithmetic expression over inputs. Supports numeric literals,
-  `s0`, `s1`, ... variables, arithmetic and comparison operators, scalar
-  functions such as `min`, `max`, `abs`, `clamp`, `ln`, `sqrt`, `pow`, and
-  lazy `if(condition, true_value, false_value)` branching.
-- `LinearCombination`: weighted sum.
-- `Cond`: branch by condition.
-- `EMA`: exponentially weighted moving average updated by a clock signal.
+fair_value = LinearCombination(
+    weights=[0.8, 0.2],
+    signals=[depth_price, okx_midpoint],
+)
+
+kuru_spread_bps = Expression(
+    expression="10000 * (s0 - s1) / s1",
+    signals=[
+        BookField("KURU.MONUSDC", side="ask", field="price"),
+        BookField("KURU.MONUSDC", side="bid", field="price"),
+    ],
+)
+```
 
 ## Validity
 

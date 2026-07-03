@@ -1,8 +1,26 @@
 # Live Deployment Design
 
-Audience: operators, infrastructure engineers, and system contributors.
+Status: describes planned production deployment design, with notes on current generated-service tooling.
 
-Status: mixed current generated-service workflow and target production design.
+## Table of Contents
+
+- [1. Services](#1-services)
+- [2. Server Classes](#2-server-classes)
+- [3. Data Flow](#3-data-flow)
+- [4. Live Fanout Transport](#4-live-fanout-transport)
+- [5. Subject Model](#5-subject-model)
+- [6. Normalized Envelope](#6-normalized-envelope)
+- [7. Strategy Lifecycle](#7-strategy-lifecycle)
+- [8. Archiver Lifecycle](#8-archiver-lifecycle)
+- [9. Production To Historical Data Movement](#9-production-to-historical-data-movement)
+  - [Historical Backpopulation for On-Chain Feeds](#historical-backpopulation-for-on-chain-feeds)
+- [10. Deployment Shapes](#10-deployment-shapes)
+  - [Single-Server Minimum](#single-server-minimum)
+  - [Split Production And Historical](#split-production-and-historical)
+  - [Provider Notes](#provider-notes)
+- [11. Reliability Rules](#11-reliability-rules)
+- [12. Implementation Plan](#12-implementation-plan)
+- [13. Open Questions](#13-open-questions)
 
 This document describes the target deployment model for running continuous
 market data capture, live strategies, and historical research services.
@@ -813,7 +831,7 @@ When `market_stats_job.enabled` is true, also enable
 default and writes `hourly-market-stats-YYYY-MM-DD.csv` or `.json` under the
 configured `output_root`. Set `ALGO_MM_STATS_DATE=YYYY-MM-DD` on the service
 environment for a manual one-day rerun.
-See [Market Stats](../guides/market-stats.md) for metric definitions, local and
+See [Market Stats](../core-workflow/market-stats.md) for metric definitions, local and
 remote commands, database loading, and dashboard configuration.
 When `market_stats_job.database_upload` is true, the same job upserts the CSV
 into Postgres/Neon after writing it locally. Store the connection URI in
