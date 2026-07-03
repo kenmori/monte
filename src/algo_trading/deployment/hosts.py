@@ -356,8 +356,8 @@ def _build_release_command(repo_path: str, rust_toolchain: str) -> str:
     return _join_remote_commands_in_dir(
         repo_path_q,
         [
-            f"$HOME/.cargo/bin/rustup default {toolchain}",
-            "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data -p algo-mm-market-data-archive -p algo-mm-market-data-backfill -p algo-mm-signal-dump --bins",
+            f"$(command -v rustup) default {toolchain}",
+            "$(command -v cargo) build --release -p algo-mm-market-data -p algo-mm-market-data-archive -p algo-mm-market-data-backfill -p algo-mm-signal-dump --bins",
         ],
     )
 
@@ -480,8 +480,8 @@ def _rustup_command(rust_toolchain: str) -> str:
                 f"--default-toolchain {toolchain}; "
                 "fi"
             ),
-            f"$HOME/.cargo/bin/rustup toolchain install {toolchain}",
-            f"$HOME/.cargo/bin/rustup default {toolchain}",
+            f"$(command -v rustup) toolchain install {toolchain}",
+            f"$(command -v rustup) default {toolchain}",
         ]
     )
 

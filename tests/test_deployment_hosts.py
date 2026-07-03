@@ -81,7 +81,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("/data/hourly-market-stats", bootstrap)
         self.assertIn("chown -R algo:algo", bootstrap)
         self.assertIn("/data/catalog", bootstrap)
-        self.assertIn("$HOME/.cargo/bin/rustup toolchain install 1.95.0", bootstrap)
+        self.assertIn("$(command -v rustup) toolchain install 1.95.0", bootstrap)
 
         checkout = plan.actions[1].argv[-1]
         self.assertIn("GIT_SSH_COMMAND='ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes' git clone --branch main", checkout)
@@ -96,7 +96,7 @@ class DeploymentHostsTests(unittest.TestCase):
         build = plan.actions[6].argv[-1]
         self.assertIn("cd /srv/algo-mm &&", build)
         self.assertIn(
-            "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data -p algo-mm-market-data-archive -p algo-mm-market-data-backfill -p algo-mm-signal-dump --bins",
+            "$(command -v cargo) build --release -p algo-mm-market-data -p algo-mm-market-data-archive -p algo-mm-market-data-backfill -p algo-mm-signal-dump --bins",
             build,
         )
 
