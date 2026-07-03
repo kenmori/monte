@@ -68,6 +68,7 @@ class DeploymentConfig:
     data_prefix: str = DEFAULT_DATA_PREFIX
     catalog_prefix: str = DEFAULT_CATALOG_PREFIX
     sync_interval: str = DEFAULT_SYNC_INTERVAL
+    catalog_upload_enabled: bool = True
     python_bin: str = "python3"
     rclone_bin: str = "rclone"
     capture_services: tuple[CaptureService, ...] = ()
@@ -98,6 +99,7 @@ class DeploymentConfig:
             data_prefix=str(data.get("data_prefix", DEFAULT_DATA_PREFIX)),
             catalog_prefix=str(data.get("catalog_prefix", DEFAULT_CATALOG_PREFIX)),
             sync_interval=str(data.get("sync_interval", DEFAULT_SYNC_INTERVAL)),
+            catalog_upload_enabled=bool(data.get("catalog_upload_enabled", True)),
             python_bin=str(data.get("python_bin", "python3")),
             rclone_bin=str(data.get("rclone_bin", "rclone")),
             capture_services=tuple(
@@ -123,18 +125,19 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
         path.write_text(capture_unit(config, service), encoding="utf-8")
         written.append(path)
 
-    upload_script = bin_dir / "algo-mm-catalog-upload.sh"
-    upload_script.write_text(catalog_upload_script(config), encoding="utf-8")
-    upload_script.chmod(0o755)
-    written.append(upload_script)
+    if config.catalog_upload_enabled:
+        upload_script = bin_dir / "algo-mm-catalog-upload.sh"
+        upload_script.write_text(catalog_upload_script(config), encoding="utf-8")
+        upload_script.chmod(0o755)
+        written.append(upload_script)
 
-    service_path = systemd_dir / "algo-mm-catalog-upload.service"
-    service_path.write_text(catalog_upload_unit(config), encoding="utf-8")
-    written.append(service_path)
+        service_path = systemd_dir / "algo-mm-catalog-upload.service"
+        service_path.write_text(catalog_upload_unit(config), encoding="utf-8")
+        written.append(service_path)
 
-    timer_path = systemd_dir / "algo-mm-catalog-upload.timer"
-    timer_path.write_text(catalog_upload_timer(config), encoding="utf-8")
-    written.append(timer_path)
+        timer_path = systemd_dir / "algo-mm-catalog-upload.timer"
+        timer_path.write_text(catalog_upload_timer(config), encoding="utf-8")
+        written.append(timer_path)
 
     if config.market_stats_job.enabled:
         stats_script = bin_dir / "algo-mm-hourly-market-stats.sh"
@@ -169,6 +172,8 @@ def validate_deployment(
     repo_root = Path(repo_root)
     errors: list[str] = []
 
+    if config.catalog_upload_enabled and not config.rclone_remote:
+        errors.append("catalog_upload_enabled requires rclone_remote")
     if config.rclone_remote is not None and ":" not in config.rclone_remote:
         errors.append("rclone_remote should have shape REMOTE:BUCKET_OR_PATH")
     if config.rclone_config_path is not None and not Path(config.rclone_config_path).is_absolute():
@@ -444,12 +449,13 @@ def env_example(config: DeploymentConfig) -> str:
         f"MARKET_DATA_ROOT={config.market_data_root}",
         f"AVRO_CODEC={config.avro_codec}",
         f"ALGO_MM_CATALOG_ROOT={config.catalog_root}",
-        f"ALGO_MM_RCLONE_REMOTE={config.rclone_remote or 'hetzner:your-bucket-name'}",
         "# Postgres/Neon URL used when market_stats_job.database_upload is true.",
         f"# {DEFAULT_MARKET_STATS_DATABASE_URL_ENV}=postgresql://user:password@host/db?sslmode=require",
         "# Optional: set to YYYY-MM-DD when rerunning the daily hourly stats job.",
         "# ALGO_MM_STATS_DATE=2026-06-21",
     ]
+    if config.catalog_upload_enabled or config.rclone_remote:
+        lines.append(f"ALGO_MM_RCLONE_REMOTE={config.rclone_remote or 'hetzner:your-bucket-name'}")
     if config.rclone_config_path:
         lines.append(f"RCLONE_CONFIG={config.rclone_config_path}")
     for service in config.capture_services:
@@ -468,6 +474,12 @@ def bundle_readme(config: DeploymentConfig) -> str:
         if config.market_stats_job.enabled
         else ""
     )
+    catalog_install = (
+        "sudo cp bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/\n"
+        "sudo systemctl enable --now algo-mm-catalog-upload.timer"
+        if config.catalog_upload_enabled
+        else "# catalog upload disabled for this bundle"
+    )
     return f"""# algo-mm Deployment Bundle
 
 Generated files for installing algo-mm capture services on a host.
@@ -476,11 +488,10 @@ Generated files for installing algo-mm capture services on a host.
 
 ```sh
 sudo mkdir -p /opt/algo-mm/bin /etc/algo-mm
-sudo cp bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/
 sudo cp etc/algo-mm.env.example {config.env_file}
 sudo cp systemd/*.service systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now algo-mm-catalog-upload.timer
+{catalog_install}
 ```
 
 Enable capture units after reviewing `{config.env_file}` and building release binaries in

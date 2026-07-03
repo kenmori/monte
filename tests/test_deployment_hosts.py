@@ -103,6 +103,8 @@ class DeploymentHostsTests(unittest.TestCase):
         install = plan.actions[7].argv[-1]
         self.assertIn("cd /srv/algo-mm &&", install)
         self.assertIn("scripts/deployment_services.py generate", install)
+        self.assertIn("find /tmp/algo-mm-production-services/systemd -name '*.service' -exec install -m 0644", install)
+        self.assertIn("find /tmp/algo-mm-production-services/systemd -name '*.timer' -exec install -m 0644", install)
         self.assertIn(
             "install -m 0755 /tmp/algo-mm-production-services/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
             install,
@@ -175,6 +177,40 @@ class DeploymentHostsTests(unittest.TestCase):
 
         self.assertEqual(len(results), len(plan.actions))
         self.assertEqual(calls, [list(action.argv) for action in plan.actions])
+
+    def test_catalog_upload_disabled_skips_upload_timer_install(self) -> None:
+        services = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "catalog_upload_enabled": False,
+                "capture_services": [
+                    {
+                        "name": "coinbase",
+                        "binary": "coinbase_market_data_writer",
+                        "config_env": "COINBASE_MARKET_DATA_CONFIG",
+                        "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
+                    }
+                ],
+            }
+        )
+        host = HostDeployConfig.from_dict(
+            {
+                "host": "203.0.113.10",
+                "bootstrap": False,
+                "build_release": False,
+            }
+        )
+
+        plan = build_host_deploy_plan(
+            host_config=host,
+            services_config=services,
+            services_config_path="services.json",
+        )
+
+        install = plan.actions[-1].argv[-1]
+        self.assertNotIn("algo-mm-catalog-upload.sh", install)
+        self.assertNotIn("algo-mm-catalog-upload.timer", install)
+        self.assertIn("algo-mm-capture-coinbase.service", install)
 
     def test_cli_plan_outputs_actions(self) -> None:
         with TemporaryDirectory() as tmp:

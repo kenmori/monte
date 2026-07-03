@@ -389,7 +389,13 @@ def _install_services_command(
     commands = [
         f"PYTHONPATH=src python3 scripts/deployment_services.py generate --config {config_path} --output-dir {bundle_dir}",
         f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
-        f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/algo-mm-catalog-upload.sh",
+        *(
+            [
+                f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/algo-mm-catalog-upload.sh"
+            ]
+            if services_config.catalog_upload_enabled
+            else []
+        ),
         *(
             [
                 f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh"
@@ -402,10 +408,14 @@ def _install_services_command(
             f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "
             f"{bundle_dir}/etc/algo-mm.env.example {shlex.quote(services_config.env_file)}"
         ),
-        f"{become}install -m 0644 {bundle_dir}/systemd/*.service /etc/systemd/system/",
-        f"{become}install -m 0644 {bundle_dir}/systemd/*.timer /etc/systemd/system/",
+        f"find {bundle_dir}/systemd -name '*.service' -exec {become}install -m 0644 {{}} /etc/systemd/system/ \\;",
+        f"find {bundle_dir}/systemd -name '*.timer' -exec {become}install -m 0644 {{}} /etc/systemd/system/ \\;",
         f"{become}systemctl daemon-reload",
-        f"{become}systemctl enable --now algo-mm-catalog-upload.timer",
+        *(
+            [f"{become}systemctl enable --now algo-mm-catalog-upload.timer"]
+            if services_config.catalog_upload_enabled
+            else []
+        ),
         *(
             [f"{become}systemctl enable --now algo-mm-hourly-market-stats.timer"]
             if services_config.market_stats_job.enabled

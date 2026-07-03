@@ -142,6 +142,33 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertTrue(any(path.endswith("algo-mm-capture-okx.service") for path in payload["written"]))
             self.assertTrue((output_dir / "README.md").exists())
 
+    def test_generate_deployment_can_disable_catalog_upload(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "catalog_upload_enabled": False,
+                "capture_services": [
+                    {
+                        "name": "coinbase",
+                        "binary": "coinbase_market_data_writer",
+                        "config_env": "COINBASE_MARKET_DATA_CONFIG",
+                        "config_path": "/srv/algo-mm/config/coinbase.json",
+                    }
+                ],
+            }
+        )
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            written = generate_deployment(config, tmp)
+
+            self.assertIn(root / "systemd" / "algo-mm-capture-coinbase.service", written)
+            self.assertFalse((root / "bin" / "algo-mm-catalog-upload.sh").exists())
+            self.assertFalse((root / "systemd" / "algo-mm-catalog-upload.service").exists())
+            self.assertFalse((root / "systemd" / "algo-mm-catalog-upload.timer").exists())
+
+            env = (root / "etc" / "algo-mm.env.example").read_text(encoding="utf-8")
+            self.assertNotIn("ALGO_MM_RCLONE_REMOTE", env)
+
     def test_validate_deployment_accepts_checked_in_writer_configs(self) -> None:
         config = DeploymentConfig.from_file("deploy/production-services.json.example")
 
@@ -155,6 +182,7 @@ class DeploymentServicesTests(unittest.TestCase):
                 "repo_path": "/srv/algo-mm",
                 "rclone_remote": "missing-colon",
                 "rclone_config_path": "relative-rclone.conf",
+                "catalog_upload_enabled": True,
                 "market_stats_job": {
                     "enabled": True,
                     "output_format": "parquet",
@@ -189,6 +217,18 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertTrue(any("database_upload" in error for error in errors))
         self.assertTrue(any("database_table" in error for error in errors))
         self.assertTrue(any("sample_interval_ms" in error for error in errors))
+
+    def test_validate_deployment_requires_remote_when_catalog_upload_enabled(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "catalog_upload_enabled": True,
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+
+        self.assertTrue(any("catalog_upload_enabled requires rclone_remote" in error for error in errors))
 
     def test_cli_validate_outputs_result(self) -> None:
         stdout = io.StringIO()
