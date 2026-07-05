@@ -1,6 +1,6 @@
 use crate::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, Reconciliation,
-    SubmitOrderRequest, VenueExecutionAdapter, VenueHealthEvent,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest, OrderEvent,
+    Reconciliation, SubmitOrderRequest, VenueExecutionAdapter, VenueHealthEvent,
 };
 use algo_mm_core::{InstrumentId, VenueId};
 use std::any::Any;
@@ -141,6 +141,23 @@ impl ExecutionVenue for VenueRouter {
             .get_mut(&venue_id)
             .expect("venue map invariant: every mapped instrument has a registered venue")
             .submit(request)
+    }
+
+    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
+        let venue_id = self
+            .instrument_to_venue
+            .get(&request.instrument)
+            .ok_or_else(|| {
+                ExecutionError::new(format!(
+                    "no venue registered for instrument {}",
+                    request.instrument
+                ))
+            })?
+            .clone();
+        self.venues
+            .get_mut(&venue_id)
+            .expect("venue map invariant: every mapped instrument has a registered venue")
+            .modify(request)
     }
 
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {

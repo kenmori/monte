@@ -79,6 +79,13 @@ pub(crate) fn apply_cancel_rejected(
             Ok(true)
         }
         OrderStatus::Live | OrderStatus::PartiallyFilled => Ok(false),
+        // Cancel-vs-fill race under latency: the venue's cancel_rejected can
+        // arrive after the order has already reached a terminal state
+        // (Filled, Canceled, Rejected, Expired). Tolerate it as a no-op.
+        OrderStatus::Filled
+        | OrderStatus::Canceled
+        | OrderStatus::Rejected
+        | OrderStatus::Expired => Ok(false),
         _ => Err(invalid_transition(order, "cancel_rejected")),
     }
 }

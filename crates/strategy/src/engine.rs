@@ -298,12 +298,16 @@ impl StrategyEngine {
         let order_requests = self
             .order_manager
             .apply_intents(order_intents.clone(), timestamp)?;
-        let action_records = self.action_records_for_requests(&order_requests, &fair_values);
+        let action_records = self.action_records_for_requests(
+            &order_requests,
+            &fair_values,
+            ActionTriggerType::MarketData,
+        );
         self.strategy.sync_resting_orders(&self.order_manager);
         Ok(StrategyEngineCycle {
             signal_notifications: Vec::new(),
             end_of_packet_signal_notifications: Vec::new(),
-            metrics: self.mark_to_fair_value_from(&fair_values),
+            metrics: self.mark_to_fair_value_from(&fair_values, timestamp),
             order_intents,
             order_requests,
             action_records,
@@ -364,12 +368,16 @@ impl StrategyEngine {
         let order_requests = self
             .order_manager
             .apply_intents(order_intents.clone(), timestamp)?;
-        let action_records = self.action_records_for_requests(&order_requests, &fair_values);
+        let action_records = self.action_records_for_requests(
+            &order_requests,
+            &fair_values,
+            ActionTriggerType::MarketData,
+        );
         self.strategy.sync_resting_orders(&self.order_manager);
         Ok(StrategyEngineCycle {
             signal_notifications: Vec::new(),
             end_of_packet_signal_notifications: Vec::new(),
-            metrics: self.mark_to_fair_value_from(&fair_values),
+            metrics: self.mark_to_fair_value_from(&fair_values, timestamp),
             order_intents,
             order_requests,
             action_records,

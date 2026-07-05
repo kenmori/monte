@@ -287,6 +287,11 @@ impl MatchingEngine for PriceTimePriorityEngine {
         match request {
             OrderRequest::Submit(req) => self.handle_submit(req),
             OrderRequest::Cancel(req) => self.handle_cancel(req),
+            OrderRequest::Modify(req) => vec![OrderEvent::ModifyRejected {
+                timestamp: req.timestamp,
+                client_order_id: req.client_order_id.clone(),
+                reason: "backtest simulator does not support order modify".to_owned(),
+            }],
         }
     }
 }

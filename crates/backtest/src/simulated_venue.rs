@@ -23,8 +23,8 @@ use algo_mm_core::{
     InstrumentId, Reconciliation, Timestamp, VenueHealthEvent, VenueId, VenueOrderSnapshot,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
-    SubmitOrderRequest, VenueExecutionAdapter,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest, OrderEvent,
+    OrderRequest, SubmitOrderRequest, VenueExecutionAdapter,
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use std::collections::{BTreeMap, VecDeque};
@@ -132,6 +132,7 @@ impl<M: MatchingEngine> SimulatedVenue<M> {
                     match &mut request {
                         OrderRequest::Submit(req) => req.timestamp = key,
                         OrderRequest::Cancel(req) => req.timestamp = key,
+                        OrderRequest::Modify(req) => req.timestamp = key,
                     }
                     let events = self.matching.on_order_request(&request, key);
                     self.pending.extend(events);
@@ -172,6 +173,23 @@ impl<M: MatchingEngine + Send> ExecutionVenue for SimulatedVenue<M> {
                 .entry(effective)
                 .or_default()
                 .push(OrderRequest::Cancel(request));
+        }
+        Ok(())
+    }
+
+    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
+        self.last_seen_timestamp = request.timestamp;
+        if self.latency_ns == 0 {
+            let events = self
+                .matching
+                .on_order_request(&OrderRequest::Modify(request), self.last_seen_timestamp);
+            self.pending.extend(events);
+        } else {
+            let effective = request.timestamp.saturating_add(self.latency_ns);
+            self.pending_requests
+                .entry(effective)
+                .or_default()
+                .push(OrderRequest::Modify(request));
         }
         Ok(())
     }
