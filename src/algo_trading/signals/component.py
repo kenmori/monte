@@ -23,8 +23,45 @@ def _readable_ref(value: Any) -> str:
     return _readable_value(value)
 
 
+def _compact_readable_ref(value: Any) -> str:
+    if isinstance(value, Signal):
+        return value._compact_readable_str()
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        return "[" + ", ".join(_compact_readable_ref(item) for item in value) + "]"
+    if isinstance(value, Mapping):
+        items = ", ".join(
+            f"{key}: {_compact_readable_ref(item)}" for key, item in value.items()
+        )
+        return f"{{{items}}}"
+    return _readable_value(value)
+
+
+def _prefixed_lines(
+    text: str,
+    first_prefix: str,
+    rest_prefix: str | None = None,
+) -> list[str]:
+    lines = text.splitlines()
+    if not lines:
+        return []
+    rest_prefix = first_prefix if rest_prefix is None else rest_prefix
+    return [first_prefix + lines[0], *(rest_prefix + line for line in lines[1:])]
+
+
+def _readable_weight(value: int | float) -> str:
+    sign = "-" if value < 0 else "+"
+    magnitude = abs(float(value))
+    if magnitude and magnitude < 0.000001:
+        label = f"{magnitude:.6g}"
+    else:
+        label = f"{magnitude:.6f}".rstrip("0").rstrip(".")
+    return f"{sign}{label}"
+
+
 @dataclass(frozen=True)
 class Accumulator(Signal):
+    """Accumulate input values, snapshot on a signal, and optionally reset."""
+
     def __init__(
         self,
         input_signal: Signal | Mapping[str, Any],
@@ -52,7 +89,7 @@ class Accumulator(Signal):
     def reset_signal(self) -> Signal | Mapping[str, Any] | None:
         return self.params["reset_signal"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         label = (
             "Accumulator("
             f"input={_readable_ref(self.input_signal)}, "
@@ -69,6 +106,8 @@ class Accumulator(Signal):
 
 @dataclass(frozen=True)
 class Hold(Signal):
+    """Hold the latest input value when an update signal permits a refresh."""
+
     def __init__(
         self,
         input_signal: Signal | Mapping[str, Any],
@@ -90,7 +129,7 @@ class Hold(Signal):
     def update_signal(self) -> Signal | Mapping[str, Any]:
         return self.params["update_signal"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "Hold("
             f"input={_readable_ref(self.input_signal)}, "
@@ -105,6 +144,8 @@ class Hold(Signal):
 
 @dataclass(frozen=True)
 class PreviousPacket(Signal):
+    """Emit the input signal's value from the previous packet."""
+
     def __init__(self, input_signal: Signal | Mapping[str, Any]) -> None:
         super().__init__(
             name="PreviousPacket",
@@ -115,7 +156,7 @@ class PreviousPacket(Signal):
     def input_signal(self) -> Signal | Mapping[str, Any]:
         return self.params["input_signal"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"PreviousPacket(input={_readable_ref(self.input_signal)})"
 
     @property
@@ -125,6 +166,8 @@ class PreviousPacket(Signal):
 
 @dataclass(frozen=True)
 class Constant(Signal):
+    """Numeric constant signal used inside signal graphs."""
+
     def __init__(self, value: int | float) -> None:
         super().__init__(name="Constant", params={"value": value})
 
@@ -132,8 +175,26 @@ class Constant(Signal):
     def value(self) -> int | float:
         return self.params["value"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"Constant({self.value})"
+
+    def _compact_readable_str(self) -> str:
+        return _readable_value(self.value)
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return set()
+
+
+@dataclass(frozen=True)
+class Invalid(Signal):
+    """Signal that is always invalid."""
+
+    def __init__(self) -> None:
+        super().__init__(name="Invalid")
+
+    def _readable_str(self) -> str:
+        return "Invalid()"
 
     @property
     def required_instruments(self) -> set[str]:
@@ -142,6 +203,8 @@ class Constant(Signal):
 
 @dataclass(frozen=True)
 class TimeClock(Signal):
+    """Time-based clock signal that ticks at a fixed second interval."""
+
     def __init__(self, interval_seconds: int | float) -> None:
         super().__init__(
             name="TimeClock",
@@ -152,7 +215,7 @@ class TimeClock(Signal):
     def interval_seconds(self) -> int | float:
         return self.params["interval_seconds"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"TimeClock({self.interval_seconds}s)"
 
     @property
@@ -162,6 +225,8 @@ class TimeClock(Signal):
 
 @dataclass(frozen=True)
 class Cond(Signal):
+    """Select between two signals based on a condition signal."""
+
     def __init__(
         self,
         condition: Signal | Mapping[str, Any],
@@ -189,7 +254,7 @@ class Cond(Signal):
     def signal_if_false(self) -> Signal:
         return self.params["signal_if_false"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "Cond("
             f"condition={_readable_ref(self.condition)}, "
@@ -209,6 +274,8 @@ class Cond(Signal):
 
 @dataclass(frozen=True)
 class Expression(Signal):
+    """Evaluate an expression over positional child signals."""
+
     def __init__(
         self,
         expression: str,
@@ -227,8 +294,41 @@ class Expression(Signal):
     def signals(self) -> list[Signal]:
         return self.params["signals"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"Expression({self.expression})"
+
+    def _expanded_readable_str(
+        self,
+        label: str,
+        expanded_dependencies: list[tuple[str, list[str]]],
+    ) -> str | None:
+        refs = [_compact_readable_ref(signal) for signal in self.signals]
+        if (
+            self.expression != "s0+s1"
+            or len(refs) != 2
+            or all("\n" not in ref for ref in refs)
+        ):
+            return None
+        dependency_lines = dict(expanded_dependencies)
+        refs = [
+            "\n".join(dependency_lines.get(f"s{index}", [ref]))
+            if "\n" in ref
+            else ref
+            for index, ref in enumerate(refs)
+        ]
+        lines = ["Expression("]
+        lines.extend(_prefixed_lines(refs[0], "  "))
+        lines.extend(_prefixed_lines(refs[1], "  + ", "    "))
+        lines.append(")")
+        return "\n".join(lines)
+
+    def _compact_readable_str(self) -> str:
+        if len(self.signals) == 1:
+            return (
+                f"Expression({self.expression}, "
+                f"s0={_compact_readable_ref(self.signals[0])})"
+            )
+        return self._readable_str()
 
     @property
     def required_instruments(self) -> set[str]:
@@ -237,6 +337,8 @@ class Expression(Signal):
 
 @dataclass(frozen=True)
 class EMA(Signal):
+    """Exponential moving average driven by an explicit clock signal."""
+
     def __init__(
         self,
         input: Signal | Mapping[str, Any],
@@ -260,7 +362,7 @@ class EMA(Signal):
     def length(self) -> Signal:
         return self.params["length"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "EMA("
             f"input={_readable_ref(self.input)}, "
@@ -276,6 +378,8 @@ class EMA(Signal):
 
 @dataclass(frozen=True)
 class WeightedEMA(Signal):
+    """Weighted exponential moving average over an input signal."""
+
     def __init__(
         self,
         input: Signal | Mapping[str, Any],
@@ -309,13 +413,23 @@ class WeightedEMA(Signal):
     def length(self) -> Signal:
         return self.params["length"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "WeightedEMA("
             f"input={_readable_ref(self.input)}, "
             f"weight={_readable_ref(self.weight)}, "
             f"length={_readable_ref(self.length)}, "
             f"clock={_readable_ref(self.clock)}"
+            ")"
+        )
+
+    def _compact_readable_str(self) -> str:
+        return (
+            "WeightedEMA("
+            f"input={_compact_readable_ref(self.input)}, "
+            f"weight={_compact_readable_ref(self.weight)}, "
+            f"length={_compact_readable_ref(self.length)}, "
+            f"clock={_compact_readable_ref(self.clock)}"
             ")"
         )
 
@@ -331,6 +445,8 @@ class WeightedEMA(Signal):
 
 @dataclass(frozen=True)
 class VolumeClockedEMA(Signal):
+    """Exponential moving average whose decay advances by observed volume."""
+
     def __init__(
         self,
         input: Signal | Mapping[str, Any],
@@ -358,7 +474,7 @@ class VolumeClockedEMA(Signal):
     def half_life(self) -> Signal:
         return self.params["half_life"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "VolumeClockedEMA("
             f"input={_readable_ref(self.input)}, "
@@ -379,6 +495,8 @@ class VolumeClockedEMA(Signal):
 
 @dataclass(frozen=True)
 class LinearCombination(Signal):
+    """Weighted sum of child signals."""
+
     def __init__(
         self,
         weights: Sequence[int | float],
@@ -399,13 +517,36 @@ class LinearCombination(Signal):
     def signals(self) -> list[Signal]:
         return self.params["signals"]
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "LinearCombination("
             f"weights={_readable_value(self.weights)}, "
             f"signals={_readable_ref(self.signals)}"
             ")"
         )
+
+    def _expanded_readable_str(
+        self,
+        label: str,
+        expanded_dependencies: list[tuple[str, list[str]]],
+    ) -> str | None:
+        lines = ["LinearCombination("]
+        for weight, signal in zip(self.weights, self.signals, strict=True):
+            term_lines = signal.readable_str(expand=True).splitlines()
+            if not term_lines:
+                continue
+            lines.append(f"  {_readable_weight(weight)} * {term_lines[0]}")
+            lines.extend(f"    {line}" for line in term_lines[1:])
+        lines.append(")")
+        return "\n".join(lines)
+
+    def _compact_readable_str(self) -> str:
+        lines = ["LinearCombination("]
+        for weight, signal in zip(self.weights, self.signals, strict=True):
+            term = f"{_readable_weight(weight)} * {_compact_readable_ref(signal)}"
+            lines.extend(_prefixed_lines(term, "  ", "    "))
+        lines.append(")")
+        return "\n".join(lines)
 
     @property
     def required_instruments(self) -> set[str]:
@@ -419,6 +560,7 @@ __all__ = [
     "EMA",
     "Expression",
     "Hold",
+    "Invalid",
     "LinearCombination",
     "PreviousPacket",
     "TimeClock",

@@ -1,7 +1,7 @@
 use crate::avro_files::discover_avro_files;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
-use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
+use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use serde::Deserialize;
@@ -13,8 +13,8 @@ use std::{
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 use super::{
-    THREE_HOURS_NS, array_field_at, canonical_market_data_config_path, collect_packets,
-    double_field_at, long_field_at, record_fields, side_field_at, union_record_field_at,
+    array_field_at, canonical_market_data_config_path, collect_packets, double_field_at,
+    long_field_at, record_fields, side_field_at, union_record_field_at,
 };
 
 pub(crate) struct BinanceHistoricalSource {
@@ -56,7 +56,6 @@ impl BinanceHistoricalSource {
         let market = self.market_for_instrument(instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
-        let replay_start_ns = start_ns_i64.saturating_sub(THREE_HOURS_NS);
         let mut raw_events = Vec::new();
         #[cfg(feature = "profiling")]
         let raw_events_before = raw_events.len();
@@ -66,7 +65,7 @@ impl BinanceHistoricalSource {
             market_data_root,
             market.category,
             &market.symbol,
-            replay_start_ns,
+            start_ns_i64,
             end_ns_i64,
             &mut raw_events,
         )?;
@@ -246,12 +245,15 @@ impl BinanceBookState {
                     if let Some(level) = level {
                         book_update = book_update.with_level(level);
                     }
-                    updates.push(MarketDataUpdate::book_update(
-                        instrument.clone(),
-                        book_update,
-                    ));
+                    updates.push(book_update);
                 }
-                Ok(updates)
+                if updates.is_empty() {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![MarketDataUpdate::multi_level_book_update(
+                    instrument,
+                    MultiLevelBookUpdate::new(timestamp, updates),
+                )])
             }
             BinanceRawEventKind::Trade { side, price, size } => {
                 Ok(vec![MarketDataUpdate::trade_update(
@@ -570,18 +572,19 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(updates.len(), 2);
-        let update = updates[0]
-            .as_book_update()
-            .unwrap_or_else(|| panic!("expected book update, got {:?}", updates[0]));
+        assert_eq!(updates.len(), 1);
+        let level_updates = &updates[0]
+            .as_multi_level_book_update()
+            .unwrap_or_else(|| panic!("expected multi-level book update, got {:?}", updates[0]))
+            .updates;
+        assert_eq!(level_updates.len(), 2);
+        let update = &level_updates[0];
         assert_eq!(update.side, Side::Buy);
         assert_eq!(update.price, 100.0);
         assert_eq!(update.qty_before, 2.0);
         assert_eq!(update.qty_after, 5.0);
         assert_eq!(update.level, Some(0));
-        let update = updates[1]
-            .as_book_update()
-            .unwrap_or_else(|| panic!("expected book update, got {:?}", updates[1]));
+        let update = &level_updates[1];
         assert_eq!(update.side, Side::Sell);
         assert_eq!(update.price, 101.0);
         assert_eq!(update.qty_before, 3.0);

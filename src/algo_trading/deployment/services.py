@@ -448,6 +448,7 @@ def env_example(config: DeploymentConfig) -> str:
     lines = [
         f"MARKET_DATA_ROOT={config.market_data_root}",
         f"AVRO_CODEC={config.avro_codec}",
+        "MARKET_DATA_NATS_URL=nats://127.0.0.1:4222",
         f"ALGO_MM_CATALOG_ROOT={config.catalog_root}",
         "# Postgres/Neon URL used when market_stats_job.database_upload is true.",
         f"# {DEFAULT_MARKET_STATS_DATABASE_URL_ENV}=postgresql://user:password@host/db?sslmode=require",

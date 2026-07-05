@@ -14,7 +14,9 @@
 
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate, FeedSubscriptions, FeedTradeUpdate};
+use algo_mm_feed::{
+    Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedSubscriptions, FeedTradeUpdate,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -33,13 +35,21 @@ pub use profile::{SignalProfile, TimedCounter, ValuationEventPhaseProfile, Valua
 use signals::{
     build_accumulator_signal, build_blockchain_attr_signal, build_book_field_signal,
     build_cond_signal, build_constant_signal, build_ema_signal, build_expression_signal,
-    build_hold_signal, build_linear_combination_signal, build_market_data_counter_signal,
-    build_midpoint_signal, build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal,
-    build_reference_price_signal, build_time_clock_signal, build_trade_attr_impulse_signal,
+    build_hold_signal, build_invalid_signal, build_linear_combination_signal,
+    build_market_data_counter_signal, build_midpoint_signal, build_previous_packet_signal,
+    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
+    build_price_for_size_signal, build_reference_price_signal, build_time_clock_signal,
+    build_trade_attr_impulse_signal,
     build_trade_packet_accumulator_impulse_signal, build_volume_clocked_ema_signal,
     build_weighted_ema_signal,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContextRefreshPhase {
+    Feed,
+    DependencyValue,
+    DependencyValid,
+}
 
 pub trait Signal {
     fn id(&self) -> &SignalId;
@@ -67,6 +77,14 @@ pub trait Signal {
 
     fn on_book_update(&mut self, _ctx: &SignalContext, _event: &FeedBookUpdate) -> SignalUpdate {
         SignalUpdate::none()
+    }
+
+    fn on_multi_level_book_update(
+        &mut self,
+        ctx: &SignalContext,
+        event: &FeedMultiLevelBookUpdate,
+    ) -> SignalUpdate {
+        self.on_book_update(ctx, &event.as_book_update())
     }
 
     fn on_trade_update(&mut self, _ctx: &SignalContext, _event: &FeedTradeUpdate) -> SignalUpdate {
@@ -128,6 +146,7 @@ impl SignalRegistry {
         );
         registry.register("LinearCombination", build_linear_combination_signal);
         registry.register("Constant", build_constant_signal);
+        registry.register("Invalid", build_invalid_signal);
         registry.register("Cond", build_cond_signal);
         registry.register("TimeClock", build_time_clock_signal);
         registry.register("EMA", build_ema_signal);
@@ -271,6 +290,14 @@ impl ValuationRuntime {
         self.context.snapshot(id).cloned()
     }
 
+    pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
+        self.context.signal_index(id)
+    }
+
+    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
+        self.context.snapshot_by_index(index)
+    }
+
     pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
         self.signal_snapshot(id).map(|snapshot| snapshot.value)
     }
@@ -305,6 +332,25 @@ impl ValuationRuntime {
         let notifications =
             self.process_event_for(&subscribers, ValuationEventKind::Book, |signal, ctx| {
                 signal.on_book_update(ctx, event)
+            });
+        #[cfg(feature = "profiling")]
+        if let Some(start) = start {
+            self.profile.record_book_update(start.elapsed());
+        }
+        notifications
+    }
+
+    pub fn on_multi_level_book_update(
+        &mut self,
+        event: &FeedMultiLevelBookUpdate,
+    ) -> Vec<SignalNotification> {
+        #[cfg(feature = "profiling")]
+        let start = self.profile.enabled().then(Instant::now);
+        self.context.clear_book_pricing_cache();
+        let subscribers = event.feed.subscriptions().book_update_subscribers();
+        let notifications =
+            self.process_event_for(&subscribers, ValuationEventKind::Book, |signal, ctx| {
+                signal.on_multi_level_book_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -349,7 +395,7 @@ impl ValuationRuntime {
                 self.profile
                     .record_after_packet_callback(&id, callback_start.elapsed());
             }
-            self.refresh_context_snapshot(index);
+            self.refresh_context_snapshot_for_update(index, update, None, None);
             Self::record_update(&mut notifications, &id, update);
             self.schedule_dependents_for_update(
                 index,
@@ -383,7 +429,7 @@ impl ValuationRuntime {
                 let signal = self.signals[index].as_mut();
                 signal.on_before_end_of_packet(&self.context)
             };
-            self.refresh_context_snapshot(index);
+            self.refresh_context_snapshot_for_update(index, update, None, None);
             Self::record_update(&mut notifications, &id, update);
             self.schedule_dependents_for_update(
                 index,
@@ -425,7 +471,7 @@ impl ValuationRuntime {
                 let signal = self.signals[index].as_mut();
                 callback(signal, &self.context)
             };
-            self.refresh_context_snapshot(index);
+            self.refresh_context_snapshot_for_update(index, update, None, None);
             Self::record_update(&mut notifications, &id, update);
             self.schedule_dependents_for_update(
                 index,
@@ -477,7 +523,12 @@ impl ValuationRuntime {
                     .feed_callback
                     .record(elapsed);
             }
-            self.refresh_context_snapshot(index);
+            self.refresh_context_snapshot_for_update(
+                index,
+                update,
+                Some(event_kind),
+                Some(ContextRefreshPhase::Feed),
+            );
             #[cfg(feature = "profiling")]
             let phase_start = self.profile.enabled().then(Instant::now);
             Self::record_update(&mut notifications, &id, update);
@@ -578,7 +629,12 @@ impl ValuationRuntime {
                             .record(elapsed);
                     }
                 }
-                self.refresh_context_snapshot(index);
+                self.refresh_context_snapshot_for_update(
+                    index,
+                    update,
+                    _event_kind,
+                    Some(ContextRefreshPhase::DependencyValue),
+                );
                 #[cfg(feature = "profiling")]
                 let phase_start = self.profile.enabled().then(Instant::now);
                 Self::record_update(notifications, &id, update);
@@ -610,7 +666,12 @@ impl ValuationRuntime {
                             .record(elapsed);
                     }
                 }
-                self.refresh_context_snapshot(index);
+                self.refresh_context_snapshot_for_update(
+                    index,
+                    update,
+                    _event_kind,
+                    Some(ContextRefreshPhase::DependencyValid),
+                );
                 #[cfg(feature = "profiling")]
                 let phase_start = self.profile.enabled().then(Instant::now);
                 Self::record_update(notifications, &id, update);
@@ -646,7 +707,7 @@ impl ValuationRuntime {
                 self.profile
                     .record_after_packet_signal_change(&id, callback_start.elapsed());
             }
-            self.refresh_context_snapshot(index);
+            self.refresh_context_snapshot_for_update(index, update, None, None);
             Self::record_update(notifications, &id, update);
             if update.value_dirty || update.validity_changed {
                 self.schedule_dependents_for_index(index, &mut pending);
@@ -847,6 +908,52 @@ impl ValuationRuntime {
             }
         };
         self.context.update_snapshot(index, snapshot);
+    }
+
+    fn refresh_context_snapshot_for_update(
+        &mut self,
+        index: usize,
+        update: SignalUpdate,
+        event_kind: Option<ValuationEventKind>,
+        phase: Option<ContextRefreshPhase>,
+    ) {
+        #[cfg(not(feature = "profiling"))]
+        let _ = (event_kind, phase);
+        if !update.has_changes() {
+            #[cfg(feature = "profiling")]
+            {
+                if self.profile.enabled() {
+                    self.profile.context_refresh_skipped += 1;
+                }
+            }
+            return;
+        }
+        #[cfg(feature = "profiling")]
+        let start = self.profile.enabled().then(Instant::now);
+        self.refresh_context_snapshot(index);
+        #[cfg(feature = "profiling")]
+        if let Some(start) = start {
+            let elapsed = start.elapsed();
+            self.profile.context_refresh.record(elapsed);
+            if let (Some(event_kind), Some(phase)) = (event_kind, phase) {
+                let event_profile = self.profile.event_profile_mut(event_kind);
+                match phase {
+                    ContextRefreshPhase::Feed => {
+                        event_profile.feed_context_refresh.record(elapsed);
+                    }
+                    ContextRefreshPhase::DependencyValue => {
+                        event_profile
+                            .dependency_value_context_refresh
+                            .record(elapsed);
+                    }
+                    ContextRefreshPhase::DependencyValid => {
+                        event_profile
+                            .dependency_valid_context_refresh
+                            .record(elapsed);
+                    }
+                }
+            }
+        }
     }
 }
 

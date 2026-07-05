@@ -49,7 +49,12 @@ impl RuntimeConfig {
         validate_venue(&self.venue, &mut errors);
         validate_post_trade(self.post_trade.as_ref(), &mut errors);
         validate_strategy_venue_compatibility(&self.strategy, &self.venue, &mut errors);
-        validate_pnl_valuation(self.pnl_valuation.as_ref(), &self.strategy, &mut errors);
+        validate_pnl_valuation(
+            self.pnl_valuation.as_ref(),
+            &self.strategy,
+            "pnl_valuation",
+            &mut errors,
+        );
         finish_validation(errors)
     }
 
@@ -144,6 +149,8 @@ pub struct StrategyConfig {
     pub starting_position: Option<f64>,
     #[serde(default)]
     pub max_short_position: Option<f64>,
+    #[serde(default)]
+    pub pnl_valuation: Option<SignalId>,
     pub pnl_monitor_params: PnlMonitorParams,
 }
 
@@ -177,6 +184,12 @@ impl StrategyConfig {
             self.max_short_position,
             "max_short_position",
             AllowNegative::No,
+            &mut errors,
+        );
+        validate_pnl_valuation(
+            self.pnl_valuation.as_ref(),
+            self,
+            "pnl_valuation",
             &mut errors,
         );
         validate_pnl_monitor_params(&self.pnl_monitor_params, &mut errors);
@@ -342,6 +355,8 @@ pub struct PnlMonitorParams {
     pub drawdown_reduce: Option<f64>,
     #[serde(default)]
     pub drawdown_shutdown: Option<f64>,
+    #[serde(default)]
+    pub pnl_valuation_resume_delay_seconds: Option<f64>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
 }

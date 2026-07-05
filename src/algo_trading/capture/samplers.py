@@ -35,18 +35,29 @@ class Sampler:
 
 @dataclass(frozen=True)
 class BookSampler(Sampler):
+    """Capture book snapshots for an instrument.
+
+    By default, matching book updates are coalesced into one sample at the end
+    of the packet. Set ``intra_packet=True`` to sample every matching book
+    update as it is processed.
+    """
+
     def __init__(
         self,
         instrument: str,
         bbo_price_only: bool = False,
         bbo_quantity_only: bool = False,
+        intra_packet: bool = False,
     ) -> None:
+        if not isinstance(intra_packet, bool):
+            raise ValueError("intra_packet must be a bool")
         super().__init__(
             type="BookSampler",
             params={
                 "instrument": instrument,
                 "bbo_price_only": bbo_price_only,
                 "bbo_quantity_only": bbo_quantity_only,
+                "intra_packet": intra_packet,
             },
         )
 
@@ -63,23 +74,36 @@ class BookSampler(Sampler):
         return bool(self.params["bbo_quantity_only"])
 
     @property
+    def intra_packet(self) -> bool:
+        return bool(self.params["intra_packet"])
+
+    @property
     def required_instruments(self) -> set[str]:
         return {self.instrument}
 
 
 @dataclass(frozen=True)
 class TradeSampler(Sampler):
+    """Capture trades for an instrument, optionally filtered by quantity.
+
+    By default, matching trades are coalesced into one sample at the end of the
+    packet. Set ``intra_packet=True`` to sample every matching trade as it is
+    processed.
+    """
+
     def __init__(
         self,
         instrument: str,
         min_quantity: int | float = 0,
-        end_of_packet: bool = False,
+        intra_packet: bool = False,
     ) -> None:
-        if not isinstance(end_of_packet, bool):
-            raise ValueError("end_of_packet must be a bool")
-        params: dict[str, Any] = {"instrument": instrument, "min_quantity": min_quantity}
-        if end_of_packet:
-            params["end_of_packet"] = True
+        if not isinstance(intra_packet, bool):
+            raise ValueError("intra_packet must be a bool")
+        params: dict[str, Any] = {
+            "instrument": instrument,
+            "min_quantity": min_quantity,
+            "intra_packet": intra_packet,
+        }
         super().__init__(
             type="TradeSampler",
             params=params,
@@ -98,12 +122,14 @@ class TradeSampler(Sampler):
         return self.params["min_quantity"]
 
     @property
-    def end_of_packet(self) -> bool:
-        return bool(self.params.get("end_of_packet", False))
+    def intra_packet(self) -> bool:
+        return bool(self.params["intra_packet"])
 
 
 @dataclass(frozen=True)
 class ClockSampler(Sampler):
+    """Emit capture rows on a fixed millisecond interval."""
+
     def __init__(self, interval_ms: int) -> None:
         if interval_ms <= 0:
             raise ValueError("interval_ms must be positive")
@@ -120,6 +146,8 @@ class ClockSampler(Sampler):
 
 @dataclass(frozen=True)
 class EOPSignalSampler(Sampler):
+    """Capture end-of-packet rows when a signal moves past a threshold."""
+
     def __init__(
         self,
         input_signal: Signal | Mapping[str, Any],
@@ -161,6 +189,8 @@ class EOPSignalSampler(Sampler):
 
 @dataclass(frozen=True)
 class ImpulseSampler(Sampler):
+    """Capture rows whenever an input signal produces an impulse."""
+
     def __init__(self, input_signal: Signal | Mapping[str, Any]) -> None:
         super().__init__(
             type="ImpulseSampler",

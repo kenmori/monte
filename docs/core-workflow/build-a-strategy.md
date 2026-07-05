@@ -86,15 +86,21 @@ A simulation spec includes:
 - historical feed instruments.
 - the simulation time window.
 - the executable instrument.
-- tick sizes and simulator latency parameters.
+- tick sizes and simulator timing parameters for submits, cancels, and fill
+  notifications.
 - output paths for action and fill CSVs.
 - the Signal ID used for PnL valuation.
 
 ### Runtime Path
 
-The simulation runner reads historical market-data files, applies each packet to
+The simulation runner reads historical market-data files, sends replay packets
+through the shared `VenueEventLoop`, applies each packet or `TimeClock` tick to
 the same `MarketDataEngine` path used by SignalDump and live strategy code, and
 lets the Strategy generate orders from updated Signals and Actors.
+
+If `init_ns` is earlier than `start_ns`, replay packets and clock ticks before
+`start_ns` warm up Feed and Signal state without sending orders. Once the run
+reaches `start_ns`, the same packet/clock ordering drives simulated trading.
 
 Orders are applied to `algo-mm-simulator`, which emits normalized accepts,
 rejects, cancels, and fills. The Strategy consumes those order events just as it
@@ -106,7 +112,7 @@ Simulation writes:
 
 - `actions.csv`: strategy submits, cancels, and IOC submits with the decision
   context.
-- `fills.csv`: simulated fills with fair value and book context.
+- `responses.csv`: simulated order acceptances, cancel acceptances, and fills.
 - a summary JSON containing aggregate counts, PnL, and ending position.
 
 See [`crates/simulator/README.md`](../../crates/simulator/README.md) for
@@ -146,6 +152,7 @@ quoter = Quoter(
 
 strategy = Strategy(
     actors=[quoter],
+    pnl_valuation=valuation,
     pnl_monitor_params={
         "drawdown_reduce": 500,
         "drawdown_shutdown": 1_000,
@@ -155,7 +162,7 @@ strategy = Strategy(
 
 output = SimulationOutput(
     actions_csv=repo / "target/simulation/actions.csv",
-    fills_csv=repo / "target/simulation/fills.csv",
+    responses_csv=repo / "target/simulation/responses.csv",
 )
 
 simulation = StrategySimulation(
@@ -164,19 +171,18 @@ simulation = StrategySimulation(
     start_ns=1782694800000000000,
     end_ns=1782694860000000000,
     output=output,
-    simulator=SimulatorConfig("KURU.MONUSDC"),
+    simulator=SimulatorConfig("KURU.MONUSDC", fill_delta_vs_md_ms=-25),
     instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
     tick_sizes={"KURU.MONUSDC": 0.000001},
-    pnl_valuation=valuation.id,
 )
 
 result = simulation.run(repo)
 actions = list(csv.DictReader(result.actions_csv.open()))
-fills = list(csv.DictReader(result.fills_csv.open()))
+responses = list(csv.DictReader(result.responses_csv.open()))
 
 print(result.summary)
 print(actions[:3])
-print(fills[:3])
+print(responses[:3])
 ```
 
 `simulation.run(...)` writes a JSON config next to the requested outputs and
@@ -187,7 +193,8 @@ runs the `strategy_simulation_replay` binary from `algo-mm-runtime`. The returne
   and `ending_position`.
 - `actions_csv`: path to the strategy action records. These include
   `position_instr`, the strategy's instrument position at the action timestamp.
-- `fills_csv`: path to the strategy fill records.
+- `responses_csv`: path to order response records, including order acceptances,
+  cancel acceptances, and fills.
 
 Use the returned paths with `csv.DictReader`, pandas, DuckDB, or any other CSV
 reader when the caller wants rows in memory rather than files on disk.
@@ -197,7 +204,7 @@ reader when the caller wants rows in memory rather than files on disk.
 Before live trading:
 
 - simulate on an out-of-sample period from fitting.
-- inspect action and fill records for bad fills, unexpected cancels, and
+- inspect action and response records for bad fills, unexpected cancels, and
   periods where the strategy was active with stale or invalid fair value.
 - use interesting fills as starting points for investigation in
   [Signal Viewer](signal-viewer.md).

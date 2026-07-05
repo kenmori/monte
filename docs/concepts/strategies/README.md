@@ -34,6 +34,8 @@ A Strategy can be in one of these states:
 
 - `Normal`
 - `ReducePosition`
+- `NormalPaused`
+- `ReducePositionPaused`
 - `Stopped`
 
 In `Normal`, the Strategy may place orders that increase or decrease positional
@@ -46,17 +48,27 @@ should be sized down when needed to avoid overshooting through flat.
 In `Stopped`, the Strategy places no orders until a human operator manually
 re-enables it.
 
-Two paused states may be added later:
+In `NormalPaused` and `ReducePositionPaused`, the Strategy cancels working
+orders and does not place new orders. These states are for transient PnL mark
+invalidity. When the PnL valuation goes invalid, `Normal` moves to
+`NormalPaused`, and `ReducePosition` moves to `ReducePositionPaused`. When the
+PnL valuation becomes valid again, the Strategy waits until it has remained
+valid for `pnl_monitor_params.pnl_valuation_resume_delay_seconds` before
+returning to its prior active state. The delay defaults to 10 seconds and resets
+if the PnL valuation becomes invalid again.
 
-- `NormalPaused`
-- `ReducePositionPaused`
-
-These paused states are intended for transient errors. A Strategy would move
-from `Normal` to `NormalPaused`, or from `ReducePosition` to
-`ReducePositionPaused`, while the transient error is present, then return to its
-prior active state when the error clears. For the initial system, these paused
-states are disabled: error cases move the Strategy to `Stopped`, requiring human
-re-enable.
+```mermaid
+stateDiagram-v2
+    [*] --> Normal
+    Normal --> ReducePosition: drawdown >= drawdown_reduce
+    Normal --> Stopped: drawdown >= drawdown_shutdown
+    ReducePosition --> Stopped: drawdown >= drawdown_shutdown
+    Normal --> NormalPaused: PnL valuation invalid
+    NormalPaused --> Normal: PnL valuation valid for resume delay
+    ReducePosition --> ReducePositionPaused: PnL valuation invalid
+    ReducePositionPaused --> ReducePosition: PnL valuation valid for resume delay
+    Stopped --> Normal: manual reset
+```
 
 ## Strategy Config
 
@@ -65,17 +77,20 @@ The generated Strategy JSON fully specifies the Strategy.
 It has these top-level keys:
 
 - `actors`: a list of Actor configs.
-- `signals`: a generated list of Signal configs referenced by Actor valuations.
+- `signals`: a generated list of Signal configs referenced by Actor valuations
+  and the optional PnL valuation.
 - `starting_position`: optional Strategy starting position in base units.
   Defaults to `0`.
 - `max_short_position`: optional absolute maximum short exposure in base units,
   measured across Strategy position and working offer-side orders.
+- `pnl_valuation`: optional Signal id used by the PnL monitor to mark open
+  inventory. Defaults to the first Actor valuation if omitted.
 - `pnl_monitor_params`: PnL monitor parameters.
 
 In the Python helper library, `Strategy` is constructed from Actors and PnL
-monitor parameters. It does not take an explicit `signals` parameter. The
-top-level `signals` list is derived from the Signal dependencies referenced by
-Actor valuations.
+monitor parameters, plus an optional `pnl_valuation`. It does not take an
+explicit `signals` parameter. The top-level `signals` list is derived from the
+Signal dependencies referenced by Actor valuations and `pnl_valuation`.
 
 An Actor config has these fields:
 
@@ -103,6 +118,9 @@ A Signal config has these fields:
 
 - `drawdown_reduce`: reduce-position drawdown threshold, in dollars.
 - `drawdown_shutdown`: shutdown drawdown threshold, in dollars.
+- `pnl_valuation_resume_delay_seconds`: seconds the PnL valuation must remain
+  valid before a paused Strategy resumes placing non-cancel orders. Defaults to
+  `10`; set to `0` for immediate resume.
 
 See [Actors](../actors.md) for actor behavior and
 [Build A Strategy](../../core-workflow/build-a-strategy.md) for the

@@ -17,24 +17,36 @@ class SimulatorConfig:
     instrument: str
     submit_latency_to_md_ms: int = 0
     cancel_latency_to_md_ms: int = 0
+    modify_latency_to_md_ms: int | None = None
+    fill_delta_vs_md_ms: int = 0
 
     def to_dict(self) -> JsonObject:
-        return {
+        payload: JsonObject = {
             "instrument": self.instrument,
             "submit_latency_to_md_ms": self.submit_latency_to_md_ms,
             "cancel_latency_to_md_ms": self.cancel_latency_to_md_ms,
+            "fill_delta_vs_md_ms": self.fill_delta_vs_md_ms,
         }
+        if self.modify_latency_to_md_ms is not None:
+            payload["modify_latency_to_md_ms"] = self.modify_latency_to_md_ms
+        return payload
 
 
 @dataclass(frozen=True)
 class SimulationOutput:
     actions_csv: Path
-    fills_csv: Path
+    responses_csv: Path
+    states_csv: Path | None = None
+
+    @property
+    def states_csv_path(self) -> Path:
+        return self.states_csv or self.actions_csv.with_name("states.csv")
 
     def to_dict(self) -> JsonObject:
         return {
             "actions_csv": str(self.actions_csv),
-            "fills_csv": str(self.fills_csv),
+            "responses_csv": str(self.responses_csv),
+            "states_csv": str(self.states_csv_path),
         }
 
 
@@ -42,7 +54,8 @@ class SimulationOutput:
 class SimulationResult:
     summary: JsonObject
     actions_csv: Path
-    fills_csv: Path
+    responses_csv: Path
+    states_csv: Path
     stdout: str
     stderr: str
 
@@ -93,7 +106,8 @@ class StrategySimulation:
         env: Mapping[str, str] | None = None,
     ) -> SimulationResult:
         self.output.actions_csv.parent.mkdir(parents=True, exist_ok=True)
-        self.output.fills_csv.parent.mkdir(parents=True, exist_ok=True)
+        self.output.responses_csv.parent.mkdir(parents=True, exist_ok=True)
+        self.output.states_csv_path.parent.mkdir(parents=True, exist_ok=True)
         config_path = self.output.actions_csv.parent / "simulation.json"
         config_path.write_text(self.to_json(), encoding="utf-8")
 
@@ -129,7 +143,8 @@ class StrategySimulation:
         return SimulationResult(
             summary=json.loads(completed.stdout),
             actions_csv=self.output.actions_csv,
-            fills_csv=self.output.fills_csv,
+            responses_csv=self.output.responses_csv,
+            states_csv=self.output.states_csv_path,
             stdout=completed.stdout,
             stderr=completed.stderr,
         )

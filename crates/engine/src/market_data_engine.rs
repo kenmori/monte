@@ -1,8 +1,9 @@
 use crate::market_data::*;
 use algo_mm_config::{FeedConfig, SignalConfig};
-use algo_mm_core::{BookEvent, InstrumentId, Side, SignalId, Timestamp};
+use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_feed::{
-    BookUpdate, Feed, FeedBookUpdate, FeedTradeUpdate, OrderBookUpdate, TradeUpdate,
+    BookUpdate, Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate,
+    MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
 };
 use algo_mm_valuation::{
     BuildError as ValuationBuildError, SignalNotification, SignalRegistry, SignalSnapshot,
@@ -23,6 +24,10 @@ pub enum MarketDataEngineCycle {
         update: FeedBookUpdate,
         signal_notifications: Vec<SignalNotification>,
     },
+    MultiLevelBook {
+        update: FeedMultiLevelBookUpdate,
+        signal_notifications: Vec<SignalNotification>,
+    },
     Trade {
         update: FeedTradeUpdate,
         signal_notifications: Vec<SignalNotification>,
@@ -33,6 +38,7 @@ impl MarketDataEngineCycle {
     pub fn timestamp(&self) -> Timestamp {
         match self {
             Self::Book { update, .. } => update.timestamp,
+            Self::MultiLevelBook { update, .. } => update.timestamp,
             Self::Trade { update, .. } => update.update.timestamp,
         }
     }
@@ -40,6 +46,7 @@ impl MarketDataEngineCycle {
     pub fn instrument(&self) -> &InstrumentId {
         match self {
             Self::Book { update, .. } => update.feed.instrument(),
+            Self::MultiLevelBook { update, .. } => update.feed.instrument(),
             Self::Trade { update, .. } => update.feed.instrument(),
         }
     }
@@ -47,6 +54,10 @@ impl MarketDataEngineCycle {
     pub fn signal_notifications(&self) -> &[SignalNotification] {
         match self {
             Self::Book {
+                signal_notifications,
+                ..
+            }
+            | Self::MultiLevelBook {
                 signal_notifications,
                 ..
             }
@@ -124,6 +135,13 @@ impl MarketDataEngineProfile {
             "signal_valid_updates",
             &valuation.signal_valid_updates,
         );
+        write_counter_line(&mut output, "context_refresh", &valuation.context_refresh);
+        writeln!(
+            &mut output,
+            "  context_refresh_skipped: {}",
+            valuation.context_refresh_skipped
+        )
+        .expect("write to string");
         write_counter_line(
             &mut output,
             "after_packet_callbacks",
@@ -230,6 +248,11 @@ fn write_event_phase_profile(
     write_counter_line(output, "subscriber_scan", &profile.subscriber_scan);
     write_counter_line(output, "context_build", &profile.context_build);
     write_counter_line(output, "feed_callback", &profile.feed_callback);
+    write_counter_line(
+        output,
+        "feed_context_refresh",
+        &profile.feed_context_refresh,
+    );
     write_counter_line(output, "feed_record_update", &profile.feed_record_update);
     write_counter_line(output, "dependency_total", &profile.dependency_total);
     write_counter_line(
@@ -255,6 +278,11 @@ fn write_event_phase_profile(
     );
     write_counter_line(
         output,
+        "dependency_value_context_refresh",
+        &profile.dependency_value_context_refresh,
+    );
+    write_counter_line(
+        output,
         "dependency_value_record_update",
         &profile.dependency_value_record_update,
     );
@@ -267,6 +295,11 @@ fn write_event_phase_profile(
         output,
         "dependency_valid_callback",
         &profile.dependency_valid_callback,
+    );
+    write_counter_line(
+        output,
+        "dependency_valid_context_refresh",
+        &profile.dependency_valid_context_refresh,
     );
     write_counter_line(
         output,
@@ -391,6 +424,13 @@ impl MarketDataEngine {
         self.feeds.insert(instrument, feed);
     }
 
+    pub fn ensure_feed(&mut self, instrument: impl Into<InstrumentId>) {
+        let instrument = instrument.into();
+        if !self.feeds.contains_key(&instrument) {
+            self.insert_empty_feed(instrument);
+        }
+    }
+
     pub fn from_signal_configs_and_feeds(
         configs: &[SignalConfig],
         feeds: &[FeedConfig],
@@ -415,10 +455,10 @@ impl MarketDataEngine {
         let updates = packet.into_updates();
         #[cfg(feature = "profiling")]
         let update_count = updates.len();
-        let cycles = updates
-            .into_iter()
-            .flat_map(|update| self.on_update(update))
-            .collect();
+        let mut cycles = Vec::with_capacity(updates.len());
+        for update in updates {
+            self.on_update_into(update, &mut cycles);
+        }
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_packet(update_count, start.elapsed());
@@ -427,48 +467,65 @@ impl MarketDataEngine {
     }
 
     pub fn on_update(&mut self, update: MarketDataUpdate) -> Vec<MarketDataEngineCycle> {
+        let mut cycles = Vec::with_capacity(2);
+        self.on_update_into(update, &mut cycles);
+        cycles
+    }
+
+    pub fn on_update_into(
+        &mut self,
+        update: MarketDataUpdate,
+        cycles: &mut Vec<MarketDataEngineCycle>,
+    ) {
         let instrument = update.header.instrument.clone();
         match update.payload {
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
-                vec![self.on_book_snapshot(snapshot)]
+                cycles.push(self.on_book_snapshot(snapshot));
             }
             MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(update)) => {
-                vec![self.on_book_update(instrument, update)]
+                cycles.push(self.on_book_update(instrument, update));
+            }
+            MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(update)) => {
+                cycles.push(self.on_multi_level_book_update(instrument, update));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
-                vec![self.on_order_book_update(instrument, update.order_book_update)]
+                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(
                 update,
             ))) => {
-                vec![self.on_order_book_update(instrument, update)]
+                cycles.push(self.on_order_book_update(instrument, update));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(
                 update,
-            ))) => vec![self.on_order_book_update(instrument, update)],
+            ))) => {
+                cycles.push(self.on_order_book_update(instrument, update));
+            }
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Kuru(
                 update,
-            ))) => vec![self.on_order_book_update(instrument, update.order_book_update)],
+            ))) => {
+                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
+            }
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
                 update,
-            ))) => vec![self.on_order_book_update(instrument, update)],
+            ))) => {
+                cycles.push(self.on_order_book_update(instrument, update));
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
-                vec![self.on_order_book_update(instrument.clone(), update.order_book_update)]
-                    .into_iter()
-                    .chain(self.on_trade_update(instrument, update.trade_update))
-                    .collect()
+                cycles
+                    .push(self.on_order_book_update(instrument.clone(), update.order_book_update));
+                self.on_trade_update_into(instrument, update.trade_update, cycles);
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
-                vec![self.on_order_book_update(instrument.clone(), update.order_book_update)]
-                    .into_iter()
-                    .chain(self.on_trade_update(instrument, update.trade_update))
-                    .collect()
+                cycles
+                    .push(self.on_order_book_update(instrument.clone(), update.order_book_update));
+                self.on_trade_update_into(instrument, update.trade_update, cycles);
             }
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update)) => {
-                self.on_trade_update(instrument, update)
+                self.on_trade_update_into(instrument, update, cycles);
             }
             MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
-                self.on_trade_update(instrument, update)
+                self.on_trade_update_into(instrument, update, cycles);
             }
             MarketDataUpdatePayload::OrderLifecycle(update) => match update {},
         }
@@ -479,6 +536,17 @@ impl MarketDataEngine {
         instrument: impl Into<InstrumentId>,
         update: TradeUpdate,
     ) -> Vec<MarketDataEngineCycle> {
+        let mut cycles = Vec::with_capacity(2);
+        self.on_trade_update_into(instrument, update, &mut cycles);
+        cycles
+    }
+
+    pub fn on_trade_update_into(
+        &mut self,
+        instrument: impl Into<InstrumentId>,
+        update: TradeUpdate,
+        cycles: &mut Vec<MarketDataEngineCycle>,
+    ) {
         let instrument = instrument.into();
         #[cfg(feature = "profiling")]
         let profiling_enabled = self.profile.enabled();
@@ -536,10 +604,10 @@ impl MarketDataEngine {
         if let Some(update_start) = update_start {
             self.profile.trade_updates.record(update_start.elapsed());
         }
-        let mut cycles = vec![MarketDataEngineCycle::Trade {
+        cycles.push(MarketDataEngineCycle::Trade {
             update: feed_update.clone(),
             signal_notifications,
-        }];
+        });
 
         if book_cleaned {
             let synthetic_update = FeedBookUpdate::synthetic(feed, feed_update.update.timestamp);
@@ -557,8 +625,6 @@ impl MarketDataEngine {
                 signal_notifications,
             });
         }
-
-        cycles
     }
 
     pub fn on_book_snapshot(&mut self, snapshot: BookSnapshot) -> MarketDataEngineCycle {
@@ -576,14 +642,13 @@ impl MarketDataEngine {
         let mutate_start = self.profile.enabled().then(Instant::now);
         let mut feed = Feed::from_levels(instrument, snapshot.bids, snapshot.asks);
         self.valuation.apply_feed_subscriptions(&mut feed);
-        let update = BookUpdate::new(timestamp, Side::Buy, 0.0, 0.0, 0.0);
         #[cfg(feature = "profiling")]
         if let Some(mutate_start) = mutate_start {
             self.profile.feed_mutate.record(mutate_start.elapsed());
         }
         #[cfg(feature = "profiling")]
         let clone_start = self.profile.enabled().then(Instant::now);
-        let feed_update = FeedBookUpdate::new(feed.clone(), update);
+        let feed_update = FeedMultiLevelBookUpdate::snapshot(feed.clone(), timestamp);
         #[cfg(feature = "profiling")]
         if let Some(clone_start) = clone_start {
             self.profile.feed_clone.record(clone_start.elapsed());
@@ -596,7 +661,7 @@ impl MarketDataEngine {
         }
         #[cfg(feature = "profiling")]
         let valuation_start = self.profile.enabled().then(Instant::now);
-        let signal_notifications = self.valuation.on_book_update(&feed_update);
+        let signal_notifications = self.valuation.on_multi_level_book_update(&feed_update);
         #[cfg(feature = "profiling")]
         if let Some(valuation_start) = valuation_start {
             self.profile
@@ -607,7 +672,74 @@ impl MarketDataEngine {
         if let Some(update_start) = update_start {
             self.profile.book_snapshots.record(update_start.elapsed());
         }
-        MarketDataEngineCycle::Book {
+        MarketDataEngineCycle::MultiLevelBook {
+            update: feed_update,
+            signal_notifications,
+        }
+    }
+
+    pub fn on_multi_level_book_update(
+        &mut self,
+        instrument: impl Into<InstrumentId>,
+        update: MultiLevelBookUpdate,
+    ) -> MarketDataEngineCycle {
+        let instrument = instrument.into();
+        #[cfg(feature = "profiling")]
+        let profiling_enabled = self.profile.enabled();
+        #[cfg(feature = "profiling")]
+        let update_start = profiling_enabled.then(Instant::now);
+        #[cfg(feature = "profiling")]
+        let feed_start = profiling_enabled.then(Instant::now);
+        #[cfg(feature = "profiling")]
+        let mut feed_mutate_elapsed: Option<Duration> = None;
+        #[cfg(feature = "profiling")]
+        let mut feed_clone_elapsed: Option<Duration> = None;
+        let feed = {
+            let feed = self.feed_mut(instrument);
+            #[cfg(feature = "profiling")]
+            let mutate_start = profiling_enabled.then(Instant::now);
+            feed.apply_multi_level_book_update(&update);
+            #[cfg(feature = "profiling")]
+            if let Some(mutate_start) = mutate_start {
+                feed_mutate_elapsed = Some(mutate_start.elapsed());
+            }
+            #[cfg(feature = "profiling")]
+            let clone_start = profiling_enabled.then(Instant::now);
+            let feed = feed.clone();
+            #[cfg(feature = "profiling")]
+            if let Some(clone_start) = clone_start {
+                feed_clone_elapsed = Some(clone_start.elapsed());
+            }
+            feed
+        };
+        #[cfg(feature = "profiling")]
+        if let Some(elapsed) = feed_mutate_elapsed {
+            self.profile.feed_mutate.record(elapsed);
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(elapsed) = feed_clone_elapsed {
+            self.profile.feed_clone.record(elapsed);
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(feed_start) = feed_start {
+            let elapsed = feed_start.elapsed();
+            self.profile.feed_apply.record(elapsed);
+        }
+        let feed_update = FeedMultiLevelBookUpdate::new(feed, update);
+        #[cfg(feature = "profiling")]
+        let valuation_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.valuation.on_multi_level_book_update(&feed_update);
+        #[cfg(feature = "profiling")]
+        if let Some(valuation_start) = valuation_start {
+            self.profile
+                .valuation_book
+                .record(valuation_start.elapsed());
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(update_start) = update_start {
+            self.profile.book_updates.record(update_start.elapsed());
+        }
+        MarketDataEngineCycle::MultiLevelBook {
             update: feed_update,
             signal_notifications,
         }
@@ -777,6 +909,14 @@ impl MarketDataEngine {
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
         self.valuation.signal_snapshot(id)
+    }
+
+    pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
+        self.valuation.signal_index(id)
+    }
+
+    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
+        self.valuation.signal_snapshot_by_index(index)
     }
 
     pub fn signal_snapshots(&self) -> BTreeMap<SignalId, SignalSnapshot> {

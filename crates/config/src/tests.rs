@@ -73,6 +73,7 @@ fn parses_valid_strategy_json() {
 
     assert_eq!(config.actors.len(), 2);
     assert_eq!(config.signals.len(), 3);
+    assert_eq!(config.pnl_valuation, None);
     assert_eq!(config.feeds.len(), 3);
     assert_eq!(
         config.signals[2].dependencies(),
@@ -80,6 +81,46 @@ fn parses_valid_strategy_json() {
             SignalId::from("Midpoint:okx"),
             SignalId::from("PriceForSize:coinbase")
         ])
+    );
+}
+
+#[test]
+fn parses_strategy_pnl_valuation() {
+    let json = VALID_STRATEGY.replace(
+        "      \"pnl_monitor_params\": {",
+        "      \"pnl_valuation\": \"Midpoint:okx\",\n      \"pnl_monitor_params\": {",
+    );
+
+    let config = StrategyConfig::from_json(&json).unwrap();
+
+    assert_eq!(config.pnl_valuation, Some(SignalId::from("Midpoint:okx")));
+}
+
+#[test]
+fn parses_pnl_valuation_resume_delay_seconds() {
+    let json = VALID_STRATEGY.replace(
+        "\"drawdown_shutdown\": 1500",
+        "\"drawdown_shutdown\": 1500,\n        \"pnl_valuation_resume_delay_seconds\": 2.5",
+    );
+
+    let config = StrategyConfig::from_json(&json).unwrap();
+
+    assert_eq!(
+        config.pnl_monitor_params.pnl_valuation_resume_delay_seconds,
+        Some(2.5)
+    );
+}
+
+#[test]
+fn rejects_unknown_strategy_pnl_valuation() {
+    let json = VALID_STRATEGY.replace(
+        "      \"pnl_monitor_params\": {",
+        "      \"pnl_valuation\": \"Midpoint:missing\",\n      \"pnl_monitor_params\": {",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "unknown PnL valuation signal Midpoint:missing",
     );
 }
 
@@ -277,6 +318,19 @@ fn rejects_invalid_drawdown_ordering() {
 }
 
 #[test]
+fn rejects_negative_pnl_valuation_resume_delay_seconds() {
+    let json = VALID_STRATEGY.replace(
+        "\"drawdown_shutdown\": 1500",
+        "\"drawdown_shutdown\": 1500,\n        \"pnl_valuation_resume_delay_seconds\": -1",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "pnl_monitor_params.pnl_valuation_resume_delay_seconds: must be non-negative",
+    );
+}
+
+#[test]
 fn parses_strategy_starting_position_and_max_short_position() {
     let config = StrategyConfig::from_json(VALID_STRATEGY).unwrap();
 
@@ -308,6 +362,19 @@ fn rejects_quoter_without_prop_maintain() {
 }
 
 #[test]
+fn rejects_invalid_quoter_price_change_mode() {
+    let json = VALID_STRATEGY.replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3, \"price_change_mode\": \"cancelish\"",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "Quoter:q1.price_change_mode: must be one of cancel_then_submit, cancel_and_submit, modify",
+    );
+}
+
+#[test]
 fn parses_valid_data_capture_json() {
     let json = r#"
         {
@@ -317,13 +384,15 @@ fn parses_valid_data_capture_json() {
               "type": "BookSampler",
               "instrument": "COINBASE.MONUSD",
               "bbo_price_only": true,
-              "bbo_quantity_only": false
+              "bbo_quantity_only": false,
+              "intra_packet": false
             },
             {
               "id": "TradeSampler:coinbase_large_trade",
               "type": "TradeSampler",
               "instrument": "COINBASE.MONUSD",
-              "min_quantity": 1000
+              "min_quantity": 1000,
+              "intra_packet": false
             },
             {
               "id": "ClockSampler:500ms",
@@ -436,13 +505,25 @@ fn parses_valid_data_capture_lookahead_json() {
               "seconds": 1
             },
             {
-              "id": "MarketUpdateLookahead:mid_5",
-              "type": "MarketUpdateLookahead",
+              "id": "TradeCountLookahead:mid_5_trades",
+              "type": "TradeCountLookahead",
               "signal": "Midpoint:coinbase",
-              "length": 5,
-              "trades": true,
-              "bbo_updates": true,
-              "book_updates": false
+              "instrument": "COINBASE.MONUSD",
+              "length": 5
+            },
+            {
+              "id": "BBOPriceChangeLookahead:mid_5_prices",
+              "type": "BBOPriceChangeLookahead",
+              "signal": "Midpoint:coinbase",
+              "instrument": "COINBASE.MONUSD",
+              "length": 5
+            },
+            {
+              "id": "BBOQuantityChangeLookahead:mid_5_quantities",
+              "type": "BBOQuantityChangeLookahead",
+              "signal": "Midpoint:coinbase",
+              "instrument": "COINBASE.MONUSD",
+              "length": 5
             },
             {
               "id": "VolumeLookahead:mid_1000",
@@ -470,15 +551,15 @@ fn parses_valid_data_capture_lookahead_json() {
 
     let config = DataCaptureConfig::from_json(json).unwrap();
 
-    assert_eq!(config.lookaheads.len(), 4);
+    assert_eq!(config.lookaheads.len(), 6);
     assert_eq!(
-        config.lookaheads[3].lookahead_type.as_deref(),
+        config.lookaheads[5].lookahead_type.as_deref(),
         Some("SignalLookahead")
     );
 }
 
 #[test]
-fn rejects_market_update_lookahead_without_update_type() {
+fn rejects_event_clock_lookahead_without_instrument() {
     let json = r#"
         {
           "samplers": [
@@ -497,13 +578,10 @@ fn rejects_market_update_lookahead_without_update_type() {
           ],
           "lookaheads": [
             {
-              "id": "MarketUpdateLookahead:mid_5",
-              "type": "MarketUpdateLookahead",
+              "id": "TradeCountLookahead:mid_5",
+              "type": "TradeCountLookahead",
               "signal": "Midpoint:coinbase",
-              "length": 5,
-              "trades": false,
-              "bbo_updates": false,
-              "book_updates": false
+              "length": 5
             }
           ],
           "capture_signals": ["Midpoint:coinbase"],
@@ -517,7 +595,7 @@ fn rejects_market_update_lookahead_without_update_type() {
 
     assert_validation_message_contains(
         DataCaptureConfig::from_json(json),
-        "lookaheads[0]: at least one of trades, bbo_updates, or book_updates must be true",
+        "lookaheads[0].instrument: missing string field",
     );
 }
 
@@ -686,7 +764,7 @@ fn rejects_invalid_clock_sampler_interval() {
 }
 
 #[test]
-fn rejects_invalid_trade_sampler_end_of_packet() {
+fn rejects_legacy_trade_sampler_end_of_packet() {
     let json = r#"
         {
           "samplers": [
@@ -704,7 +782,53 @@ fn rejects_invalid_trade_sampler_end_of_packet() {
 
     assert_validation_message_contains(
         DataCaptureConfig::from_json(json),
-        "samplers[0].end_of_packet: must be a boolean",
+        "samplers[0].end_of_packet: use intra_packet",
+    );
+}
+
+#[test]
+fn rejects_invalid_trade_sampler_intra_packet() {
+    let json = r#"
+        {
+          "samplers": [
+            {
+              "type": "TradeSampler",
+              "instrument": "COINBASE.MONUSD",
+              "intra_packet": "true"
+            }
+          ],
+          "signals": [],
+          "capture_signals": [],
+          "feeds": []
+        }
+        "#;
+
+    assert_validation_message_contains(
+        DataCaptureConfig::from_json(json),
+        "samplers[0].intra_packet: must be a boolean",
+    );
+}
+
+#[test]
+fn rejects_invalid_book_sampler_intra_packet() {
+    let json = r#"
+        {
+          "samplers": [
+            {
+              "type": "BookSampler",
+              "instrument": "COINBASE.MONUSD",
+              "intra_packet": "true"
+            }
+          ],
+          "signals": [],
+          "capture_signals": [],
+          "feeds": []
+        }
+        "#;
+
+    assert_validation_message_contains(
+        DataCaptureConfig::from_json(json),
+        "samplers[0].intra_packet: must be a boolean",
     );
 }
 

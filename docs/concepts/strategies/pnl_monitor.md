@@ -8,6 +8,8 @@ gains/losses and the marked value of open base inventory.
 
 Strategy PnL starts at zero when the process launches. The Strategy tracks
 realized quote PnL from fills and marks its current base position to fair value.
+The mark comes from `pnl_valuation` when configured, or from the first Actor
+valuation when `pnl_valuation` is omitted.
 
 If `starting_position` is nonzero, the Strategy records the launch fair value as
 the initial mark for that starting position. This makes PnL equal to zero at
@@ -73,6 +75,11 @@ it to work back toward flat:
 - If short, it may place bids but not asks.
 - If flat, it should generally place no new orders until the operator resets the
   mode or PnL recovers according to the configured policy.
+
+If the PnL valuation is invalid, the Strategy enters `NormalPaused` from
+`Normal` or `ReducePositionPaused` from `ReducePosition`. Paused states cancel
+existing live orders and place no new orders. When the PnL valuation becomes
+valid again, the Strategy returns to the corresponding active state.
 
 `Stopped` means:
 

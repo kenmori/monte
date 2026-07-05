@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,10 +13,13 @@ import unittest
 from urllib.request import urlopen
 
 from algo_trading.capture import build_signal_viewer
+from algo_trading.capture.signal_viewer._html import _viewer_html
 from algo_trading.signals import Constant, Expression, PriceForSize
 
 
 class SignalViewerTests(unittest.TestCase):
+    FIXTURES = Path(__file__).parent / "fixtures"
+
     def test_build_signal_viewer_writes_trace_and_serves_ui(self) -> None:
         with TemporaryDirectory() as root:
             fake_signal_dump = Path(root) / "fake_signal_dump.py"
@@ -36,6 +40,11 @@ class SignalViewerTests(unittest.TestCase):
                     block=False,
                 )
             try:
+                expected_title = (
+                    "Signal viewer: KURU.MONUSDC "
+                    "PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)"
+                )
+                self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
                 price_signal = next(
                     item for item in spec["signals"] if item["type"] == "PriceForSize"
@@ -68,202 +77,16 @@ class SignalViewerTests(unittest.TestCase):
 
                 with urlopen(server.url, timeout=2) as response:
                     html = response.read().decode("utf-8")
-                self.assertIn("Previous update in packet", html)
-                self.assertIn("Next packet", html)
-                self.assertIn("<th>Price</th>", html)
-                self.assertIn("<th class=\"ask\">Ask Qty</th>", html)
-                self.assertNotIn("<th class=\"bid\">Bid</th>", html)
-                self.assertIn("let bookDisplayMeta = new Map()", html)
-                self.assertIn("function decimalPlaces(value)", html)
-                self.assertIn("function inferBookDisplayMeta(frames)", html)
-                self.assertIn("bookDisplayMeta = inferBookDisplayMeta(trace.frames)", html)
-                self.assertIn("return Number(value).toFixed(decimals)", html)
-                self.assertNotIn("minimumFractionDigits: 8", html)
+                _assert_viewer_shell(self, html, expected_title)
+                _assert_order_book_ladder_shell(self, html)
+                self.assertIn("KURU.MONUSDC", html)
+                self.assertIn("PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)", html)
+                self.assertIn("Previous MarketUpdate in packet", html)
+                self.assertIn("Next MarketUpdate in packet", html)
                 self.assertLess(
-                    html.index("id=\"prev-eop\""),
-                    html.index("id=\"prev-update\""),
+                    html.index('id="order-books"'),
+                    html.index('class="everything-pane"'),
                 )
-                self.assertLess(
-                    html.index("id=\"next-eop\""),
-                    html.index("id=\"next-update\""),
-                )
-                self.assertIn(
-                    "packet ${packetOrdinal} of ${lastPacketPosition()}",
-                    html,
-                )
-                self.assertIn(
-                    "update ${updatePosition(frame)} of ${frame.packet_update_count}",
-                    html,
-                )
-                self.assertLess(
-                    html.index("packet ${packetOrdinal} of ${lastPacketPosition()}"),
-                    html.index("update ${updatePosition(frame)} of ${frame.packet_update_count}"),
-                )
-                self.assertIn("packetOrdinalByIndex.set(frame.packet_index, packetOrdinalByIndex.size)", html)
-                self.assertIn("function lastPacketPosition()", html)
-                self.assertIn("return frame.packet_update_index", html)
-                self.assertIn("function frameIndexFromUrl()", html)
-                self.assertIn("\"packet\"", html)
-                self.assertIn("\"update\"", html)
-                self.assertNotIn("packet_index\")", html)
-                self.assertNotIn("update_subindex", html)
-                self.assertIn("function updateUrl(frame)", html)
-                self.assertIn("window.history.replaceState", html)
-                self.assertIn("index = frameIndexFromUrl()", html)
-                self.assertIn("function defaultFrameIndex()", html)
-                self.assertIn("packetPosition(frame) === 0 && frame.kind === \"end_of_packet\"", html)
-                self.assertIn("function movePacket(dir)", html)
-                self.assertIn("function moveUpdateInPacket(dir)", html)
-                self.assertIn("function frameTimestamp(frame)", html)
-                self.assertIn("${frame.timestamp_ns} [${frame.timestamp}]", html)
-                self.assertIn("if (event.key === \"ArrowLeft\") movePacket(-1)", html)
-                self.assertIn("if (event.key === \"ArrowRight\") movePacket(1)", html)
-                self.assertIn("if (event.key === \"ArrowUp\") moveUpdateInPacket(-1)", html)
-                self.assertIn("if (event.key === \"ArrowDown\") moveUpdateInPacket(1)", html)
-                self.assertIn(
-                    "Use left/right arrows to move between packets; up/down arrows move within the current packet.",
-                    html,
-                )
-                self.assertIn("class=\"nav-stack\"", html)
-                self.assertIn("timeline-panel", html)
-                self.assertIn("collapsible-panel", html)
-                self.assertIn("data-panel=\"timeline\"", html)
-                self.assertIn("data-panel=\"signals\"", html)
-                self.assertIn("data-panel=\"update\"", html)
-                self.assertIn("onclick=\"togglePanel('timeline')\"", html)
-                self.assertIn("onclick=\"togglePanel('signals')\"", html)
-                self.assertIn("onclick=\"togglePanel('update')\"", html)
-                self.assertIn("class=\"collapse-toggle\"", html)
-                self.assertIn("pointer-events: none", html)
-                self.assertIn("function togglePanel(panelName)", html)
-                self.assertIn("aria-expanded=\"true\"", html)
-                self.assertIn("id=\"timeline\"", html)
-                self.assertIn(".timeline-panel .content", html)
-                self.assertIn("padding: 6px 0", html)
-                self.assertIn("let timelineView = null", html)
-                self.assertIn("let timelineHoverIndex = null", html)
-                self.assertIn("let timelineResizeTimer = null", html)
-                self.assertIn("let timelineResizeObserver = null", html)
-                self.assertIn("let timelineSvgWidth = 720", html)
-                self.assertIn("const TIMELINE_WIDTH_FALLBACK = 720", html)
-                self.assertIn("const TIMELINE_MIN_WIDTH = 320", html)
-                self.assertIn("const TIMELINE_PAD = { left: 8, right: 8", html)
-                self.assertIn("const TIMELINE_MIN_SPAN = 8", html)
-                self.assertIn("const TIMELINE_ZOOM_IN_FACTOR = 0.9", html)
-                self.assertIn("const TIMELINE_ZOOM_OUT_FACTOR = 1.12", html)
-                self.assertIn("const TIMELINE_BID_COLOR = \"#2563eb\"", html)
-                self.assertIn("const TIMELINE_ASK_COLOR = \"#b42318\"", html)
-                self.assertIn("const TIMELINE_VALUATION_COLOR = \"#0f766e\"", html)
-                self.assertIn("function buildTimelineModel()", html)
-                self.assertIn("function measureTimelineWidth()", html)
-                self.assertIn("timelineSvgWidth = measureTimelineWidth()", html)
-                self.assertIn("viewBox=\"0 0 ${timelineSvgWidth} ${TIMELINE_HEIGHT}\"", html)
-                self.assertIn("function timelineVisibleValueRange()", html)
-                self.assertIn("function timelinePriceDecimals()", html)
-                self.assertIn("function timelineYTickStep(range)", html)
-                self.assertIn("function timelineYTicks(range)", html)
-                self.assertIn("function formatTimelineYTick(value)", html)
-                self.assertIn("function timelineYGrid(range)", html)
-                self.assertIn("timelineYTicks(range).map(value", html)
-                self.assertIn("value.toFixed(timelinePriceDecimals())", html)
-                self.assertIn("stroke=\"#c7d0df\"", html)
-                self.assertIn("stroke-width=\"1.1\"", html)
-                self.assertIn("stroke-dasharray=\"3 4\"", html)
-                self.assertIn("stroke=\"#aeb7c5\"", html)
-                self.assertIn("text-anchor=\"start\"", html)
-                self.assertIn("paint-order=\"stroke\"", html)
-                self.assertNotIn("function timelineXGridPath()", html)
-                self.assertNotIn("stroke=\"#f6f7fa\"", html)
-                self.assertIn("pieces.push(`H${x}V${y}`)", html)
-                self.assertIn("function timelineValuationLabel(sample, sampleIndex, range)", html)
-                self.assertNotIn("<rect x=\"${labelX.toFixed(2)}\"", html)
-                self.assertIn("const labelIndex = targetSample ? targetIndex : selectedIndex", html)
-                self.assertIn("const labelSample = targetSample || selectedSample", html)
-                self.assertIn("function timelineZoomIndicator()", html)
-                self.assertIn("function readableTimelineTimestamp(sample)", html)
-                self.assertIn("function timelineHover(event)", html)
-                self.assertIn("function timelineHoverLeave()", html)
-                self.assertIn("function renderTimeline(frame)", html)
-                self.assertIn("function timelineClick(event)", html)
-                self.assertIn("function timelineWheel(event)", html)
-                self.assertIn("function setupTimelineWheel()", html)
-                self.assertIn("addEventListener(\"wheel\", timelineWheel, { passive: false })", html)
-                self.assertIn(
-                    "event.deltaY > 0 ? TIMELINE_ZOOM_OUT_FACTOR : TIMELINE_ZOOM_IN_FACTOR",
-                    html,
-                )
-                self.assertIn("function setupTimelineResize()", html)
-                self.assertIn("function scheduleTimelineResizeRender()", html)
-                self.assertIn("window.addEventListener(\"resize\"", html)
-                self.assertIn("new ResizeObserver(scheduleTimelineResizeRender)", html)
-                self.assertIn("timelineResizeObserver.observe(target)", html)
-                self.assertIn("timelineResizeTimer = window.setTimeout", html)
-                self.assertIn("onclick=\"timelineClick(event)\"", html)
-                self.assertIn("onmousemove=\"timelineHover(event)\"", html)
-                self.assertIn("onmouseleave=\"timelineHoverLeave()\"", html)
-                self.assertIn("target packet", html)
-                self.assertIn("target packet ${sample.packetOrdinal} | valuation", html)
-                self.assertNotIn("packet ${selectedSample.packetOrdinal} | bid", html)
-                self.assertIn("timelineModel = buildTimelineModel()", html)
-                self.assertIn("timelineView = timelineModel?.samples?.length ? fullTimelineView", html)
-                self.assertIn("setupTimelineResize()", html)
-                self.assertIn("Best bid", html)
-                self.assertIn("Best ask", html)
-                self.assertIn("Valuation", html)
-                self.assertIn("order-book-panel", html)
-                self.assertIn("id=\"order-books\"", html)
-                self.assertIn("order-book-panel updating", html)
-                self.assertIn("grid-template-columns: max-content minmax(360px, 1fr)", html)
-                self.assertIn("grid-auto-flow: column", html)
-                self.assertIn("grid-auto-columns: max-content", html)
-                self.assertIn("overflow-x: auto", html)
-                self.assertIn("aligned-books", html)
-                self.assertIn("shared-scroll-follower", html)
-                self.assertIn("const ALIGNED_BOOK_MIDPOINT_TOLERANCE = 0.05", html)
-                self.assertIn("width: calc(var(--book-panel-width, 40ch) + 46px)", html)
-                self.assertNotIn(".order-books {\n  display: flex", html)
-                self.assertNotIn("<span>Order Book</span>", html)
-                self.assertIn("book-col-qty", html)
-                self.assertIn("bookPanelStyle(meta)", html)
-                self.assertIn("border-collapse: separate", html)
-                self.assertIn("height: var(--book-header-height)", html)
-                self.assertIn("z-index: 4", html)
-                self.assertIn("update-value", html)
-                self.assertNotIn("meta-grid", html)
-                self.assertIn("id=\"hide-empty-levels\"", html)
-                self.assertIn("Hide empty levels", html)
-                self.assertIn("let hideEmptyLevels = false", html)
-                self.assertIn("book-scroll", html)
-                self.assertIn("padding: 0 10px 10px", html)
-                self.assertIn("--book-visible-levels: 30", html)
-                self.assertIn("height: var(--book-viewport-height)", html)
-                self.assertIn("function frameUpdatedInstruments(frame)", html)
-                self.assertIn("packet_instruments", html)
-                self.assertIn("function priceCellClass(bidQuantity, askQuantity", html)
-                self.assertIn("function bookRow(bidQuantity, price, askQuantity, meta", html)
-                self.assertIn("cell(bidQuantity, \"bid\", meta.quantityDecimals)", html)
-                self.assertIn("cell(askQuantity, \"ask\", meta.quantityDecimals)", html)
-                self.assertIn("const DENSE_LEVEL_LIMIT = 50", html)
-                self.assertIn("function renderDenseBook(book, meta, layout = null)", html)
-                self.assertIn("function denseBookWindow", html)
-                self.assertIn("function alignedBookLayout(books)", html)
-                self.assertIn("function closeBookMidpoints(midpoints)", html)
-                self.assertIn("function setupSharedBookScroll(aligned)", html)
-                self.assertIn("function centerAlignedBooks(layout)", html)
-                self.assertIn("function centerBookAtMidpoint(book, panel)", html)
-                self.assertIn("function scrollBookToTop()", html)
-                self.assertIn("scroll.scrollTop = 0", html)
-                self.assertIn("signalPalette", html)
-                self.assertIn("function renderSignalMarkers(frame, panel)", html)
-                self.assertIn("function topLevelSignals()", html)
-                self.assertIn("function signalTree()", html)
-                self.assertIn("function renderSignalNode(", html)
-                self.assertIn(".signal-node.top-level", html)
-                self.assertIn("signal-label", html)
-                self.assertIn("signal-role", html)
-                self.assertIn("node.role ? `<span class=\"signal-role\">", html)
-                self.assertIn("node.label || info.readable_label || info.label || info.id", html)
-                self.assertIn("signal-marker", html)
                 self.assertNotIn("signal-marker-label", html)
 
                 with urlopen(f"{server.url}trace.json", timeout=2) as response:
@@ -282,6 +105,413 @@ class SignalViewerTests(unittest.TestCase):
                     [{"id": signal.id, "label": signal.readable_str(), "children": []}],
                 )
                 self.assertIn(server.url, stdout.getvalue())
+            finally:
+                server.shutdown()
+
+    def test_order_book_ladder_marks_two_sided_levels_without_hiding_price(self) -> None:
+        result = _run_order_book_js(
+            """
+            function frameBooks(frame) { return frame.books || []; }
+            const book = {
+              instrument: "BYBIT.MONUSDT",
+              bids: [
+                { price: 0.0202, quantity: 12780.0 },
+                { price: 0.02018, quantity: 41867.0 },
+              ],
+              asks: [
+                { price: 0.0202, quantity: 309420.4 },
+                { price: 0.02022, quantity: 310555.3 },
+              ],
+              best_bid: { price: 0.0202, quantity: 12780.0 },
+              best_ask: { price: 0.0202, quantity: 309420.4 },
+            };
+            bookDisplayMeta = inferBookDisplayMeta([{ books: [book] }]);
+            const meta = bookMeta(book);
+            const rows = renderDenseBook(book, meta, null, null);
+            this.__result = {
+              rows,
+              twoSided: rows.find(row => row.includes("book-both-sided")),
+            };
+            """
+        )
+
+        two_sided = result["twoSided"]
+        self.assertIsInstance(two_sided, str)
+        self.assertIn('class="book-bid-start book-both-sided"', two_sided)
+        self.assertIn('class="book-both-price">0.02020</td>', two_sided)
+        self.assertIn(
+            'title="Bid and ask both have quantity at 0.02020; '
+            'bid 12780; ask 309420.4"',
+            two_sided,
+        )
+        self.assertIn('class="ask book-both-quantity quantity"', two_sided)
+        self.assertNotIn("B/A", two_sided)
+
+    def test_order_book_ladder_aligns_quantities_to_decimal_point(self) -> None:
+        result = _run_order_book_js(
+            """
+            function frameBooks(frame) { return frame.books || []; }
+            const book = {
+              instrument: "BYBIT.MONUSDT",
+              bids: [
+                { price: 1.0, quantity: 26666 },
+                { price: 0.9, quantity: 1276.216036 },
+              ],
+              asks: [],
+              best_bid: { price: 1.0, quantity: 26666 },
+              best_ask: null,
+            };
+            bookDisplayMeta = inferBookDisplayMeta([{ books: [book] }]);
+            const meta = bookMeta(book);
+            this.__result = {
+              style: bookPanelStyle(meta),
+              whole: quantityCell(26666, "bid", meta),
+              decimal: quantityCell(1276.216036, "bid", meta),
+            };
+            """
+        )
+
+        self.assertIn("--book-qty-int-width:5ch", result["style"])
+        self.assertIn("--book-qty-dot-width:1ch", result["style"])
+        self.assertIn("--book-qty-frac-width:6ch", result["style"])
+        self.assertIn('<span class="quantity-int">26666</span>', result["whole"])
+        self.assertIn('<span class="quantity-dot empty">.</span>', result["whole"])
+        self.assertIn('<span class="quantity-int">1276</span>', result["decimal"])
+        self.assertIn('<span class="quantity-frac">216036</span>', result["decimal"])
+
+    def test_simulation_event_metadata_shows_order_details_without_actor_id(self) -> None:
+        result = _run_viewer_js(
+            """
+            trace = {
+              simulation_actions: [
+                {
+                  timestamp_ns: 10,
+                  record_index: 0,
+                  action_type: "submit",
+                  actor_id: "Quoter:abc",
+                  client_order_id: "42",
+                  instrument: "KURU.MONUSDC",
+                  price: 1.23,
+                  fair_value: 1.25,
+                },
+              ],
+              simulation_fills: [],
+            };
+            this.__result = {
+              action: actionMetaText(trace.simulation_actions[0]),
+              fill: fillMetaText({
+                timestamp_ns: 11,
+                client_order_id: "42",
+                instrument: "KURU.MONUSDC",
+                price: 1.24,
+                fill_edge_bps: 3.4,
+              }),
+            };
+            """
+        )
+
+        self.assertEqual(result["action"], "42 | fv 1.25")
+        self.assertNotIn("Quoter:abc", result["action"])
+        self.assertEqual(result["fill"], "42 | order @ 1.23 | edge 3.4 bps")
+
+    def test_simulation_response_events_and_pending_order_states(self) -> None:
+        result = _run_viewer_js(
+            """
+            trace = {
+              simulation_actions: [
+                {
+                  timestamp_ns: 100,
+                  packet_index: 0,
+                  action_type: "submit",
+                  client_order_id: "1",
+                  instrument: "KURU.MONUSDC",
+                  side: "buy",
+                  price: 1.23,
+                  quantity: 10,
+                  time_in_force: "gtc",
+                },
+                {
+                  timestamp_ns: 120,
+                  packet_index: 2,
+                  action_type: "cancel",
+                  client_order_id: "1",
+                  instrument: "KURU.MONUSDC",
+                  side: "buy",
+                  price: 1.23,
+                  quantity: 10,
+                },
+                {
+                  timestamp_ns: 101,
+                  packet_index: 0,
+                  action_type: "submit",
+                  client_order_id: "3",
+                  instrument: "KURU.MONUSDC",
+                  side: "sell",
+                  price: 1.24,
+                  quantity: 5,
+                  time_in_force: "gtc",
+                },
+                {
+                  timestamp_ns: 130,
+                  packet_index: 2,
+                  action_type: "submit",
+                  client_order_id: "2",
+                  instrument: "KURU.MONUSDC",
+                  side: "sell",
+                  price: 1.25,
+                  quantity: 7,
+                  time_in_force: "gtc",
+                },
+                {
+                  timestamp_ns: 135,
+                  packet_index: 2,
+                  action_type: "cancel",
+                  client_order_id: "2",
+                  instrument: "KURU.MONUSDC",
+                  side: "sell",
+                  price: 1.25,
+                  quantity: 7,
+                },
+              ],
+              simulation_responses: [
+                {
+                  timestamp_ns: 115,
+                  packet_index: 1,
+                  response_type: "accepted",
+                  client_order_id: "1",
+                  instrument: "KURU.MONUSDC",
+                  side: "buy",
+                  price: 1.23,
+                  quantity: 10,
+                  remaining_quantity: 10,
+                },
+                {
+                  timestamp_ns: 116,
+                  packet_index: 1,
+                  response_type: "accepted",
+                  client_order_id: "3",
+                  instrument: "KURU.MONUSDC",
+                  side: "sell",
+                  price: 1.24,
+                  quantity: 5,
+                  remaining_quantity: 5,
+                },
+                {
+                  timestamp_ns: 140,
+                  packet_index: 3,
+                  response_type: "cancel_accepted",
+                  client_order_id: "1",
+                  instrument: "KURU.MONUSDC",
+                  side: "buy",
+                  price: 1.23,
+                  quantity: 10,
+                  remaining_quantity: 0,
+                },
+              ],
+              simulation_fills: [
+                {
+                  timestamp_ns: 117,
+                  packet_index: 1,
+                  client_order_id: "3",
+                  instrument: "KURU.MONUSDC",
+                  side: "sell",
+                  price: 1.24,
+                  quantity: 5,
+                  remaining_quantity: 0,
+                },
+              ],
+            };
+            const pendingSubmit = orderCellEntryFromOrder(
+              simulationOrderState({ timestamp_ns: 110, packet_index: 0 }).activeOrders[0]
+            );
+            const ackedThisPacket = orderCellEntryFromOrder(
+              simulationOrderState({ timestamp_ns: 110, packet_index: 1 }).activeOrders[0]
+            );
+            const pendingCancelOrders = simulationOrderState({ timestamp_ns: 136, packet_index: 2 }).activeOrders;
+            const pendingCancelAcked = orderCellEntryFromOrder(
+              pendingCancelOrders.find(order => order.client_order_id === "1")
+            );
+            const pendingCancelUnacked = orderCellEntryFromOrder(
+              pendingCancelOrders.find(order => order.client_order_id === "2")
+            );
+            const fillEntries = Array.from(
+              bookOrderCellsByPrice({ timestamp_ns: 110, packet_index: 1 }, "KURU.MONUSDC").values()
+            ).flat();
+            const fillHtml = fillEntries.map(renderBookOrderEntry).join("");
+            const afterCancelAckIds = simulationOrderState({ timestamp_ns: 136, packet_index: 3 })
+              .activeOrders.map(order => order.client_order_id);
+            this.__result = {
+              ackRow: renderResponseRow(trace.simulation_responses[0]),
+              cancelAckRow: renderResponseRow(
+                trace.simulation_responses.find(response => response.response_type === "cancel_accepted")
+              ),
+              pendingSubmit,
+              pendingSubmitHtml: renderBookOrderEntry(pendingSubmit),
+              ackedThisPacket,
+              ackedThisPacketHtml: renderBookOrderEntry(ackedThisPacket),
+              pendingCancelAcked,
+              pendingCancelAckedHtml: renderBookOrderEntry(pendingCancelAcked),
+              pendingCancelUnacked,
+              pendingCancelUnackedHtml: renderBookOrderEntry(pendingCancelUnacked),
+              fillHtml,
+              afterCancelAckIds,
+            };
+            """
+        )
+
+        self.assertIn(">Ack<", result["ackRow"])
+        self.assertIn(">Cancel Ack<", result["cancelAckRow"])
+        self.assertFalse(result["pendingSubmit"]["acknowledged"])
+        self.assertFalse(result["pendingSubmit"]["pendingCancel"])
+        self.assertIn("pending-submit", result["pendingSubmitHtml"])
+        self.assertNotIn("order-cancel-box", result["pendingSubmitHtml"])
+        self.assertTrue(result["ackedThisPacket"]["acknowledged"])
+        self.assertFalse(result["ackedThisPacket"]["pendingCancel"])
+        self.assertNotIn("pending-submit", result["ackedThisPacketHtml"])
+        self.assertTrue(result["pendingCancelAcked"]["acknowledged"])
+        self.assertTrue(result["pendingCancelAcked"]["pendingCancel"])
+        self.assertIn("pending-cancel", result["pendingCancelAckedHtml"])
+        self.assertIn('class="order-cancel-box">C</span>', result["pendingCancelAckedHtml"])
+        self.assertFalse(result["pendingCancelUnacked"]["acknowledged"])
+        self.assertTrue(result["pendingCancelUnacked"]["pendingCancel"])
+        self.assertIn("pending-submit", result["pendingCancelUnackedHtml"])
+        self.assertIn("pending-cancel", result["pendingCancelUnackedHtml"])
+        self.assertIn('class="order-cancel-box">C</span>', result["pendingCancelUnackedHtml"])
+        self.assertIn("order-fill-box", result["fillHtml"])
+        self.assertIn("F 5", result["fillHtml"])
+        self.assertNotIn("1", result["afterCancelAckIds"])
+
+    def test_build_signal_viewer_loads_simulation_actions_from_fixture(self) -> None:
+        with TemporaryDirectory() as root:
+            fake_signal_dump = Path(root) / "fake_signal_dump.py"
+            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
+            fake_signal_dump.chmod(0o755)
+
+            actions_csv = (
+                self.FIXTURES
+                / "simulations/kuru_coinbase_2026-06-29_010000_011457/actions.csv"
+            )
+            signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
+            server = build_signal_viewer(
+                "KURU.MONUSDC",
+                [signal],
+                "2026-06-29 01:00:00Z",
+                "2026-06-29 01:01:00Z",
+                binary_path=[sys.executable, fake_signal_dump],
+                book_depth=2,
+                actions_csv=actions_csv,
+                open_browser=False,
+                block=False,
+            )
+            try:
+                trace = json.loads(server.trace_path.read_text())
+                self.assertEqual(trace["simulation_actions_source"], str(actions_csv))
+                self.assertEqual(
+                    trace["simulation_responses_source"],
+                    str(actions_csv.with_name("responses.csv")),
+                )
+                self.assertEqual(
+                    trace["simulation_fills_source"],
+                    str(actions_csv.with_name("responses.csv")),
+                )
+                actions = trace["simulation_actions"]
+                responses = trace["simulation_responses"]
+                fills = trace["simulation_fills"]
+                self.assertEqual(len(actions), 401)
+                self.assertEqual(len(responses), 397)
+                self.assertEqual(len(fills), 32)
+
+                first = actions[0]
+                self.assertEqual(first["timestamp_ns"], 1782694800678981011)
+                self.assertEqual(first["timestamp"], "2026-06-29T01:00:00.678981011Z")
+                self.assertEqual(first["strategy_id"], "Strategy:default")
+                self.assertEqual(first["actor_type"], "Quoter")
+                self.assertEqual(first["action_type"], "submit")
+                self.assertEqual(first["instrument"], "KURU.MONUSDC")
+                self.assertEqual(first["side"], "buy")
+                self.assertAlmostEqual(first["price"], 0.018754)
+                self.assertEqual(first["quantity"], 1000.0)
+                self.assertTrue(first["fair_value_is_valid"])
+                self.assertAlmostEqual(first["fair_value"], 0.018755)
+                self.assertEqual(first["frame_index"], 1)
+                self.assertEqual(first["packet_index"], 0)
+
+                cancel = next(
+                    action for action in actions if action["action_type"] == "cancel"
+                )
+                self.assertEqual(cancel["side"], "buy")
+                self.assertAlmostEqual(cancel["price"], 0.018754)
+                self.assertEqual(cancel["quantity"], 1000.0)
+                self.assertEqual(cancel["frame_index"], 1)
+                self.assertEqual(cancel["packet_index"], 0)
+
+                first_response = responses[0]
+                self.assertEqual(first_response["timestamp_ns"], 1782694801078981011)
+                self.assertEqual(first_response["response_type"], "accepted")
+                self.assertEqual(first_response["client_order_id"], "1")
+                self.assertEqual(first_response["side"], "buy")
+                self.assertAlmostEqual(first_response["price"], 0.018754)
+                self.assertEqual(first_response["quantity"], 1000.0)
+                self.assertEqual(first_response["remaining_quantity"], 1000.0)
+                self.assertEqual(first_response["frame_index"], 1)
+                self.assertEqual(first_response["packet_index"], 0)
+
+                cancel_ack = next(
+                    response
+                    for response in responses
+                    if response["response_type"] == "cancel_accepted"
+                )
+                self.assertEqual(cancel_ack["client_order_id"], "1")
+                self.assertAlmostEqual(cancel_ack["price"], 0.018754)
+                self.assertEqual(cancel_ack["quantity"], 1000.0)
+
+                first_fill = fills[0]
+                self.assertEqual(first_fill["timestamp_ns"], 1782694801078981011)
+                self.assertEqual(first_fill["transaction_hash"], "sim-fill-1")
+                self.assertEqual(first_fill["client_order_id"], "2")
+                self.assertEqual(first_fill["side"], "sell")
+                self.assertAlmostEqual(first_fill["price"], 0.018766)
+                self.assertEqual(first_fill["quantity"], 1000.0)
+                self.assertEqual(first_fill["remaining_quantity"], 0.0)
+                self.assertEqual(first_fill["frame_index"], 1)
+                self.assertEqual(first_fill["packet_index"], 0)
+
+                with urlopen(server.url, timeout=2) as response:
+                    html = response.read().decode("utf-8")
+                _assert_viewer_shell(
+                    self,
+                    html,
+                    "Signal viewer: KURU.MONUSDC "
+                    "PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)",
+                )
+                _assert_order_book_ladder_shell(self, html)
+                self.assertIn("Simulation Events", html)
+                self.assertIn('data-panel="actions"', html)
+                self.assertIn("onclick=\"togglePanel('actions')\"", html)
+                self.assertIn('data-strategy-position hidden title="Current strategy position"', html)
+                self.assertIn("order-size-box", html)
+                self.assertIn("order-fill-box", html)
+                self.assertIn("order-cancel-box", html)
+                self.assertIn("Cancel Ack", html)
+                self.assertIn("No simulation events for this packet", html)
+                self.assertIn("strategy_position_after_fill", html)
+                self.assertNotIn("Orders/cancels</span>", html)
+                self.assertNotIn("Fills</span>", html)
+
+                with urlopen(f"{server.url}trace.json", timeout=2) as response:
+                    served_trace = json.loads(response.read())
+                self.assertEqual(
+                    served_trace["simulation_actions"][0]["client_order_id"],
+                    "1",
+                )
+                self.assertEqual(
+                    served_trace["simulation_responses"][0]["response_type"],
+                    "accepted",
+                )
+                self.assertEqual(
+                    served_trace["simulation_fills"][0]["transaction_hash"],
+                    "sim-fill-1",
+                )
             finally:
                 server.shutdown()
 
@@ -469,6 +699,107 @@ class SignalViewerTests(unittest.TestCase):
                 )
             finally:
                 server.shutdown()
+
+
+def _assert_viewer_shell(
+    case: unittest.TestCase,
+    html: str,
+    expected_title: str,
+) -> None:
+    case.assertIn(f"<title>{expected_title}</title>", html)
+    case.assertIn('aria-label="Packet navigation"', html)
+    case.assertIn('id="prev-eop"', html)
+    case.assertIn('id="prev-update"', html)
+    case.assertIn('id="next-eop"', html)
+    case.assertIn('id="next-update"', html)
+    case.assertIn('id="dark-mode-toggle"', html)
+    case.assertIn('class="frame-timestamp" id="frame-title"', html)
+    case.assertIn('class="page-footer"', html)
+    case.assertIn(
+        "Use left/right arrows to move between packets; "
+        "up/down arrows move within the current packet.",
+        html,
+    )
+    case.assertIn('data-panel="timeline"', html)
+    case.assertIn('data-panel="update"', html)
+    case.assertIn('data-panel="signals"', html)
+
+
+def _assert_order_book_ladder_shell(case: unittest.TestCase, html: str) -> None:
+    case.assertIn('id="hide-empty-levels"', html)
+    case.assertIn("Hide empty levels", html)
+    case.assertIn('id="order-books"', html)
+    case.assertIn("order-book-panel", html)
+    case.assertIn("<th>Qty</th>", html)
+    case.assertIn("<th>Price</th>", html)
+    case.assertIn("book-both-price", html)
+    case.assertIn("book-both-quantity", html)
+    case.assertNotIn('<th class="ask">Ask Qty</th>', html)
+    case.assertNotIn('<th class="bid">Bid</th>', html)
+
+
+def _run_order_book_js(script: str) -> dict[str, object]:
+    node = shutil.which("node")
+    if node is None:
+        raise unittest.SkipTest("node is required for signal viewer JS tests")
+
+    asset_path = (
+        Path(__file__).resolve().parents[1]
+        / "src/algo_trading/capture/signal_viewer/assets/order_book.js"
+    )
+    wrapper = f"""
+const fs = require("fs");
+const vm = require("vm");
+const context = {{
+  console,
+  orderBookCell: () => "",
+}};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(asset_path))}, "utf8"), context);
+vm.runInContext({json.dumps(script)}, context);
+console.log(JSON.stringify(context.__result));
+"""
+    result = subprocess.run(
+        [node, "-e", wrapper],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def _run_viewer_js(script: str) -> dict[str, object]:
+    node = shutil.which("node")
+    if node is None:
+        raise unittest.SkipTest("node is required for signal viewer JS tests")
+
+    viewer_script = (
+        _viewer_html("Signal viewer: test")
+        .split("<script>\n", 1)[1]
+        .rsplit("\n</script>", 1)[0]
+        .split("\nboot().catch(error => {", 1)[0]
+    )
+    with TemporaryDirectory() as root:
+        script_path = Path(root) / "viewer.js"
+        script_path.write_text(viewer_script, encoding="utf-8")
+        wrapper = f"""
+const fs = require("fs");
+const vm = require("vm");
+const context = {{
+  console,
+}};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(script_path))}, "utf8"), context);
+vm.runInContext({json.dumps(script)}, context);
+console.log(JSON.stringify(context.__result));
+"""
+        result = subprocess.run(
+            [node, "-e", wrapper],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+    return json.loads(result.stdout)
 
 
 _FAKE_SIGNAL_DUMP = """\

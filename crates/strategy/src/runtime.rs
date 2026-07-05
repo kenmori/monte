@@ -1,6 +1,9 @@
-use crate::{DrawdownParams, StrategyBuildError, StrategyState};
+use crate::{
+    DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS, DrawdownParams, StrategyBuildError, StrategyState,
+};
 use algo_mm_actors::{
-    Actor, ActorContext, ActorOrderEvent, OrderIntent, RestingOrder, StrategyMode,
+    Actor, ActorContext, ActorOrderEvent, ActorOrderStatus, OrderIntent, QuoterPriceChangeMode,
+    RestingOrder, StrategyMode,
 };
 use algo_mm_config::{ActorConfig, PnlMonitorParams, StrategyConfig};
 use algo_mm_core::{
@@ -57,6 +60,7 @@ pub struct StrategyRuntime {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeBuildOptions {
     pub strategy_id: StrategyId,
+    pub prod_strategy_id: u64,
     pub default_tick_size: f64,
     pub tick_sizes: BTreeMap<InstrumentId, f64>,
     pub pnl_valuation: Option<SignalId>,
@@ -66,6 +70,7 @@ impl RuntimeBuildOptions {
     pub fn new(default_tick_size: f64) -> Self {
         Self {
             strategy_id: StrategyId::from("Strategy:default"),
+            prod_strategy_id: 0,
             default_tick_size,
             tick_sizes: BTreeMap::new(),
             pnl_valuation: None,
@@ -74,6 +79,11 @@ impl RuntimeBuildOptions {
 
     pub fn with_strategy_id(mut self, strategy_id: impl Into<StrategyId>) -> Self {
         self.strategy_id = strategy_id.into();
+        self
+    }
+
+    pub fn with_prod_strategy_id(mut self, prod_strategy_id: u64) -> Self {
+        self.prod_strategy_id = prod_strategy_id;
         self
     }
 
@@ -360,7 +370,10 @@ impl StrategyRuntime {
                 let Some(intent) = self.gate_intent(intent) else {
                     continue;
                 };
-                if let Some(intent) = self.gate_short_capacity(intent, projected_sell_quantity) {
+                project_cancelled_sell_quantity(&intent, slot, projected_sell_quantity);
+                if let Some(intent) =
+                    self.gate_short_capacity(intent, slot, projected_sell_quantity)
+                {
                     intents.push(intent);
                 }
             }
@@ -384,12 +397,18 @@ impl StrategyRuntime {
     pub fn gate_intent(&self, intent: OrderIntent) -> Option<OrderIntent> {
         match self.state.mode {
             StrategyMode::Normal => Some(intent),
-            StrategyMode::Stopped => match intent {
+            StrategyMode::NormalPaused
+            | StrategyMode::ReducePositionPaused
+            | StrategyMode::Stopped => match intent {
                 OrderIntent::Cancel { .. } | OrderIntent::CancelAllForActor { .. } => Some(intent),
-                OrderIntent::SubmitLimit { .. } | OrderIntent::SubmitIoc { .. } => None,
+                OrderIntent::SubmitLimit { .. }
+                | OrderIntent::SubmitIoc { .. }
+                | OrderIntent::ModifyLimit { .. } => None,
             },
             StrategyMode::ReducePosition => match intent {
-                OrderIntent::SubmitLimit { side, .. } | OrderIntent::SubmitIoc { side, .. } => {
+                OrderIntent::SubmitLimit { side, .. }
+                | OrderIntent::SubmitIoc { side, .. }
+                | OrderIntent::ModifyLimit { side, .. } => {
                     if side_reduces_position(side, self.state.position()) {
                         Some(intent)
                     } else {
@@ -404,6 +423,7 @@ impl StrategyRuntime {
     fn gate_short_capacity(
         &self,
         intent: OrderIntent,
+        slot: &ActorSlot,
         projected_sell_quantity: &mut f64,
     ) -> Option<OrderIntent> {
         let Some(max_short_position) = self.state.max_short_position else {
@@ -421,6 +441,14 @@ impl StrategyRuntime {
                 quantity,
                 ..
             } => *quantity,
+            OrderIntent::ModifyLimit {
+                side: Side::Sell,
+                quantity,
+                ..
+            } => {
+                let existing = preferred_resting_quantity(slot, Side::Sell).unwrap_or(0.0);
+                (*quantity - existing).max(0.0)
+            }
             _ => return Some(intent),
         };
 
@@ -434,10 +462,60 @@ impl StrategyRuntime {
     }
 }
 
+fn project_cancelled_sell_quantity(
+    intent: &OrderIntent,
+    slot: &ActorSlot,
+    projected_sell_quantity: &mut f64,
+) {
+    let cancelled_quantity = match intent {
+        OrderIntent::Cancel {
+            side: Side::Sell, ..
+        } => preferred_resting_quantity(slot, Side::Sell).unwrap_or(0.0),
+        OrderIntent::CancelAllForActor { .. } => slot
+            .resting_orders
+            .iter()
+            .filter(|order| {
+                order.side == Side::Sell && order.status != ActorOrderStatus::PendingCancel
+            })
+            .map(|order| order.quantity)
+            .sum(),
+        _ => 0.0,
+    };
+
+    *projected_sell_quantity = (*projected_sell_quantity - cancelled_quantity).max(0.0);
+}
+
+fn preferred_resting_quantity(slot: &ActorSlot, side: Side) -> Option<f64> {
+    slot.resting_orders
+        .iter()
+        .filter(|order| order.side == side)
+        .min_by_key(|order| resting_order_priority(order.status))
+        .map(|order| order.quantity)
+}
+
+fn resting_order_priority(status: ActorOrderStatus) -> u8 {
+    match status {
+        ActorOrderStatus::PendingSubmit
+        | ActorOrderStatus::PendingModify
+        | ActorOrderStatus::Live
+        | ActorOrderStatus::PartiallyFilled => 0,
+        ActorOrderStatus::PendingCancel => 1,
+        ActorOrderStatus::Filled
+        | ActorOrderStatus::Canceled
+        | ActorOrderStatus::Rejected
+        | ActorOrderStatus::Expired => 2,
+    }
+}
+
 fn drawdown_params_from_config(config: &PnlMonitorParams) -> DrawdownParams {
     DrawdownParams::new(
         config.drawdown_reduce.unwrap_or(0.0),
         config.drawdown_shutdown.unwrap_or(0.0),
+    )
+    .with_pnl_valuation_resume_delay_seconds(
+        config
+            .pnl_valuation_resume_delay_seconds
+            .unwrap_or(DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS),
     )
 }
 
@@ -459,10 +537,14 @@ fn build_actor_slot(
     let tick_size = options.tick_size_for(&instrument)?;
 
     let actor: Box<dyn Actor> = match actor_type.as_str() {
-        "Quoter" => Box::new(algo_mm_actors::Quoter::new(
-            params,
-            required_numeric_param(&config.params, &actor_owner(config, index), "prop_maintain")?,
-        )),
+        "Quoter" => {
+            let owner = actor_owner(config, index);
+            Box::new(algo_mm_actors::Quoter::with_price_change_mode(
+                params,
+                required_numeric_param(&config.params, &owner, "prop_maintain")?,
+                optional_quoter_price_change_mode(&config.params, &owner)?,
+            ))
+        }
         "Aggressor" => Box::new(algo_mm_actors::Aggressor::new(params)),
         _ => {
             return Err(StrategyBuildError::UnknownActorType { owner, actor_type });
@@ -566,6 +648,33 @@ fn required_numeric_param(
     }
 
     Ok(value)
+}
+
+fn optional_quoter_price_change_mode(
+    params: &Map<String, Value>,
+    owner: &str,
+) -> Result<QuoterPriceChangeMode, StrategyBuildError> {
+    let Some(value) = params.get("price_change_mode") else {
+        return Ok(QuoterPriceChangeMode::CancelAndSubmit);
+    };
+    let Some(value) = value.as_str() else {
+        return Err(StrategyBuildError::InvalidField {
+            owner: owner.to_owned(),
+            field: "price_change_mode",
+            message: "must be a string".to_owned(),
+        });
+    };
+
+    match value {
+        "cancel_then_submit" => Ok(QuoterPriceChangeMode::CancelThenSubmit),
+        "cancel_and_submit" => Ok(QuoterPriceChangeMode::CancelAndSubmit),
+        "modify" => Ok(QuoterPriceChangeMode::Modify),
+        _ => Err(StrategyBuildError::InvalidField {
+            owner: owner.to_owned(),
+            field: "price_change_mode",
+            message: "must be one of cancel_then_submit, cancel_and_submit, modify".to_owned(),
+        }),
+    }
 }
 
 fn side_reduces_position(side: Side, position: f64) -> bool {

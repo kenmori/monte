@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
 import posixpath
 from pathlib import Path
+import shutil
 import shlex
 import subprocess
+import tarfile
 import tempfile
 import time
 from typing import Any, Sequence
@@ -25,6 +28,7 @@ from algo_trading.market_data.sync import (
     FetchPlan,
     ObjectStore,
 )
+from algo_trading.strategy import SimulationResult, StrategySimulation
 
 JsonObject = dict[str, Any]
 
@@ -181,6 +185,7 @@ class RemoteHistoricalResearchConfig:
     remote_rclone_config_path: str | Path = "/etc/algo-mm/rclone.conf"
     remote_output_root: str | Path = "/data/historical_outputs"
     signal_dump_command: str = "target/release/signal_dump"
+    simulation_command: str = "target/release/strategy_simulation_replay"
     python_bin: str = "python3"
 
     @classmethod
@@ -223,7 +228,7 @@ class RemoteHistoricalResearchConfig:
 
 
 class RemoteHistoricalResearchClient:
-    """Run captures on a remote historical host and copy the CSV back locally."""
+    """Run historical jobs on a remote host and copy the outputs back locally."""
 
     def __init__(self, config: RemoteHistoricalResearchConfig) -> None:
         self.config = config
@@ -316,6 +321,222 @@ class RemoteHistoricalResearchClient:
             stderr="",
         )
 
+    def capture_data_sharded(
+        self,
+        spec: DataCaptureSpec | JsonObject,
+        *,
+        output_path: str | Path | None = None,
+        shard_duration_seconds: int | float,
+        lookahead_padding_seconds: int | float = 0,
+        init_lookback_seconds: int | float = 0,
+        channel: str = DEFAULT_CHANNEL,
+        prefetch: bool = True,
+        refresh_manifest: bool = True,
+        runner: Runner | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        payload = data_capture_spec_dict(spec)
+        local_output_path = _local_output_path(spec, payload, output_path)
+        local_output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        start = payload.get("start_ts")
+        end = payload.get("end_ts")
+        if start is None or end is None:
+            raise ValueError("remote sharded capture spec requires start_ts and end_ts")
+        start_ns = _timestamp_ns(start)
+        end_ns = _timestamp_ns(end)
+        if start_ns >= end_ns:
+            raise ValueError("remote sharded capture start_ts must be before end_ts")
+
+        shard_duration_ns = _duration_ns(
+            shard_duration_seconds,
+            name="shard_duration_seconds",
+        )
+        lookahead_padding_ns = _duration_ns(
+            lookahead_padding_seconds,
+            name="lookahead_padding_seconds",
+            allow_zero=True,
+        )
+        init_lookback_ns = _duration_ns(
+            init_lookback_seconds,
+            name="init_lookback_seconds",
+            allow_zero=True,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="algo-mm-remote-capture-shards-") as tmpdir:
+            tmp_path = Path(tmpdir)
+            shard_outputs: list[tuple[Path, int, int]] = []
+            for shard_index, (shard_start_ns, shard_end_ns) in enumerate(
+                _split_range_ns(start_ns, end_ns, shard_duration_ns)
+            ):
+                shard_payload = json.loads(json.dumps(payload))
+                shard_payload["start_ts"] = shard_start_ns
+                shard_payload["end_ts"] = min(
+                    end_ns,
+                    shard_end_ns + lookahead_padding_ns,
+                )
+                if init_lookback_ns:
+                    shard_payload["init_ts"] = max(0, shard_start_ns - init_lookback_ns)
+                if isinstance(shard_payload.get("name"), str):
+                    shard_payload["name"] = (
+                        f"{shard_payload['name']}_shard_{shard_index:04d}"
+                    )
+
+                shard_output_path = tmp_path / f"shard-{shard_index:04d}.csv"
+                self.capture_data(
+                    shard_payload,
+                    output_path=shard_output_path,
+                    channel=channel,
+                    prefetch=prefetch,
+                    refresh_manifest=refresh_manifest,
+                    runner=runner,
+                )
+                shard_outputs.append((shard_output_path, shard_start_ns, shard_end_ns))
+
+            rows_written = _concatenate_csv_shards(
+                shard_outputs,
+                output_path=local_output_path,
+            )
+
+        print(
+            f"remote sharded capture wrote {rows_written} rows to {local_output_path}",
+            flush=True,
+        )
+        return subprocess.CompletedProcess(
+            args=["remote-sharded-capture", str(local_output_path)],
+            returncode=0,
+            stdout=f"remote sharded capture copied to {local_output_path}\n",
+            stderr="",
+        )
+
+    def run_simulation(
+        self,
+        simulation: StrategySimulation | JsonObject,
+        *,
+        prefetch: bool = True,
+        channel: str = DEFAULT_CHANNEL,
+        refresh_manifest: bool = True,
+        runner: Runner | None = None,
+    ) -> SimulationResult:
+        runner = runner or _run_checked
+        payload = simulation_spec_dict(simulation)
+        local_actions_path, local_responses_path, local_states_path = (
+            _local_simulation_output_paths(payload)
+        )
+        local_actions_path.parent.mkdir(parents=True, exist_ok=True)
+        local_responses_path.parent.mkdir(parents=True, exist_ok=True)
+        local_states_path.parent.mkdir(parents=True, exist_ok=True)
+
+        instruments = _simulation_instruments(payload)
+        start = payload.get("start_ns")
+        end = payload.get("end_ns")
+        if start is None or end is None:
+            raise ValueError("remote simulation spec requires start_ns and end_ns")
+
+        job_id = _remote_simulation_job_id(payload)
+        remote_dir = _posix_join(str(self.config.remote_output_root), job_id)
+        remote_spec_path = _posix_join(remote_dir, "simulation.json")
+        remote_actions_path = _posix_join(remote_dir, "actions.csv")
+        remote_responses_path = _posix_join(remote_dir, "responses.csv")
+        remote_states_path = _posix_join(remote_dir, "states.csv")
+        remote_summary_path = _posix_join(remote_dir, "summary.json")
+        remote_archive_path = _posix_join(remote_dir, "results.tar.gz")
+        payload["market_data_root"] = str(self.config.market_data_root)
+        payload["output"] = {
+            **payload["output"],
+            "actions_csv": remote_actions_path,
+            "responses_csv": remote_responses_path,
+            "states_csv": remote_states_path,
+        }
+
+        with tempfile.TemporaryDirectory(prefix="algo-mm-remote-simulation-") as tmpdir:
+            tmp_path = Path(tmpdir)
+            spec_path = tmp_path / "simulation.json"
+            archive_path = tmp_path / "results.tar.gz"
+            spec_path.write_text(
+                f"{json.dumps(payload, indent=2, sort_keys=True)}\n",
+                encoding="utf-8",
+            )
+            runner(self._ssh_argv(f"mkdir -p {shlex.quote(remote_dir)}"))
+            runner(self._scp_to_argv(spec_path, remote_spec_path))
+
+            if prefetch:
+                runner(
+                    self._ssh_argv(
+                        _join_remote_commands_in_dir(
+                            str(self.config.repo_path),
+                            [
+                                self._remote_prefetch_command(
+                                    instruments=instruments,
+                                    start=str(start),
+                                    end=str(end),
+                                    channel=channel,
+                                    refresh_manifest=refresh_manifest,
+                                )
+                            ],
+                        )
+                    )
+                )
+
+            remote_start = time.perf_counter()
+            runner(
+                self._ssh_argv(
+                    _join_remote_commands_in_dir(
+                        str(self.config.repo_path),
+                        [
+                            self._remote_simulation_command(
+                                remote_spec_path,
+                                remote_summary_path,
+                            ),
+                            _remote_tar_command(
+                                remote_dir,
+                                remote_archive_path,
+                                [
+                                    "actions.csv",
+                                    "responses.csv",
+                                    "states.csv",
+                                    "summary.json",
+                                ],
+                            ),
+                        ],
+                    )
+                )
+            )
+            remote_elapsed = time.perf_counter() - remote_start
+            remote_completed_at = datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            )
+            print(
+                "remote simulation completed at "
+                f"{remote_completed_at} in {remote_elapsed:.3f}s",
+                flush=True,
+            )
+
+            copy_start = time.perf_counter()
+            runner(self._scp_from_argv(remote_archive_path, archive_path))
+            _extract_remote_simulation_results(
+                archive_path,
+                actions_csv=local_actions_path,
+                responses_csv=local_responses_path,
+                states_csv=local_states_path,
+            )
+            copy_elapsed = time.perf_counter() - copy_start
+
+        print(
+            "remote simulation copied back to "
+            f"{local_actions_path.parent} in {copy_elapsed:.3f}s",
+            flush=True,
+        )
+        summary_path = local_actions_path.parent / "summary.json"
+        summary = _read_json(summary_path)
+        return SimulationResult(
+            summary=summary,
+            actions_csv=local_actions_path,
+            responses_csv=local_responses_path,
+            states_csv=local_states_path,
+            stdout=json.dumps(summary, separators=(",", ":")),
+            stderr="",
+        )
+
     def _remote_prefetch_command(
         self,
         *,
@@ -362,6 +583,18 @@ class RemoteHistoricalResearchClient:
         return (
             f"MARKET_DATA_ROOT={shlex.quote(str(self.config.market_data_root))} "
             f"{self.config.signal_dump_command} --spec {shlex.quote(remote_spec_path)}"
+        )
+
+    def _remote_simulation_command(
+        self,
+        remote_spec_path: str,
+        remote_summary_path: str,
+    ) -> str:
+        return (
+            f"MARKET_DATA_ROOT={shlex.quote(str(self.config.market_data_root))} "
+            f"{self.config.simulation_command} "
+            f"--config {shlex.quote(remote_spec_path)} "
+            f"> {shlex.quote(remote_summary_path)}"
         )
 
     def _ssh_argv(self, command: str) -> list[str]:
@@ -431,6 +664,12 @@ def data_capture_spec_dict(spec: DataCaptureSpec | JsonObject) -> JsonObject:
     return json.loads(json.dumps(spec))
 
 
+def simulation_spec_dict(spec: StrategySimulation | JsonObject) -> JsonObject:
+    if isinstance(spec, StrategySimulation):
+        return spec.to_dict()
+    return json.loads(json.dumps(spec))
+
+
 def _local_output_path(
     spec: DataCaptureSpec | JsonObject,
     payload: JsonObject,
@@ -446,6 +685,131 @@ def _local_output_path(
     raise ValueError("remote capture requires output_path or a spec with output_path")
 
 
+def _local_simulation_output_paths(payload: JsonObject) -> tuple[Path, Path, Path]:
+    output = payload.get("output")
+    if not isinstance(output, dict):
+        raise ValueError("remote simulation requires output paths")
+    actions_csv = output.get("actions_csv")
+    responses_csv = output.get("responses_csv")
+    states_csv = output.get("states_csv")
+    if not isinstance(actions_csv, str) or not isinstance(responses_csv, str):
+        raise ValueError("remote simulation requires actions_csv and responses_csv")
+    if not isinstance(states_csv, str):
+        states_csv = str(Path(actions_csv).with_name("states.csv"))
+    return Path(actions_csv), Path(responses_csv), Path(states_csv)
+
+
+def _simulation_instruments(payload: JsonObject) -> list[str]:
+    instruments = payload.get("instruments")
+    if not isinstance(instruments, list) or not instruments:
+        raise ValueError("remote simulation requires instruments")
+    return [str(instrument) for instrument in instruments]
+
+
+def _timestamp_ns(value: Any) -> int:
+    if isinstance(value, bool):
+        raise ValueError("timestamp must not be boolean")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError("numeric timestamps must be integer nanoseconds")
+        return int(value)
+
+    text = str(value).strip()
+    if text.isdigit():
+        return int(text)
+    if text.endswith(" GMT"):
+        text = f"{text[:-4]}+00:00"
+    elif text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        raise ValueError(f"timestamp must include timezone: {value}")
+    parsed = parsed.astimezone(timezone.utc)
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    delta = parsed - epoch
+    return (
+        delta.days * 86_400 * 1_000_000_000
+        + delta.seconds * 1_000_000_000
+        + delta.microseconds * 1_000
+    )
+
+
+def _duration_ns(
+    value: Any,
+    *,
+    name: str,
+    allow_zero: bool = False,
+) -> int:
+    total_seconds = (
+        value.total_seconds()
+        if hasattr(value, "total_seconds")
+        else float(value)
+    )
+    if total_seconds < 0 or (total_seconds == 0 and not allow_zero):
+        qualifier = "non-negative" if allow_zero else "positive"
+        raise ValueError(f"{name} must be {qualifier}")
+    return int(total_seconds * 1_000_000_000)
+
+
+def _split_range_ns(
+    start_ns: int,
+    end_ns: int,
+    shard_duration_ns: int,
+) -> list[tuple[int, int]]:
+    shards = []
+    shard_start_ns = start_ns
+    while shard_start_ns < end_ns:
+        shard_end_ns = min(end_ns, shard_start_ns + shard_duration_ns)
+        shards.append((shard_start_ns, shard_end_ns))
+        shard_start_ns = shard_end_ns
+    return shards
+
+
+def _concatenate_csv_shards(
+    shard_outputs: Sequence[tuple[Path, int, int]],
+    *,
+    output_path: Path,
+) -> int:
+    header: list[str] | None = None
+    timestamp_index: int | None = None
+    rows_written = 0
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8", newline="") as output_file:
+        writer = csv.writer(output_file, lineterminator="\n")
+        for shard_path, shard_start_ns, shard_end_ns in shard_outputs:
+            with shard_path.open(encoding="utf-8", newline="") as shard_file:
+                reader = csv.reader(shard_file)
+                shard_header = next(reader, None)
+                if shard_header is None:
+                    continue
+                if header is None:
+                    header = shard_header
+                    try:
+                        timestamp_index = header.index("timestamp")
+                    except ValueError as error:
+                        raise ValueError(
+                            f"capture shard {shard_path} is missing timestamp column"
+                        ) from error
+                    writer.writerow(header)
+                elif shard_header != header:
+                    raise ValueError(f"capture shard {shard_path} header changed")
+
+                assert timestamp_index is not None
+                for row in reader:
+                    if not row:
+                        continue
+                    timestamp = int(row[timestamp_index])
+                    if shard_start_ns <= timestamp < shard_end_ns:
+                        writer.writerow(row)
+                        rows_written += 1
+
+    if header is None:
+        raise ValueError("remote sharded capture produced no CSV headers")
+    return rows_written
+
+
 def _remote_capture_job_id(spec: JsonObject) -> str:
     name = spec.get("name")
     if isinstance(name, str) and name:
@@ -454,6 +818,23 @@ def _remote_capture_job_id(spec: JsonObject) -> str:
         json.dumps(spec, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:15]
     return digest
+
+
+def _remote_simulation_job_id(spec: JsonObject) -> str:
+    simulator = spec.get("simulator")
+    instrument = None
+    if isinstance(simulator, dict):
+        instrument = simulator.get("instrument")
+    if isinstance(instrument, str) and instrument:
+        safe_instrument = _safe_remote_name(instrument)
+        return (
+            f"simulation_{safe_instrument}_"
+            f"{spec.get('start_ns')}_{spec.get('end_ns')}"
+        )
+    digest = hashlib.sha256(
+        json.dumps(spec, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:15]
+    return f"simulation_{digest}"
 
 
 def _safe_remote_name(value: str) -> str:
@@ -479,13 +860,64 @@ def _join_remote_commands_in_dir(directory: str, commands: Sequence[str]) -> str
     return f"cd {shlex.quote(directory)} && {_join_remote_commands(commands)}"
 
 
+def _remote_tar_command(
+    remote_dir: str,
+    remote_archive_path: str,
+    filenames: Sequence[str],
+) -> str:
+    args = [
+        "tar",
+        "-czf",
+        remote_archive_path,
+        "-C",
+        remote_dir,
+        *filenames,
+    ]
+    return " ".join(shlex.quote(str(arg)) for arg in args)
+
+
+def _extract_remote_simulation_results(
+    archive_path: Path,
+    *,
+    actions_csv: Path,
+    responses_csv: Path,
+    states_csv: Path,
+) -> None:
+    summary_path = actions_csv.parent / "summary.json"
+    actions_csv.parent.mkdir(parents=True, exist_ok=True)
+    responses_csv.parent.mkdir(parents=True, exist_ok=True)
+    states_csv.parent.mkdir(parents=True, exist_ok=True)
+    destinations = {
+        "actions.csv": actions_csv,
+        "responses.csv": responses_csv,
+        "states.csv": states_csv,
+        "summary.json": summary_path,
+    }
+    with tarfile.open(archive_path, "r:gz") as archive:
+        for name, destination in destinations.items():
+            source = archive.extractfile(name)
+            if source is None:
+                raise ValueError(f"remote simulation archive missing {name}")
+            with destination.open("wb") as target:
+                shutil.copyfileobj(source, target)
+
+
 def _read_json(path: Path) -> JsonObject:
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
 
 
 def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True)
+    result = subprocess.run(argv, text=True, capture_output=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            "historical research command failed\n"
+            f"returncode: {result.returncode}\n"
+            f"command: {shlex.join(argv)}\n"
+            f"stdout:\n{result.stdout}\n"
+            f"stderr:\n{result.stderr}"
+        )
+    return result
 
 
 def _arg_parser() -> argparse.ArgumentParser:

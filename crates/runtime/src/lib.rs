@@ -1,5 +1,9 @@
 use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
 use algo_mm_core::{SignalId, VenueId};
+use algo_mm_engine::{
+    ClockTick, EventLoopClockConfig, EventLoopConfigError, EventLoopHandler, MarketDataPacket,
+    MarketDataUpdate, VenueEventLoop,
+};
 use algo_mm_execution::{VenueRouter, VenueRouterError};
 use algo_mm_feed::Feed;
 use algo_mm_post_trade::{JsonlPostTradeWriter, PostTradeSink};
@@ -29,6 +33,7 @@ pub type RuntimeJsonlPostTradeSink = JsonlPostTradeWriter<BufWriter<File>>;
 #[derive(Debug)]
 pub enum RuntimeBuildError {
     Config(ConfigError),
+    EventLoop(EventLoopConfigError),
     Strategy(StrategyEngineBuildError),
     Io(io::Error),
     KuruClient(KuruClientError),
@@ -70,6 +75,7 @@ impl<SinkError> From<KuruMarketDataClientError> for KuruRuntimeError<SinkError> 
 
 pub struct KuruRuntime<C, S> {
     pub runner: StrategyRunner<VenueRouter, S>,
+    pub event_loop: VenueEventLoop,
     pub feed: Feed,
     pub trade_side_mode: KuruTradeSideMode,
     market: KuruMarket,
@@ -84,11 +90,13 @@ where
     pub fn new(
         runner: StrategyRunner<VenueRouter, S>,
         market: KuruMarket,
+        event_loop: VenueEventLoop,
         trade_side_mode: KuruTradeSideMode,
     ) -> Self {
         let instrument = market.instrument.clone();
         Self {
             runner,
+            event_loop,
             feed: Feed::new(instrument),
             trade_side_mode,
             market,
@@ -105,7 +113,10 @@ where
     ) -> Result<Self, RuntimeBuildError> {
         let market = build_kuru_market(&config.venue)?;
         let runner = build_kuru_runner(config, client, sink, signal_registry)?;
-        Ok(Self::new(runner, market, trade_side_mode))
+        let event_loop = VenueEventLoop::live(EventLoopClockConfig::from_signal_configs(
+            &config.strategy.signals,
+        )?);
+        Ok(Self::new(runner, market, event_loop, trade_side_mode))
     }
 
     pub fn market(&self) -> &KuruMarket {
@@ -149,19 +160,19 @@ where
     pub fn on_trade_event(
         &mut self,
         event: &KuruOrderBookTradeEvent,
-    ) -> Result<StrategyEngineCycle, KuruRuntimeError<S::Error>> {
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
         let instrument = self.market().instrument.clone();
         let update = event.to_trade_update(self.trade_side_mode)?;
-        Ok(self.runner.on_trade_update(instrument, update)?)
+        self.process_market_data_packet(MarketDataPacket::trade_update(instrument, update))
     }
 
     pub fn on_trade_stream_update(
         &mut self,
         update: &KuruTradeStreamUpdate,
-    ) -> Result<StrategyEngineCycle, KuruRuntimeError<S::Error>> {
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
         let market = self.market().clone();
         let update = update.to_trade_update_for_market(&market, self.trade_side_mode)?;
-        Ok(self.runner.on_trade_update(market.instrument, update)?)
+        self.process_market_data_packet(MarketDataPacket::trade_update(market.instrument, update))
     }
 
     pub fn poll_venue(
@@ -174,12 +185,54 @@ where
         &mut self,
         updates: Vec<algo_mm_feed::BookUpdate>,
     ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        let instrument = self.market().instrument.clone();
-        let mut cycles = Vec::with_capacity(updates.len());
-        for update in updates {
-            cycles.push(self.runner.on_book_update(instrument.clone(), update)?);
+        if updates.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(cycles)
+        let instrument = self.market().instrument.clone();
+        let packet = MarketDataPacket::new(
+            updates
+                .into_iter()
+                .map(|update| MarketDataUpdate::book_update(instrument.clone(), update))
+                .collect(),
+        );
+        self.process_market_data_packet(packet)
+    }
+
+    fn process_market_data_packet(
+        &mut self,
+        packet: MarketDataPacket,
+    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
+        let mut handler = KuruRuntimeLoopHandler {
+            runner: &mut self.runner,
+            cycles: Vec::new(),
+        };
+        self.event_loop.process_live_packet(packet, &mut handler)?;
+        Ok(handler.cycles)
+    }
+}
+
+struct KuruRuntimeLoopHandler<'a, S> {
+    runner: &'a mut StrategyRunner<VenueRouter, S>,
+    cycles: Vec<StrategyEngineCycle>,
+}
+
+impl<S> EventLoopHandler for KuruRuntimeLoopHandler<'_, S>
+where
+    S: PostTradeSink,
+{
+    type Error = KuruRuntimeError<S::Error>;
+
+    fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
+        if tick.time_clock {
+            self.cycles
+                .push(self.runner.on_time_clock(tick.timestamp_ns)?);
+        }
+        Ok(())
+    }
+
+    fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<(), Self::Error> {
+        self.cycles.push(self.runner.on_market_data_packet(packet)?);
+        Ok(())
     }
 }
 
@@ -187,6 +240,7 @@ impl fmt::Display for RuntimeBuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Config(error) => error.fmt(f),
+            Self::EventLoop(error) => error.fmt(f),
             Self::Strategy(error) => write!(f, "{error:?}"),
             Self::Io(error) => error.fmt(f),
             Self::KuruClient(error) => error.fmt(f),
@@ -202,6 +256,12 @@ impl std::error::Error for RuntimeBuildError {}
 impl From<ConfigError> for RuntimeBuildError {
     fn from(error: ConfigError) -> Self {
         Self::Config(error)
+    }
+}
+
+impl From<EventLoopConfigError> for RuntimeBuildError {
+    fn from(error: EventLoopConfigError) -> Self {
+        Self::EventLoop(error)
     }
 }
 
@@ -226,6 +286,13 @@ impl From<KuruClientError> for RuntimeBuildError {
 pub fn build_runtime_options(
     config: &RuntimeConfig,
 ) -> Result<RuntimeBuildOptions, RuntimeBuildError> {
+    build_runtime_options_with_prod_strategy_id(config, 0)
+}
+
+pub fn build_runtime_options_with_prod_strategy_id(
+    config: &RuntimeConfig,
+    prod_strategy_id: u64,
+) -> Result<RuntimeBuildOptions, RuntimeBuildError> {
     let strategy_id = config
         .strategy_id
         .clone()
@@ -234,7 +301,9 @@ pub fn build_runtime_options(
         .default_tick_size
         .ok_or(RuntimeBuildError::MissingField("default_tick_size"))?;
 
-    let mut options = RuntimeBuildOptions::new(default_tick_size).with_strategy_id(strategy_id);
+    let mut options = RuntimeBuildOptions::new(default_tick_size)
+        .with_strategy_id(strategy_id)
+        .with_prod_strategy_id(prod_strategy_id);
     if let Some(pnl_valuation) = &config.pnl_valuation {
         options = options.with_pnl_valuation(pnl_valuation.clone());
     }
@@ -274,8 +343,16 @@ pub fn build_strategy_engine(
     config: &RuntimeConfig,
     signal_registry: &SignalRegistry,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
+    build_strategy_engine_with_prod_strategy_id(config, signal_registry, 0)
+}
+
+pub fn build_strategy_engine_with_prod_strategy_id(
+    config: &RuntimeConfig,
+    signal_registry: &SignalRegistry,
+    prod_strategy_id: u64,
+) -> Result<StrategyEngine, RuntimeBuildError> {
     config.validate()?;
-    let options = build_runtime_options(config)?;
+    let options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     Ok(StrategyEngine::from_config(
         &config.strategy,
         &options,
@@ -293,7 +370,22 @@ where
     C: KuruExecutionClient + Send + 'static,
     S: PostTradeSink,
 {
-    let engine = build_strategy_engine(config, signal_registry)?;
+    build_kuru_runner_with_prod_strategy_id(config, client, sink, signal_registry, 0)
+}
+
+pub fn build_kuru_runner_with_prod_strategy_id<C, S>(
+    config: &RuntimeConfig,
+    client: C,
+    sink: S,
+    signal_registry: &SignalRegistry,
+    prod_strategy_id: u64,
+) -> Result<StrategyRunner<VenueRouter, S>, RuntimeBuildError>
+where
+    C: KuruExecutionClient + Send + 'static,
+    S: PostTradeSink,
+{
+    let engine =
+        build_strategy_engine_with_prod_strategy_id(config, signal_registry, prod_strategy_id)?;
     let market = build_kuru_market(&config.venue)?;
     let options = build_kuru_options(&config.venue)?;
     let venue = KuruExecutionVenue::with_options(client, market, options);
@@ -308,7 +400,7 @@ pub fn build_kuru_vault_sdk_runner<S>(
     config: &RuntimeConfig,
     sink: S,
     signal_registry: &SignalRegistry,
-) -> Result<StrategyRunner<KuruVaultExecutionVenue<KuruSdkVaultClient>, S>, RuntimeBuildError>
+) -> Result<StrategyRunner<VenueRouter, S>, RuntimeBuildError>
 where
     S: PostTradeSink,
 {
@@ -318,7 +410,10 @@ where
     let client_config = build_kuru_vault_sdk_connection_config(&config.venue)?;
     let client = KuruSdkVaultClient::connect(client_config)?;
     let venue = KuruVaultExecutionVenue::with_options(client, market, options);
-    Ok(StrategyRunner::new(engine, venue, sink))
+    let venue_id = VenueId::new("kuru");
+    let mut router = VenueRouter::new();
+    router.register(venue_id, Box::new(venue))?;
+    Ok(StrategyRunner::new(engine, router, sink))
 }
 
 #[cfg(feature = "kuru-sdk-executor")]
@@ -395,7 +490,7 @@ mod tests {
     use algo_mm_post_trade::InMemoryPostTradeSink;
     use algo_mm_venues::kuru::{
         KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
-        KuruOrderEvent, KuruQuoteLadderRequest,
+        KuruModifyOrderRequest, KuruOrderEvent, KuruQuoteLadderRequest,
     };
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -404,6 +499,7 @@ mod tests {
     enum KuruCall {
         SubmitLimit(KuruLimitOrderRequest),
         SubmitIoc(KuruIocOrderRequest),
+        Modify(KuruModifyOrderRequest),
         Cancel(KuruCancelOrderRequest),
         SubmitQuoteLadder(KuruQuoteLadderRequest),
     }
@@ -422,6 +518,11 @@ mod tests {
 
         fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
             self.calls.push(KuruCall::SubmitIoc(request));
+            Ok(())
+        }
+
+        fn modify_order(&mut self, request: KuruModifyOrderRequest) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::Modify(request));
             Ok(())
         }
 
@@ -474,11 +575,22 @@ mod tests {
         let options = build_runtime_options(&config).unwrap();
 
         assert_eq!(options.strategy_id.as_str(), "Strategy:test");
+        assert_eq!(options.prod_strategy_id, 0);
         assert_eq!(options.default_tick_size, 0.01);
         assert_eq!(
             options.pnl_valuation,
             Some(SignalId::from("LinearCombination:fair"))
         );
+    }
+
+    #[test]
+    fn builds_runtime_options_with_external_prod_strategy_id() {
+        let config = valid_config();
+
+        let options = build_runtime_options_with_prod_strategy_id(&config, 42).unwrap();
+
+        assert_eq!(options.strategy_id.as_str(), "Strategy:test");
+        assert_eq!(options.prod_strategy_id, 42);
     }
 
     #[test]
@@ -518,6 +630,22 @@ mod tests {
             .expect("kuru venue registered");
         assert_eq!(venue.market().symbol, "MON_USDC");
         assert!(venue.options().ioc_use_margin);
+    }
+
+    #[test]
+    fn builds_runner_with_external_prod_strategy_id() {
+        let config = valid_config();
+
+        let runner = build_kuru_runner_with_prod_strategy_id(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            42,
+        )
+        .unwrap();
+
+        assert_eq!(runner.engine.prod_strategy_id, 42);
     }
 
     #[test]
@@ -583,7 +711,7 @@ mod tests {
 
         let cycles = bot.on_depth_snapshot(&snapshot).unwrap();
 
-        assert_eq!(cycles.len(), 2);
+        assert_eq!(cycles.len(), 1);
         assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
         assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
         let venue = bot
@@ -620,7 +748,7 @@ mod tests {
                 .unwrap()
                 .with_state(KuruBookState::Finalized)]
         );
-        assert_eq!(cycles.len(), 2);
+        assert_eq!(cycles.len(), 1);
         assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
         assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
     }
@@ -637,7 +765,7 @@ mod tests {
         )
         .unwrap();
 
-        let cycle = bot
+        let cycles = bot
             .on_trade_stream_update(&KuruTradeStreamUpdate {
                 event_type: "trade".to_owned(),
                 event_time_ms: 1_711_000_000_000,
@@ -652,7 +780,8 @@ mod tests {
             })
             .unwrap();
 
-        assert!(cycle.order_requests.is_empty());
+        assert_eq!(cycles.len(), 1);
+        assert!(cycles[0].order_requests.is_empty());
     }
 
     fn valid_config() -> RuntimeConfig {

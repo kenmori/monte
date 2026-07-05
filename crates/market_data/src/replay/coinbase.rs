@@ -1,7 +1,7 @@
 use crate::avro_files::discover_avro_files;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
-use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
+use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use serde::Deserialize;
@@ -13,8 +13,8 @@ use std::{
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 use super::{
-    THREE_HOURS_NS, array_field_at, canonical_market_data_config_path, collect_packets,
-    double_field_at, long_field_at, record_fields, side_field_at, union_record_field_at,
+    array_field_at, canonical_market_data_config_path, collect_packets, double_field_at,
+    long_field_at, record_fields, side_field_at, union_record_field_at,
 };
 
 pub(crate) struct CoinbaseHistoricalSource {
@@ -58,7 +58,6 @@ impl CoinbaseHistoricalSource {
         let market = self.market_for_instrument(instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
-        let replay_start_ns = start_ns_i64.saturating_sub(THREE_HOURS_NS);
         let mut raw_events = Vec::new();
         #[cfg(feature = "profiling")]
         let raw_events_before = raw_events.len();
@@ -67,7 +66,7 @@ impl CoinbaseHistoricalSource {
         self.read_events(
             market_data_root,
             &market.product_id,
-            replay_start_ns,
+            start_ns_i64,
             end_ns_i64,
             &mut raw_events,
         )?;
@@ -239,12 +238,15 @@ impl CoinbaseBookState {
                     if let Some(level) = level {
                         book_update = book_update.with_level(level);
                     }
-                    updates.push(MarketDataUpdate::book_update(
-                        instrument.clone(),
-                        book_update,
-                    ));
+                    updates.push(book_update);
                 }
-                Ok(updates)
+                if updates.is_empty() {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![MarketDataUpdate::multi_level_book_update(
+                    instrument,
+                    MultiLevelBookUpdate::new(timestamp, updates),
+                )])
             }
             CoinbaseRawEventKind::Trade {
                 maker_side,
@@ -464,16 +466,13 @@ mod tests {
         CoinbaseLevelChange { side, price, size }
     }
 
-    fn book_update_updates(updates: Vec<MarketDataUpdate>) -> Vec<BookUpdate> {
-        updates
-            .into_iter()
-            .map(|update| {
-                update
-                    .as_book_update()
-                    .unwrap_or_else(|| panic!("expected BookUpdate, got {update:?}"))
-                    .clone()
-            })
-            .collect()
+    fn multi_level_book_updates(updates: Vec<MarketDataUpdate>) -> Vec<BookUpdate> {
+        assert_eq!(updates.len(), 1);
+        updates[0]
+            .as_multi_level_book_update()
+            .unwrap_or_else(|| panic!("expected MultiLevelBookUpdate, got {:?}", updates[0]))
+            .updates
+            .clone()
     }
 
     fn trade_update_updates(updates: Vec<MarketDataUpdate>) -> Vec<TradeUpdate> {
@@ -489,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn l2_update_emits_one_book_update_per_level_with_level_indexes() {
+    fn l2_update_emits_one_multi_level_book_update_with_level_indexes() {
         let mut book = CoinbaseBookState::default();
         let instrument = InstrumentId::from("COINBASE.MONUSD");
 
@@ -534,7 +533,7 @@ mod tests {
                 ],
             },
         };
-        let updates = book_update_updates(book.apply_to_updates(l2, instrument).unwrap());
+        let updates = multi_level_book_updates(book.apply_to_updates(l2, instrument).unwrap());
 
         assert_eq!(updates.len(), 3);
 

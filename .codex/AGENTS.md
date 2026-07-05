@@ -10,6 +10,12 @@
 - Explain both what changed and why when the context is not obvious.
 - Bias toward brevity. Less-important changes should be more brief.
 
+## Python And Rust Module Size
+
+- Try to avoid creating long Python or Rust files (>500 LOC). If a file grows
+  this large, consider whether it should be broken up into smaller modules that
+  are logically organized.
+
 ## New Signals
 
 - When adding a new signal, add a capture test with reasonable sampling that
@@ -32,6 +38,15 @@
   in an earlier commit before changing the signal or parser.
 - After making the signal or parser change, inspect the capture test diffs and
   ensure the behavior change is reflected in a way that makes sense.
+
+## Actor And Strategy Logic Changes
+
+- Whenever making an actor or strategy logic change, run all simulation fixture
+  tests before finishing. At minimum, run:
+  `PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation`.
+- If the fixture outputs change, inspect the action, response, state, and result
+  diffs from the perspective of an independent reviewer. Confirm the change is
+  explained by the actor or strategy behavior change before committing.
 
 ## Capture Test Diffs
 

@@ -17,6 +17,8 @@ __pycache__/
 .ipynb_checkpoints/
 .ipython/
 .jupyter/
+.matplotlib/
+*-Copy1.ipynb
 
 # Rust build output
 target/
@@ -32,6 +34,7 @@ examples/*_capture*.csv
 .DS_Store
 *.swp
 .vercel
+apps/market-data-viewer/config.js
 
 # local data files that are not supposed to be committed
 local_*.txt

@@ -1,13 +1,17 @@
 use algo_mm_actors::StrategyMode;
-use algo_mm_core::{InstrumentId, PositionSnapshot, ReferencePriceTick, Side, VenueId};
+use algo_mm_core::{InstrumentId, PositionSnapshot, ReferencePriceTick, Side, Timestamp, VenueId};
 use algo_mm_execution::VenueHealth;
 use algo_mm_valuation::SignalSnapshot;
 use std::collections::BTreeMap;
+
+pub const DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS: f64 = 10.0;
+const NS_PER_SECOND: f64 = 1_000_000_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawdownParams {
     pub drawdown_reduce: f64,
     pub drawdown_shutdown: f64,
+    pub pnl_valuation_resume_delay_ns: Timestamp,
 }
 
 impl DrawdownParams {
@@ -15,7 +19,13 @@ impl DrawdownParams {
         Self {
             drawdown_reduce,
             drawdown_shutdown,
+            pnl_valuation_resume_delay_ns: 0,
         }
+    }
+
+    pub fn with_pnl_valuation_resume_delay_seconds(mut self, seconds: f64) -> Self {
+        self.pnl_valuation_resume_delay_ns = seconds_to_timestamp_ns(seconds);
+        self
     }
 }
 
@@ -40,6 +50,7 @@ pub struct StrategyState {
     pub mode: StrategyMode,
     pub drawdown_params: DrawdownParams,
     pub max_short_position: Option<f64>,
+    pub pnl_valuation_valid_since: Option<Timestamp>,
     // Phase 2: non-MD inputs surfaced from venue adapters / live harness.
     pub latest_position: Option<PositionSnapshot>,
     pub reference_prices: BTreeMap<InstrumentId, ReferencePriceTick>,
@@ -63,6 +74,7 @@ impl StrategyState {
             mode: StrategyMode::Normal,
             drawdown_params,
             max_short_position: None,
+            pnl_valuation_valid_since: None,
             latest_position: None,
             reference_prices: BTreeMap::new(),
             gas_balance: None,
@@ -84,6 +96,7 @@ impl StrategyState {
             mode: StrategyMode::Normal,
             drawdown_params,
             max_short_position: None,
+            pnl_valuation_valid_since: None,
             latest_position: None,
             reference_prices: BTreeMap::new(),
             gas_balance: None,
@@ -117,11 +130,17 @@ impl StrategyState {
     }
 
     pub fn mark_to_fair_value(&mut self, fair_value: &SignalSnapshot) -> Option<StrategyMetrics> {
+        self.mark_to_fair_value_at(fair_value, 0)
+    }
+
+    pub fn mark_to_fair_value_at(
+        &mut self,
+        fair_value: &SignalSnapshot,
+        timestamp: Timestamp,
+    ) -> Option<StrategyMetrics> {
         if !fair_value.is_valid {
-            if !self.launch_fair_value_initialized {
-                return None;
-            }
-            self.mode = StrategyMode::Stopped;
+            self.pause_for_invalid_fair_value();
+            self.pnl_valuation_valid_since = None;
             return None;
         }
 
@@ -129,6 +148,9 @@ impl StrategyState {
             self.mode = StrategyMode::Stopped;
             return None;
         };
+        if self.pnl_valuation_resume_delay_elapsed(timestamp) {
+            self.resume_after_valid_fair_value();
+        }
         if !self.launch_fair_value_initialized {
             self.starting_position_fair_value = fair_value;
             self.launch_fair_value_initialized = true;
@@ -148,7 +170,7 @@ impl StrategyState {
             && threshold_enabled(self.drawdown_params.drawdown_reduce)
             && drawdown >= self.drawdown_params.drawdown_reduce
         {
-            self.mode = StrategyMode::ReducePosition;
+            self.enter_reduce_position();
         }
 
         Some(StrategyMetrics {
@@ -177,6 +199,37 @@ impl StrategyState {
     pub fn reset_to_normal(&mut self) {
         self.mode = StrategyMode::Normal;
     }
+
+    fn pause_for_invalid_fair_value(&mut self) {
+        self.mode = match self.mode {
+            StrategyMode::Normal => StrategyMode::NormalPaused,
+            StrategyMode::ReducePosition => StrategyMode::ReducePositionPaused,
+            mode => mode,
+        };
+    }
+
+    fn pnl_valuation_resume_delay_elapsed(&mut self, timestamp: Timestamp) -> bool {
+        let valid_since = self.pnl_valuation_valid_since.get_or_insert(timestamp);
+        timestamp.saturating_sub(*valid_since) >= self.drawdown_params.pnl_valuation_resume_delay_ns
+    }
+
+    fn resume_after_valid_fair_value(&mut self) {
+        self.mode = match self.mode {
+            StrategyMode::NormalPaused => StrategyMode::Normal,
+            StrategyMode::ReducePositionPaused => StrategyMode::ReducePosition,
+            mode => mode,
+        };
+    }
+
+    fn enter_reduce_position(&mut self) {
+        self.mode = match self.mode {
+            StrategyMode::NormalPaused | StrategyMode::ReducePositionPaused => {
+                StrategyMode::ReducePositionPaused
+            }
+            StrategyMode::Stopped => StrategyMode::Stopped,
+            _ => StrategyMode::ReducePosition,
+        };
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,4 +253,11 @@ impl Fill {
 
 fn threshold_enabled(value: f64) -> bool {
     value > 0.0
+}
+
+fn seconds_to_timestamp_ns(seconds: f64) -> Timestamp {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return 0;
+    }
+    (seconds * NS_PER_SECOND).round().min(u64::MAX as f64) as Timestamp
 }

@@ -2,10 +2,12 @@
 
 from .data_capture import Capturer, DataCaptureSpec, capture_book_fields_from_market_data_to_csv
 from .lookaheads import (
+    BBOPriceChangeLookahead,
+    BBOQuantityChangeLookahead,
     Lookahead,
-    MarketUpdateLookahead,
     SignalLookahead,
     TimeLookahead,
+    TradeCountLookahead,
     VolumeLookahead,
 )
 from .samplers import (
@@ -16,9 +18,9 @@ from .samplers import (
     Sampler,
     TradeSampler,
 )
-from .signal_viewer import SignalViewerServer, build_signal_viewer
-
 __all__ = [
+    "BBOPriceChangeLookahead",
+    "BBOQuantityChangeLookahead",
     "BookSampler",
     "Capturer",
     "ClockSampler",
@@ -26,13 +28,24 @@ __all__ = [
     "EOPSignalSampler",
     "ImpulseSampler",
     "Lookahead",
-    "MarketUpdateLookahead",
     "Sampler",
     "SignalLookahead",
     "SignalViewerServer",
     "TimeLookahead",
+    "TradeCountLookahead",
     "TradeSampler",
     "VolumeLookahead",
     "build_signal_viewer",
     "capture_book_fields_from_market_data_to_csv",
 ]
+
+
+def __getattr__(name: str) -> object:
+    if name in {"SignalViewerServer", "build_signal_viewer"}:
+        from .signal_viewer import SignalViewerServer, build_signal_viewer
+
+        return {
+            "SignalViewerServer": SignalViewerServer,
+            "build_signal_viewer": build_signal_viewer,
+        }[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -3,7 +3,7 @@ mod helpers;
 mod quoter;
 
 pub use aggressor::Aggressor;
-pub use quoter::Quoter;
+pub use quoter::{Quoter, QuoterPriceChangeMode};
 
 use algo_mm_core::{
     ActorId, BookEvent, ClientOrderId, InstrumentId, PositionSnapshot, Side, Timestamp,
@@ -12,10 +12,35 @@ use algo_mm_core::{
 use algo_mm_valuation::SignalSnapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorOrderStatus {
+    PendingSubmit,
+    Live,
+    PartiallyFilled,
+    Filled,
+    PendingCancel,
+    PendingModify,
+    Canceled,
+    Rejected,
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrategyMode {
     Normal,
     ReducePosition,
+    NormalPaused,
+    ReducePositionPaused,
     Stopped,
+}
+
+impl StrategyMode {
+    pub fn is_paused(self) -> bool {
+        matches!(self, Self::NormalPaused | Self::ReducePositionPaused)
+    }
+
+    pub fn allows_only_cancels(self) -> bool {
+        self.is_paused() || self == Self::Stopped
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +48,7 @@ pub struct RestingOrder {
     pub side: Side,
     pub price: f64,
     pub quantity: f64,
+    pub status: ActorOrderStatus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +79,13 @@ pub enum OrderIntent {
         price: f64,
         quantity: f64,
     },
+    ModifyLimit {
+        actor_id: ActorId,
+        instrument: InstrumentId,
+        side: Side,
+        price: f64,
+        quantity: f64,
+    },
     Cancel {
         actor_id: ActorId,
         instrument: InstrumentId,
@@ -71,18 +104,6 @@ pub enum OrderIntent {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActorOrderStatus {
-    PendingSubmit,
-    Live,
-    PartiallyFilled,
-    Filled,
-    PendingCancel,
-    Canceled,
-    Rejected,
-    Expired,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActorOrderEventKind {
     Accepted,
@@ -91,6 +112,13 @@ pub enum ActorOrderEventKind {
     },
     CancelAccepted,
     CancelRejected {
+        reason: String,
+    },
+    ModifyAccepted {
+        price: f64,
+        quantity: f64,
+    },
+    ModifyRejected {
         reason: String,
     },
     Filled {
@@ -262,6 +290,20 @@ mod tests {
             }]
         );
         assert_eq!(
+            quoter.on_signal_update(&ctx(0.0, StrategyMode::NormalPaused, true, vec![])),
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+            }]
+        );
+        assert_eq!(
+            quoter.on_signal_update(&ctx(0.0, StrategyMode::ReducePositionPaused, true, vec![])),
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+            }]
+        );
+        assert_eq!(
             quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, false, vec![])),
             vec![OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
@@ -283,24 +325,218 @@ mod tests {
     }
 
     #[test]
-    fn quoter_maintains_existing_order_with_sufficient_edge() {
-        let quoter = sample_quoter();
+    fn quoter_maintains_more_aggressive_order_with_sufficient_maintain_edge() {
+        let quoter = Quoter::new(sample_actor_params("Quoter:q1"), 0.75);
         let resting = vec![
             RestingOrder {
                 side: Side::Buy,
                 price: 99.99,
                 quantity: 1000.0,
+                status: ActorOrderStatus::Live,
             },
             RestingOrder {
                 side: Side::Sell,
-                price: 100.02,
+                price: 100.01,
                 quantity: 1000.0,
+                status: ActorOrderStatus::Live,
             },
         ];
 
         let intents = quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, true, resting));
 
         assert!(intents.is_empty());
+    }
+
+    #[test]
+    fn quoter_reprices_to_improve_quote_even_with_sufficient_edge() {
+        let quoter = sample_quoter();
+        let intents = quoter.on_signal_update(&ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![
+                resting_order(Side::Buy, 99.97, 1000.0),
+                resting_order(Side::Sell, 100.03, 1000.0),
+            ],
+        ));
+
+        assert_eq!(
+            intents,
+            vec![
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                    price: 99.98,
+                    quantity: 1000.0,
+                },
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Sell,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Sell,
+                    price: 100.02,
+                    quantity: 1000.0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_cancel_and_submit_is_default_for_price_changes() {
+        let quoter = sample_quoter();
+        let intents = quoter.on_signal_update(&ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![
+                resting_order(Side::Buy, 100.0, 1000.0),
+                resting_order(Side::Sell, 100.02, 1000.0),
+            ],
+        ));
+
+        assert_eq!(
+            intents,
+            vec![
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                    price: 99.98,
+                    quantity: 1000.0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_can_modify_for_price_changes() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::Modify,
+        );
+        let intents = quoter.on_signal_update(&ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![
+                resting_order(Side::Buy, 100.0, 1000.0),
+                resting_order(Side::Sell, 100.02, 1000.0),
+            ],
+        ));
+
+        assert_eq!(
+            intents,
+            vec![OrderIntent::ModifyLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+                price: 99.98,
+                quantity: 1000.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn quoter_can_modify_for_price_improvements() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::Modify,
+        );
+        let intents = quoter.on_signal_update(&ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![
+                resting_order(Side::Buy, 99.97, 1000.0),
+                resting_order(Side::Sell, 100.02, 1000.0),
+            ],
+        ));
+
+        assert_eq!(
+            intents,
+            vec![OrderIntent::ModifyLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+                price: 99.98,
+                quantity: 1000.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn quoter_can_wait_for_cancel_before_resubmitting() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::CancelThenSubmit,
+        );
+        let intents = quoter.on_signal_update(&ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![
+                resting_order(Side::Buy, 100.0, 1000.0),
+                resting_order(Side::Sell, 100.02, 1000.0),
+            ],
+        ));
+
+        assert_eq!(
+            intents,
+            vec![OrderIntent::Cancel {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+            }]
+        );
+
+        let submit_after_cancel = quoter.on_order_event(
+            &ctx(
+                0.0,
+                StrategyMode::Normal,
+                true,
+                vec![resting_order(Side::Sell, 100.02, 1000.0)],
+            ),
+            &ActorOrderEvent {
+                timestamp: 10,
+                client_order_id: ClientOrderId::from("old-buy"),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+                status: ActorOrderStatus::Canceled,
+                remaining_quantity: 0.0,
+                filled_quantity: 0.0,
+                event: ActorOrderEventKind::CancelAccepted,
+            },
+        );
+
+        assert_eq!(
+            submit_after_cancel,
+            vec![OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+                price: 99.98,
+                quantity: 1000.0,
+            }]
+        );
     }
 
     #[test]
@@ -363,18 +599,7 @@ mod tests {
     }
 
     fn sample_quoter() -> Quoter {
-        Quoter::new(
-            ActorParams::new(
-                "Quoter:q1",
-                "KURU.MONUSDC",
-                1000.0,
-                100_000.0,
-                2.0,
-                0.5,
-                0.25,
-            ),
-            0.5,
-        )
+        Quoter::new(sample_actor_params("Quoter:q1"), 0.5)
     }
 
     fn sample_aggressor() -> Aggressor {
@@ -387,6 +612,19 @@ mod tests {
             0.5,
             0.25,
         ))
+    }
+
+    fn sample_actor_params(id: &str) -> ActorParams {
+        ActorParams::new(id, "KURU.MONUSDC", 1000.0, 100_000.0, 2.0, 0.5, 0.25)
+    }
+
+    fn resting_order(side: Side, price: f64, quantity: f64) -> RestingOrder {
+        RestingOrder {
+            side,
+            price,
+            quantity,
+            status: ActorOrderStatus::Live,
+        }
     }
 
     fn ctx(

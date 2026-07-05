@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import csv
 import json
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
 from algo_trading.signals import Midpoint
 from algo_trading.strategy import (
+    Aggressor,
     Quoter,
     SimulationOutput,
     SimulatorConfig,
@@ -21,18 +24,29 @@ class StrategySimulationTests(unittest.TestCase):
     REPO_ROOT = Path(__file__).resolve().parents[1]
     START_NS = 1_782_694_800_000_000_000
     END_NS = 1_782_695_697_083_282_205
+    PERPL_START_NS = 1_782_706_800_000_000_000
+    PERPL_END_NS = 1_782_707_700_000_000_000
 
     def test_strategy_simulation_serializes_runtime_spec(self) -> None:
         simulation = self._simulation(
             SimulationOutput(
                 actions_csv=Path("/tmp/actions.csv"),
-                fills_csv=Path("/tmp/fills.csv"),
+                responses_csv=Path("/tmp/responses.csv"),
             )
         )
 
         payload = simulation.to_dict()
 
         self.assertEqual(payload["market_data_root"], str(self.FIXTURES / "market_data"))
+        self.assertNotIn("prod_strategy_id", payload["strategy"])
+        self.assertEqual(
+            payload["output"],
+            {
+                "actions_csv": "/tmp/actions.csv",
+                "responses_csv": "/tmp/responses.csv",
+                "states_csv": "/tmp/states.csv",
+            },
+        )
         self.assertEqual(payload["instruments"], ["KURU.MONUSDC", "COINBASE.MONUSD"])
         self.assertEqual(
             payload["simulator"],
@@ -40,10 +54,17 @@ class StrategySimulationTests(unittest.TestCase):
                 "instrument": "KURU.MONUSDC",
                 "submit_latency_to_md_ms": 0,
                 "cancel_latency_to_md_ms": 0,
+                "fill_delta_vs_md_ms": 0,
             },
         )
         self.assertEqual(payload["tick_sizes"], {"KURU.MONUSDC": 0.000001})
         self.assertEqual(payload["pnl_valuation"], "Midpoint:28a51140ae0ab274")
+        self.assertEqual(
+            SimulatorConfig("KURU.MONUSDC", modify_latency_to_md_ms=125).to_dict()[
+                "modify_latency_to_md_ms"
+            ],
+            125,
+        )
 
     def test_kuru_coinbase_quoter_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
@@ -54,28 +75,234 @@ class StrategySimulationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
-                fills_csv=Path(tmp) / "fills.csv",
+                responses_csv=Path(tmp) / "responses.csv",
             )
 
-            result = self._simulation(output).run(self.REPO_ROOT, cargo=cargo)
+            result = self._simulation(
+                output,
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=400,
+            ).run(self.REPO_ROOT, cargo=cargo)
             expected_result = json.loads((expected_dir / "result.json").read_text())
 
             self.assertEqual(result.summary, expected_result)
-            self.assertEqual(result.summary["num_orders_sent"], 19)
-            self.assertEqual(result.summary["num_orders_cancelled"], 8)
-            self.assertEqual(result.summary["num_fills"], 11)
+            self.assertEqual(result.summary["num_orders_sent"], 215)
+            self.assertEqual(result.summary["num_orders_cancelled"], 182)
+            self.assertEqual(result.summary["num_fills"], 32)
             self.assertEqual(result.summary["ending_position"], -10_000.0)
-            self.assertAlmostEqual(result.summary["pnl"], 0.21110486414400498)
+            self.assertAlmostEqual(result.summary["pnl"], 0.14799999999999613)
             self.assertEqual(
                 output.actions_csv.read_text(),
                 (expected_dir / "actions.csv").read_text(),
             )
             self.assertEqual(
-                output.fills_csv.read_text(),
-                (expected_dir / "fills.csv").read_text(),
+                output.responses_csv.read_text(),
+                (expected_dir / "responses.csv").read_text(),
+            )
+            self.assertEqual(
+                output.states_csv_path.read_text(),
+                (expected_dir / "states.csv").read_text(),
+            )
+            with output.actions_csv.open() as handle:
+                action_rows = list(csv.DictReader(handle))
+            self.assertEqual({row["trigger_type"] for row in action_rows}, {"market_data"})
+            submit_ids = [
+                row["client_order_id"]
+                for row in action_rows
+                if row["action_type"] == "submit"
+            ]
+            self.assertEqual(
+                submit_ids,
+                [str(index) for index in range(1, len(submit_ids) + 1)],
+            )
+            cancel = next(row for row in action_rows if row["action_type"] == "cancel")
+            self.assertTrue(cancel["price"])
+            self.assertTrue(cancel["quantity"])
+            self.assertEqual(cancel["order_type"], "limit")
+            self.assertEqual(cancel["time_in_force"], "gtc")
+
+            with output.responses_csv.open() as handle:
+                response_rows = list(csv.DictReader(handle))
+            response_types = [row["response_type"] for row in response_rows]
+            self.assertEqual(response_types.count("accepted"), 215)
+            self.assertEqual(response_types.count("cancel_accepted"), 182)
+            self.assertEqual(response_types.count("fill"), 32)
+            accepted = next(
+                row for row in response_rows if row["response_type"] == "accepted"
+            )
+            self.assertEqual(accepted["client_order_id"], "1")
+            self.assertEqual(accepted["actor_type"], "Quoter")
+            self.assertEqual(accepted["instrument"], "KURU.MONUSDC")
+            self.assertEqual(accepted["side"], "buy")
+            self.assertTrue(accepted["price"])
+            self.assertTrue(accepted["quantity"])
+            self.assertTrue(accepted["remaining_quantity"])
+            with output.states_csv_path.open() as handle:
+                state_rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [row["state"] for row in state_rows],
+                ["normal_paused", "normal"],
             )
 
-    def _simulation(self, output: SimulationOutput) -> StrategySimulation:
+    def test_kuru_coinbase_aggressor_simulation_matches_fixtures(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        expected_dir = (
+            self.FIXTURES
+            / "simulations/kuru_coinbase_aggressor_2026-06-29_010000_011457"
+        )
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+
+            result = self._aggressor_simulation(output).run(self.REPO_ROOT, cargo=cargo)
+            expected_result = json.loads((expected_dir / "result.json").read_text())
+
+            self.assertEqual(result.summary, expected_result)
+            self.assertEqual(result.summary["num_orders_sent"], 30)
+            self.assertEqual(result.summary["num_orders_cancelled"], 0)
+            self.assertEqual(result.summary["num_fills"], 26)
+            self.assertEqual(result.summary["ending_position"], -10_000.0)
+            self.assertAlmostEqual(result.summary["pnl"], 0.0880000000000507)
+            self.assertEqual(
+                output.actions_csv.read_text(),
+                (expected_dir / "actions.csv").read_text(),
+            )
+            self.assertEqual(
+                output.responses_csv.read_text(),
+                (expected_dir / "responses.csv").read_text(),
+            )
+            self.assertEqual(
+                output.states_csv_path.read_text(),
+                (expected_dir / "states.csv").read_text(),
+            )
+            with output.actions_csv.open() as handle:
+                action_rows = list(csv.DictReader(handle))
+            self.assertTrue(action_rows)
+            self.assertEqual({row["actor_type"] for row in action_rows}, {"Aggressor"})
+            self.assertEqual({row["prod_strategy_id"] for row in action_rows}, {"0"})
+            self.assertEqual({row["action_type"] for row in action_rows}, {"ioc_submit"})
+            self.assertEqual({row["trigger_type"] for row in action_rows}, {"market_data"})
+            self.assertEqual({row["time_in_force"] for row in action_rows}, {"ioc"})
+            self.assertEqual(
+                [row["client_order_id"] for row in action_rows],
+                [str(index) for index in range(1, len(action_rows) + 1)],
+            )
+            action_timestamps = {
+                row["client_order_id"]: int(row["timestamp"]) for row in action_rows
+            }
+
+            with output.responses_csv.open() as handle:
+                response_rows = list(csv.DictReader(handle))
+            response_types = [row["response_type"] for row in response_rows]
+            self.assertEqual(response_types.count("accepted"), 30)
+            self.assertEqual(response_types.count("fill"), 26)
+            self.assertEqual(response_types.count("expired"), 4)
+            self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
+            response_deltas_ns = {
+                int(row["timestamp"]) - action_timestamps[row["client_order_id"]]
+                for row in response_rows
+            }
+            self.assertEqual(response_deltas_ns, {400_000_000})
+            with output.states_csv_path.open() as handle:
+                state_rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [row["state"] for row in state_rows],
+                ["normal_paused", "normal"],
+            )
+
+    def test_perpl_midpoint_quoter_simulation_matches_fixtures(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        expected_dir = (
+            self.FIXTURES
+            / "simulations/perpl_midpoint_2026-06-29_042000_043500"
+        )
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+
+            result = self._perpl_simulation(output).run(self.REPO_ROOT, cargo=cargo)
+            expected_result = json.loads((expected_dir / "result.json").read_text())
+
+            self.assertEqual(result.summary, expected_result)
+            self.assertEqual(result.summary["num_orders_sent"], 422)
+            self.assertEqual(result.summary["num_orders_cancelled"], 408)
+            self.assertEqual(result.summary["num_fills"], 12)
+            self.assertEqual(result.summary["ending_position"], 400.0)
+            self.assertAlmostEqual(result.summary["pnl"], 0.006199999999999761)
+            self.assertEqual(
+                output.actions_csv.read_text(),
+                (expected_dir / "actions.csv").read_text(),
+            )
+            self.assertEqual(
+                output.responses_csv.read_text(),
+                (expected_dir / "responses.csv").read_text(),
+            )
+            self.assertEqual(
+                output.states_csv_path.read_text(),
+                (expected_dir / "states.csv").read_text(),
+            )
+            with output.actions_csv.open() as handle:
+                action_rows = list(csv.DictReader(handle))
+            self.assertEqual(len(action_rows), 830)
+            self.assertEqual({row["actor_type"] for row in action_rows}, {"Quoter"})
+            self.assertEqual({row["prod_strategy_id"] for row in action_rows}, {"0"})
+            self.assertEqual({row["instrument"] for row in action_rows}, {"PERPL.MONAUSDP"})
+            self.assertEqual({row["trigger_type"] for row in action_rows}, {"market_data"})
+            self.assertEqual(
+                [
+                    row["client_order_id"]
+                    for row in action_rows
+                    if row["action_type"] == "submit"
+                ],
+                [str(index) for index in range(1, result.summary["num_orders_sent"] + 1)],
+            )
+            self.assertEqual(
+                {row["strategy_mode"] for row in action_rows},
+                {"normal", "normal_paused"},
+            )
+
+            with output.responses_csv.open() as handle:
+                response_rows = list(csv.DictReader(handle))
+            response_types = [row["response_type"] for row in response_rows]
+            self.assertEqual(response_types.count("accepted"), 422)
+            self.assertEqual(response_types.count("cancel_accepted"), 408)
+            self.assertEqual(response_types.count("fill"), 12)
+            self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
+            accepted = next(
+                row for row in response_rows if row["response_type"] == "accepted"
+            )
+            self.assertEqual(accepted["client_order_id"], "1")
+            self.assertEqual(accepted["actor_type"], "Quoter")
+            self.assertEqual(accepted["instrument"], "PERPL.MONAUSDP")
+            self.assertEqual(accepted["side"], "buy")
+            self.assertTrue(accepted["price"])
+            self.assertTrue(accepted["quantity"])
+            self.assertTrue(accepted["remaining_quantity"])
+            with output.states_csv_path.open() as handle:
+                state_rows = list(csv.DictReader(handle))
+            self.assertEqual(state_rows[0]["state"], "normal")
+            self.assertEqual(state_rows[-1]["state"], "normal")
+            self.assertEqual({row["state"] for row in state_rows}, {"normal", "normal_paused"})
+            self.assertIn("false", {row["fair_value_is_valid"] for row in state_rows})
+
+    def _simulation(
+        self,
+        output: SimulationOutput,
+        *,
+        submit_latency_to_md_ms: int = 0,
+        cancel_latency_to_md_ms: int = 0,
+        fill_delta_vs_md_ms: int = 0,
+    ) -> StrategySimulation:
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(
             valuation=valuation,
@@ -86,10 +313,15 @@ class StrategySimulationTests(unittest.TestCase):
             prop_skew_entry=0,
             prop_skew_exit=0,
             prop_maintain=0,
+            price_change_mode="cancel_and_submit",
         )
         strategy = Strategy(
             actors=[quoter],
-            pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1000},
+            pnl_monitor_params={
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1000,
+                "pnl_valuation_resume_delay_seconds": 0,
+            },
             max_short_position=10_000,
         )
         return StrategySimulation(
@@ -98,7 +330,88 @@ class StrategySimulationTests(unittest.TestCase):
             start_ns=self.START_NS,
             end_ns=self.END_NS,
             output=output,
-            simulator=SimulatorConfig("KURU.MONUSDC"),
+            simulator=SimulatorConfig(
+                "KURU.MONUSDC",
+                submit_latency_to_md_ms=submit_latency_to_md_ms,
+                cancel_latency_to_md_ms=cancel_latency_to_md_ms,
+                fill_delta_vs_md_ms=fill_delta_vs_md_ms,
+            ),
+            instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+            tick_sizes={"KURU.MONUSDC": 0.000001},
+            pnl_valuation=valuation.id,
+        )
+
+    def _perpl_simulation(self, output: SimulationOutput) -> StrategySimulation:
+        instrument = "PERPL.MONAUSDP"
+        valuation = Midpoint(instrument)
+        pnl_valuation = SpreadFilteredMidpointFitSignal(instrument).get_signal()
+        quoter = Quoter(
+            valuation=valuation,
+            instrument=instrument,
+            quantity=100,
+            max_position=300,
+            baseline_edge_bps=1,
+            prop_skew_entry=0,
+            prop_skew_exit=0,
+            prop_maintain=0,
+            price_change_mode="cancel_and_submit",
+        )
+        strategy = Strategy(
+            actors=[quoter],
+            pnl_valuation=pnl_valuation,
+            pnl_monitor_params={
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1000,
+                "pnl_valuation_resume_delay_seconds": 0,
+            },
+            max_short_position=1000,
+        )
+        return StrategySimulation(
+            strategy=strategy,
+            market_data_root=self.FIXTURES / "market_data",
+            start_ns=self.PERPL_START_NS,
+            end_ns=self.PERPL_END_NS,
+            output=output,
+            simulator=SimulatorConfig(
+                instrument,
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=400,
+            ),
+            instruments=[instrument],
+            tick_sizes={instrument: 0.000001},
+        )
+
+    def _aggressor_simulation(self, output: SimulationOutput) -> StrategySimulation:
+        valuation = Midpoint("COINBASE.MONUSD")
+        aggressor = Aggressor(
+            valuation=valuation,
+            instrument="KURU.MONUSDC",
+            quantity=1000,
+            max_position=10_000,
+            baseline_edge_bps=0,
+            prop_skew_entry=0,
+            prop_skew_exit=0,
+        )
+        strategy = Strategy(
+            actors=[aggressor],
+            pnl_monitor_params={
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1000,
+                "pnl_valuation_resume_delay_seconds": 0,
+            },
+            max_short_position=10_000,
+        )
+        return StrategySimulation(
+            strategy=strategy,
+            market_data_root=self.FIXTURES / "market_data",
+            start_ns=self.START_NS,
+            end_ns=self.END_NS,
+            output=output,
+            simulator=SimulatorConfig(
+                "KURU.MONUSDC",
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=400,
+            ),
             instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
             tick_sizes={"KURU.MONUSDC": 0.000001},
             pnl_valuation=valuation.id,

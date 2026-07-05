@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -15,13 +16,41 @@ from algo_trading.capture.historical_research import (
     HistoricalResearchConfig,
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
+    _run_checked,
     main,
     partitions_for_range,
 )
 from algo_trading.signals import Midpoint
+from algo_trading.strategy import (
+    Quoter,
+    SimulationOutput,
+    SimulatorConfig,
+    Strategy,
+    StrategySimulation,
+)
 
 
 class HistoricalResearchTests(unittest.TestCase):
+    def test_run_checked_includes_stdout_and_stderr_on_failure(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "historical research command failed") as error:
+            _run_checked(
+                [
+                    "python3",
+                    "-c",
+                    (
+                        "import sys; "
+                        "print('out text'); "
+                        "print('err text', file=sys.stderr); "
+                        "sys.exit(7)"
+                    ),
+                ]
+            )
+
+        message = str(error.exception)
+        self.assertIn("returncode: 7", message)
+        self.assertIn("out text", message)
+        self.assertIn("err text", message)
+
     def test_partitions_for_range_splits_by_day_and_deduplicates(self) -> None:
         partitions = partitions_for_range(
             ["KURU.MONUSDC", "KURU.MONUSDC", "COINBASE.MONUSD"],
@@ -283,6 +312,261 @@ class HistoricalResearchTests(unittest.TestCase):
                 "MARKET_DATA_ROOT=/data/market_data target/release/signal_dump --spec /data/historical_outputs/coinbase_demo/spec.json",
                 remote_run,
             )
+
+    def test_remote_capture_sharded_trims_overlaps_and_concatenates_csv(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_path = root / "capture.csv"
+            instrument = "COINBASE.MONUSD"
+            mid = Midpoint(instrument)
+            spec = DataCaptureSpec(
+                name="coinbase_demo",
+                signals=[mid],
+                capture_signals=[mid],
+                samplers=[BookSampler(instrument, bbo_price_only=True)],
+                start_ts=0,
+                end_ts=10_000_000_000,
+            )
+            client = RemoteHistoricalResearchClient(
+                RemoteHistoricalResearchConfig(
+                    host="hetzner",
+                    user="algo",
+                    repo_path="/srv/algo-mm",
+                    market_data_root="/data/market_data",
+                    catalog_root="/data/algo-mm-catalog",
+                    remote_output_root="/data/historical_outputs",
+                )
+            )
+            uploaded_specs: list[dict[str, object]] = []
+
+            def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+                if argv[0] == "scp" and str(argv[-1]).startswith("algo@"):
+                    uploaded_specs.append(
+                        json.loads(Path(argv[-2]).read_text(encoding="utf-8"))
+                    )
+                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                    shard_name = Path(argv[-1]).name
+                    rows_by_shard = {
+                        "shard-0000.csv": "timestamp,mid\n0,10\n3000000000,13\n4000000000,14\n",
+                        "shard-0001.csv": "timestamp,mid\n4000000000,24\n7000000000,27\n8000000000,28\n",
+                        "shard-0002.csv": "timestamp,mid\n8000000000,38\n9000000000,39\n10000000000,40\n",
+                    }
+                    Path(argv[-1]).write_text(rows_by_shard[shard_name], encoding="utf-8")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                result = client.capture_data_sharded(
+                    spec,
+                    output_path=output_path,
+                    shard_duration_seconds=4,
+                    lookahead_padding_seconds=1,
+                    init_lookback_seconds=2,
+                    prefetch=False,
+                    runner=fake_runner,
+                )
+
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(
+                output_path.read_text(encoding="utf-8"),
+                "timestamp,mid\n"
+                "0,10\n"
+                "3000000000,13\n"
+                "4000000000,24\n"
+                "7000000000,27\n"
+                "8000000000,38\n"
+                "9000000000,39\n",
+            )
+            self.assertIn("remote sharded capture wrote 6 rows", stdout.getvalue())
+            self.assertEqual(
+                [
+                    (
+                        spec_payload["name"],
+                        spec_payload["init_ts"],
+                        spec_payload["start_ts"],
+                        spec_payload["end_ts"],
+                    )
+                    for spec_payload in uploaded_specs
+                ],
+                [
+                    ("coinbase_demo_shard_0000", 0, 0, 5_000_000_000),
+                    (
+                        "coinbase_demo_shard_0001",
+                        2_000_000_000,
+                        4_000_000_000,
+                        9_000_000_000,
+                    ),
+                    (
+                        "coinbase_demo_shard_0002",
+                        6_000_000_000,
+                        8_000_000_000,
+                        10_000_000_000,
+                    ),
+                ],
+            )
+
+    def test_remote_simulation_runs_on_host_and_copies_archive_back(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = SimulationOutput(
+                actions_csv=root / "actions.csv",
+                responses_csv=root / "responses.csv",
+            )
+            valuation = Midpoint("COINBASE.MONUSD")
+            quoter = Quoter(
+                valuation=valuation,
+                instrument="KURU.MONUSDC",
+                quantity=1000,
+                max_position=3000,
+                baseline_edge_bps=0.5,
+                prop_skew_entry=0,
+                prop_skew_exit=0,
+                prop_maintain=0,
+            )
+            simulation = StrategySimulation(
+                strategy=Strategy(
+                    actors=[quoter],
+                    pnl_monitor_params={
+                        "drawdown_reduce": 500,
+                        "drawdown_shutdown": 1000,
+                    },
+                ),
+                market_data_root=Path("/local/market_data"),
+                start_ns=1782018000000000000,
+                end_ns=1782018300000000000,
+                output=output,
+                simulator=SimulatorConfig("KURU.MONUSDC"),
+                instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+                tick_sizes={"KURU.MONUSDC": 0.000001},
+                pnl_valuation=valuation.id,
+            )
+            client = RemoteHistoricalResearchClient(
+                RemoteHistoricalResearchConfig(
+                    host="hetzner",
+                    user="algo",
+                    repo_path="/srv/algo-mm",
+                    market_data_root="/data/market_data",
+                    catalog_root="/data/algo-mm-catalog",
+                    remote="hetzner:algo-trading",
+                    remote_rclone_config_path="/etc/algo-mm/rclone.conf",
+                    remote_output_root="/data/historical_outputs",
+                )
+            )
+            commands: list[list[str]] = []
+            uploaded_spec: dict[str, object] | None = None
+
+            def write_result_archive(path: Path) -> None:
+                with tarfile.open(path, "w:gz") as archive:
+                    for name, text in {
+                        "actions.csv": "timestamp,action_type\n1,submit\n",
+                        "responses.csv": "timestamp,response_type\n1,accepted\n",
+                        "states.csv": "timestamp,state\n1,normal\n",
+                        "summary.json": json.dumps(
+                            {
+                                "pnl": 0.0,
+                                "num_orders_sent": 1,
+                                "num_orders_cancelled": 0,
+                                "num_fills": 0,
+                                "ending_position": 0.0,
+                            }
+                        ),
+                    }.items():
+                        data = text.encode("utf-8")
+                        info = tarfile.TarInfo(name)
+                        info.size = len(data)
+                        archive.addfile(info, io.BytesIO(data))
+
+            def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+                nonlocal uploaded_spec
+                commands.append(argv)
+                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                    write_result_archive(Path(argv[-1]))
+                if argv[0] == "scp" and str(argv[-1]).startswith("algo@"):
+                    uploaded_spec = json.loads(
+                        Path(argv[-2]).read_text(encoding="utf-8")
+                    )
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                result = client.run_simulation(simulation, runner=fake_runner)
+
+            self.assertEqual(result.summary["num_orders_sent"], 1)
+            self.assertEqual(
+                output.actions_csv.read_text(),
+                "timestamp,action_type\n1,submit\n",
+            )
+            self.assertEqual(
+                output.responses_csv.read_text(),
+                "timestamp,response_type\n1,accepted\n",
+            )
+            self.assertEqual(
+                output.states_csv_path.read_text(),
+                "timestamp,state\n1,normal\n",
+            )
+            self.assertEqual(
+                (root / "summary.json").read_text(),
+                json.dumps(
+                    {
+                        "pnl": 0.0,
+                        "num_orders_sent": 1,
+                        "num_orders_cancelled": 0,
+                        "num_fills": 0,
+                        "ending_position": 0.0,
+                    }
+                ),
+            )
+            progress = stdout.getvalue()
+            self.assertIn("remote simulation completed at ", progress)
+            self.assertIn("remote simulation copied back to ", progress)
+            self.assertIsNotNone(uploaded_spec)
+            assert uploaded_spec is not None
+            self.assertEqual(uploaded_spec["market_data_root"], "/data/market_data")
+            self.assertEqual(
+                uploaded_spec["output"],
+                {
+                    "actions_csv": (
+                        "/data/historical_outputs/"
+                        "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                        "actions.csv"
+                    ),
+                    "responses_csv": (
+                        "/data/historical_outputs/"
+                        "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                        "responses.csv"
+                    ),
+                    "states_csv": (
+                        "/data/historical_outputs/"
+                        "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                        "states.csv"
+                    ),
+                },
+            )
+
+            ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
+            prefetch_run = next(
+                command
+                for command in ssh_commands
+                if "scripts/historical_research.py prefetch" in command
+            )
+            self.assertIn("--instrument KURU.MONUSDC", prefetch_run)
+            self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)
+            remote_run = next(
+                command
+                for command in ssh_commands
+                if "strategy_simulation_replay" in command
+            )
+            self.assertIn(
+                "MARKET_DATA_ROOT=/data/market_data "
+                "target/release/strategy_simulation_replay "
+                "--config /data/historical_outputs/"
+                "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                "simulation.json",
+                remote_run,
+            )
+            self.assertIn("summary.json", remote_run)
+            self.assertIn("states.csv", remote_run)
+            self.assertIn("tar -czf", remote_run)
 
     def test_cli_partitions_prints_needed_partitions(self) -> None:
         stdout = io.StringIO()

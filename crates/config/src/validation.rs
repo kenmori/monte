@@ -60,6 +60,7 @@ impl Default for ValidationRegistry {
                 "Midpoint",
                 "LinearCombination",
                 "Constant",
+                "Invalid",
                 "Cond",
                 "TimeClock",
                 "EMA",
@@ -68,6 +69,7 @@ impl Default for ValidationRegistry {
                 "Expression",
                 "Accumulator",
                 "Hold",
+                "PreviousPacket",
                 "BookField",
                 "BlockchainAttr",
                 "TradeAttrImpulse",
@@ -298,7 +300,7 @@ pub(crate) fn validate_lookaheads(
                 );
                 validate_positive_param(&lookahead.params, &path, "seconds", errors);
             }
-            "MarketUpdateLookahead" => {
+            "TradeCountLookahead" | "BBOPriceChangeLookahead" | "BBOQuantityChangeLookahead" => {
                 validate_lookahead_signal_ref(
                     &lookahead.params,
                     &path,
@@ -306,32 +308,8 @@ pub(crate) fn validate_lookaheads(
                     signal_ids,
                     errors,
                 );
+                validate_string_param(&lookahead.params, &path, "instrument", errors);
                 validate_positive_integer_param(&lookahead.params, &path, "length", errors);
-                for field in ["trades", "bbo_updates", "book_updates"] {
-                    match lookahead.params.get(field) {
-                        Some(value) => validate_bool_value(value, &path, field, errors),
-                        None => errors.push(ValidationError::new(
-                            format!("{path}.{field}"),
-                            "missing boolean field",
-                        )),
-                    }
-                }
-                let has_update_type =
-                    ["trades", "bbo_updates", "book_updates"]
-                        .into_iter()
-                        .any(|field| {
-                            lookahead
-                                .params
-                                .get(field)
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false)
-                        });
-                if !has_update_type {
-                    errors.push(ValidationError::new(
-                        path,
-                        "at least one of trades, bbo_updates, or book_updates must be true",
-                    ));
-                }
             }
             "VolumeLookahead" => {
                 validate_lookahead_signal_ref(
@@ -442,6 +420,7 @@ pub(crate) fn validate_actors(
 
         if actor_type == "Quoter" {
             validate_non_negative_param(&actor.params, &owner, "prop_maintain", errors);
+            validate_quoter_price_change_mode(&actor.params, &owner, errors);
         }
     }
 }
@@ -458,6 +437,12 @@ pub(crate) fn validate_pnl_monitor_params(
     let shutdown = validate_non_negative_option(
         params.drawdown_shutdown,
         "pnl_monitor_params.drawdown_shutdown",
+        errors,
+    );
+    validate_optional_number(
+        params.pnl_valuation_resume_delay_seconds,
+        "pnl_monitor_params.pnl_valuation_resume_delay_seconds",
+        AllowNegative::No,
         errors,
     );
 
@@ -543,14 +528,23 @@ pub(crate) fn validate_samplers(
                 if let Some(value) = sampler.params.get("bbo_quantity_only") {
                     validate_bool_value(value, &path, "bbo_quantity_only", errors);
                 }
+                if let Some(value) = sampler.params.get("intra_packet") {
+                    validate_bool_value(value, &path, "intra_packet", errors);
+                }
             }
             "TradeSampler" => {
                 validate_string_param(&sampler.params, &path, "instrument", errors);
+                if sampler.params.contains_key("end_of_packet") {
+                    errors.push(ValidationError::new(
+                        format!("{path}.end_of_packet"),
+                        "use intra_packet",
+                    ));
+                }
                 if sampler.params.contains_key("min_quantity") {
                     validate_non_negative_param(&sampler.params, &path, "min_quantity", errors);
                 }
-                if let Some(value) = sampler.params.get("end_of_packet") {
-                    validate_bool_value(value, &path, "end_of_packet", errors);
+                if let Some(value) = sampler.params.get("intra_packet") {
+                    validate_bool_value(value, &path, "intra_packet", errors);
                 }
             }
             "ClockSampler" => {
@@ -757,6 +751,7 @@ pub(crate) fn validate_strategy_venue_compatibility(
 pub(crate) fn validate_pnl_valuation(
     pnl_valuation: Option<&SignalId>,
     strategy: &StrategyConfig,
+    path: impl Into<String>,
     errors: &mut Vec<ValidationError>,
 ) {
     let Some(pnl_valuation) = pnl_valuation else {
@@ -768,7 +763,7 @@ pub(crate) fn validate_pnl_valuation(
         .any(|signal| signal.id.as_ref() == Some(pnl_valuation))
     {
         errors.push(ValidationError::new(
-            "pnl_valuation",
+            path,
             format!("unknown PnL valuation signal {pnl_valuation}"),
         ));
     }
@@ -905,6 +900,25 @@ fn validate_string_param(
         Some(Value::String(_)) => {}
         Some(_) => errors.push(ValidationError::new(path, "must be a string")),
         None => errors.push(ValidationError::new(path, "missing string field")),
+    }
+}
+
+fn validate_quoter_price_change_mode(
+    params: &Map<String, Value>,
+    owner: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    let Some(value) = params.get("price_change_mode") else {
+        return;
+    };
+    let path = format!("{owner}.price_change_mode");
+    match value.as_str() {
+        Some("cancel_then_submit" | "cancel_and_submit" | "modify") => {}
+        Some(_) => errors.push(ValidationError::new(
+            path,
+            "must be one of cancel_then_submit, cancel_and_submit, modify",
+        )),
+        None => errors.push(ValidationError::new(path, "must be a string")),
     }
 }
 

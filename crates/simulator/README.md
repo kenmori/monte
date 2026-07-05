@@ -14,8 +14,12 @@ Order requests are applied in market-data time:
 
 - Submit requests become visible after `submit_latency_to_md_ms`.
 - Cancel requests become visible after `cancel_latency_to_md_ms`.
+- Fill notifications are timestamped at the source market-data timestamp plus
+  `fill_delta_vs_md_ms`, which may be positive or negative.
 - Pending submissions can be canceled before they become visible.
 - Accepted orders are live only after the simulator emits the accept event.
+- Filled orders leave the simulated exchange state at the source market-data
+  timestamp, regardless of the fill notification timestamp.
 
 The simulator does not create synthetic market-data updates. It records simulated
 order and fill events separately from source market data.
@@ -119,6 +123,14 @@ aggressed size from the real order's remaining size, so liquidity removed by our
 simulated orders cannot reappear later. The total size aggressed against a real
 order is capped by that real order's remaining source size.
 
+## IOC Submissions
+
+Immediate-or-cancel submissions use the same crossing model as aggressive limit
+submissions. Any size that crosses visible real liquidity fills immediately at
+the resting real order's price. The simulator then emits an `Expired` order
+event for any unfilled remainder and removes the order from live simulated
+state, so IOC orders never rest on the simulated book.
+
 ## Logs
 
 `OrderBookExchangeSimulator::write_csv_logs` writes low-level simulator order
@@ -127,7 +139,8 @@ instead:
 
 - `actions.csv` records strategy actions, including `position_instr` at the
   action timestamp.
-- `fills.csv` records strategy fill records.
+- `responses.csv` records simulated order acceptances, cancel acceptances,
+  expirations, and fills.
 
 The Python `StrategySimulation` helper configures those output paths and returns
 the parsed simulator summary JSON.
@@ -136,7 +149,8 @@ the parsed simulator summary JSON.
 
 - Only the configured simulator instrument is executable in one simulator
   instance.
-- GTC limit orders are supported. Other order types are rejected.
+- GTC limit orders and IOC orders are supported. Other order shapes are
+  rejected.
 - Fees are recorded as zero in simulator-generated fills.
 - Simulated orders do not match against other simulated orders.
 - Exact same-price queue simulation requires stable source order ids in the

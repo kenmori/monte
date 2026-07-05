@@ -7,6 +7,8 @@ from .signal import Signal
 
 @dataclass(frozen=True)
 class TradeAttrImpulse(Signal):
+    """Impulse signal that emits one selected attribute for each trade."""
+
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in {"side", "price", "quantity", "signed_quantity"}:
             raise ValueError(
@@ -25,7 +27,7 @@ class TradeAttrImpulse(Signal):
     def attr(self) -> str:
         return str(self.params["attr"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"TradeAttrImpulse({self.instrument}, {self.attr})"
 
     @property
@@ -35,6 +37,8 @@ class TradeAttrImpulse(Signal):
 
 @dataclass(frozen=True)
 class TradePacketAccumulatorImpulse(Signal):
+    """Impulse signal that emits a packet-level aggregate over trades."""
+
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in {"count", "quantity", "signed_quantity", "average_price"}:
             raise ValueError(
@@ -53,7 +57,7 @@ class TradePacketAccumulatorImpulse(Signal):
     def attr(self) -> str:
         return str(self.params["attr"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"TradePacketAccumulatorImpulse({self.instrument}, {self.attr})"
 
     @property

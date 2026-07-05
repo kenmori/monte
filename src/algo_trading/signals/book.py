@@ -7,6 +7,8 @@ from .signal import Signal
 
 @dataclass(frozen=True)
 class Midpoint(Signal):
+    """Best-bid/best-ask midpoint signal for one instrument."""
+
     def __init__(self, instrument: str) -> None:
         super().__init__(name="Midpoint", params={"instrument": instrument})
 
@@ -14,7 +16,7 @@ class Midpoint(Signal):
     def instrument(self) -> str:
         return str(self.params["instrument"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return f"Midpoint({self.instrument})"
 
     @property
@@ -24,6 +26,8 @@ class Midpoint(Signal):
 
 @dataclass(frozen=True)
 class BookField(Signal):
+    """Book field signal for a bid or ask price/quantity level."""
+
     def __init__(
         self,
         instrument: str,
@@ -63,7 +67,7 @@ class BookField(Signal):
     def level(self) -> int:
         return int(self.params["level"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "BookField("
             f"{self.instrument}, {self.side}.{self.field}[{self.level}]"
@@ -77,6 +81,8 @@ class BookField(Signal):
 
 @dataclass(frozen=True)
 class PriceForSize(Signal):
+    """Book-derived price required to execute a target base quantity."""
+
     def __init__(
         self,
         instrument: str,
@@ -114,13 +120,19 @@ class PriceForSize(Signal):
     def invalid_if_out_of_size(self) -> bool:
         return bool(self.params["invalid_if_out_of_size"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         suffix = "" if self.invalid_if_out_of_size else ", invalid_if_out_of_size=False"
         return (
             "PriceForSize("
             f"{self.instrument}, qty={self.target_qty}, metric={self.metric}{suffix}"
             ")"
         )
+
+    def _compact_readable_str(self) -> str:
+        parts = [self.instrument, f"qty={self.target_qty}"]
+        if self.metric != "mean":
+            parts.append(f"metric={self.metric}")
+        return f"PriceForSize({', '.join(parts)})"
 
     @property
     def required_instruments(self) -> set[str]:
@@ -129,6 +141,8 @@ class PriceForSize(Signal):
 
 @dataclass(frozen=True)
 class PriceForNotional(Signal):
+    """Book-derived price required to execute a target quote notional."""
+
     def __init__(
         self,
         instrument: str,
@@ -166,7 +180,7 @@ class PriceForNotional(Signal):
     def invalid_if_out_of_size(self) -> bool:
         return bool(self.params["invalid_if_out_of_size"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         suffix = "" if self.invalid_if_out_of_size else ", invalid_if_out_of_size=False"
         return (
             "PriceForNotional("
@@ -175,6 +189,12 @@ class PriceForNotional(Signal):
             ")"
         )
 
+    def _compact_readable_str(self) -> str:
+        parts = [self.instrument, f"notional={self.target_notional}"]
+        if self.metric != "mean":
+            parts.append(f"metric={self.metric}")
+        return f"PriceForNotional({', '.join(parts)})"
+
     @property
     def required_instruments(self) -> set[str]:
         return {self.instrument}
@@ -182,6 +202,8 @@ class PriceForNotional(Signal):
 
 @dataclass(frozen=True)
 class PriceForRestingQuantity(Signal):
+    """Book-derived price inferred from resting quantity across book levels."""
+
     def __init__(
         self,
         instrument: str,
@@ -213,7 +235,7 @@ class PriceForRestingQuantity(Signal):
     def levels(self) -> int:
         return int(self.params["levels"])
 
-    def readable_str(self) -> str:
+    def _readable_str(self) -> str:
         return (
             "PriceForRestingQuantity("
             f"{self.instrument}, metric={self.metric}, levels={self.levels}"

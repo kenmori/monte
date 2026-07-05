@@ -13,6 +13,8 @@ use std::io::{self, Write};
 pub enum RecordStrategyMode {
     Normal,
     ReducePosition,
+    NormalPaused,
+    ReducePositionPaused,
     Stopped,
 }
 
@@ -21,6 +23,8 @@ impl From<StrategyMode> for RecordStrategyMode {
         match mode {
             StrategyMode::Normal => Self::Normal,
             StrategyMode::ReducePosition => Self::ReducePosition,
+            StrategyMode::NormalPaused => Self::NormalPaused,
+            StrategyMode::ReducePositionPaused => Self::ReducePositionPaused,
             StrategyMode::Stopped => Self::Stopped,
         }
     }
@@ -32,6 +36,38 @@ pub enum ActionType {
     Submit,
     Cancel,
     IocSubmit,
+    Modify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionTriggerType {
+    MarketData,
+    EndOfPacket,
+    TimeClock,
+    Accepted,
+    Rejected,
+    CancelAccepted,
+    CancelRejected,
+    ModifyAccepted,
+    ModifyRejected,
+    Fill,
+    Expired,
+}
+
+impl ActionTriggerType {
+    pub fn from_order_event(event: &OrderEvent) -> Self {
+        match event {
+            OrderEvent::Accepted { .. } => Self::Accepted,
+            OrderEvent::Rejected { .. } => Self::Rejected,
+            OrderEvent::CancelAccepted { .. } => Self::CancelAccepted,
+            OrderEvent::CancelRejected { .. } => Self::CancelRejected,
+            OrderEvent::ModifyAccepted { .. } => Self::ModifyAccepted,
+            OrderEvent::ModifyRejected { .. } => Self::ModifyRejected,
+            OrderEvent::Filled { .. } => Self::Fill,
+            OrderEvent::Expired { .. } => Self::Expired,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,6 +111,7 @@ impl SignalRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionContextRecord {
     pub strategy_id: StrategyId,
+    pub prod_strategy_id: u64,
     pub actor_type: String,
     pub strategy_mode: RecordStrategyMode,
     pub strategy_position: f64,
@@ -89,6 +126,7 @@ pub struct DecisionContextRecord {
 impl DecisionContextRecord {
     pub fn new(
         strategy_id: impl Into<StrategyId>,
+        prod_strategy_id: u64,
         actor_type: impl Into<String>,
         strategy_mode: StrategyMode,
         strategy_position: f64,
@@ -98,6 +136,7 @@ impl DecisionContextRecord {
     ) -> Self {
         Self {
             strategy_id: strategy_id.into(),
+            prod_strategy_id,
             actor_type: actor_type.into(),
             strategy_mode: strategy_mode.into(),
             strategy_position,
@@ -120,10 +159,12 @@ impl DecisionContextRecord {
 pub struct ActionRecord {
     pub timestamp: Timestamp,
     pub strategy_id: StrategyId,
+    pub prod_strategy_id: u64,
     pub actor_id: ActorId,
     pub actor_type: String,
     pub strategy_mode: RecordStrategyMode,
     pub action_type: ActionType,
+    pub trigger_type: ActionTriggerType,
     pub client_order_id: Option<ClientOrderId>,
     pub instrument: InstrumentId,
     pub side: Side,
@@ -142,10 +183,41 @@ pub struct ActionRecord {
 
 impl ActionRecord {
     pub fn from_order_request(request: &OrderRequest, context: DecisionContextRecord) -> Self {
+        Self::from_order_request_with_live_order(request, context, None)
+    }
+
+    pub fn from_order_request_with_trigger(
+        request: &OrderRequest,
+        context: DecisionContextRecord,
+        trigger_type: ActionTriggerType,
+    ) -> Self {
+        Self::from_order_request_with_live_order_and_trigger(request, context, None, trigger_type)
+    }
+
+    pub fn from_order_request_with_live_order(
+        request: &OrderRequest,
+        context: DecisionContextRecord,
+        live_order: Option<&LiveOrder>,
+    ) -> Self {
+        Self::from_order_request_with_live_order_and_trigger(
+            request,
+            context,
+            live_order,
+            ActionTriggerType::MarketData,
+        )
+    }
+
+    pub fn from_order_request_with_live_order_and_trigger(
+        request: &OrderRequest,
+        context: DecisionContextRecord,
+        live_order: Option<&LiveOrder>,
+        trigger_type: ActionTriggerType,
+    ) -> Self {
         match request {
             OrderRequest::Submit(request) => Self {
                 timestamp: request.timestamp,
                 strategy_id: context.strategy_id,
+                prod_strategy_id: context.prod_strategy_id,
                 actor_id: request.actor_id.clone(),
                 actor_type: context.actor_type,
                 strategy_mode: context.strategy_mode,
@@ -154,6 +226,7 @@ impl ActionRecord {
                 } else {
                     ActionType::Submit
                 },
+                trigger_type,
                 client_order_id: Some(request.client_order_id.clone()),
                 instrument: request.instrument.clone(),
                 side: request.side,
@@ -169,20 +242,52 @@ impl ActionRecord {
                 bbo: context.bbo,
                 top_level_signals: context.top_level_signals,
             },
-            OrderRequest::Cancel(request) => Self {
+            OrderRequest::Cancel(request) => {
+                let order_price = live_order.map(|order| order.price);
+                let order_quantity = live_order.map(|order| order.remaining_quantity);
+                let order_type = live_order.map(|order| order.order_type);
+                let time_in_force = live_order.map(|order| order.time_in_force);
+                Self {
+                    timestamp: request.timestamp,
+                    strategy_id: context.strategy_id,
+                    prod_strategy_id: context.prod_strategy_id,
+                    actor_id: request.actor_id.clone(),
+                    actor_type: context.actor_type,
+                    strategy_mode: context.strategy_mode,
+                    action_type: ActionType::Cancel,
+                    trigger_type,
+                    client_order_id: Some(request.client_order_id.clone()),
+                    instrument: request.instrument.clone(),
+                    side: request.side,
+                    price: order_price,
+                    quantity: order_quantity,
+                    order_type,
+                    time_in_force,
+                    strategy_position: context.strategy_position,
+                    position_instr: context.position_instr,
+                    fair_value_signal_id: context.fair_value_signal_id,
+                    fair_value: context.fair_value,
+                    fair_value_is_valid: context.fair_value_is_valid,
+                    bbo: context.bbo,
+                    top_level_signals: context.top_level_signals,
+                }
+            }
+            OrderRequest::Modify(request) => Self {
                 timestamp: request.timestamp,
                 strategy_id: context.strategy_id,
+                prod_strategy_id: context.prod_strategy_id,
                 actor_id: request.actor_id.clone(),
                 actor_type: context.actor_type,
                 strategy_mode: context.strategy_mode,
-                action_type: ActionType::Cancel,
+                action_type: ActionType::Modify,
+                trigger_type,
                 client_order_id: Some(request.client_order_id.clone()),
                 instrument: request.instrument.clone(),
                 side: request.side,
-                price: None,
-                quantity: None,
-                order_type: None,
-                time_in_force: None,
+                price: Some(request.price),
+                quantity: Some(request.quantity),
+                order_type: Some(OrderType::Limit),
+                time_in_force: Some(TimeInForce::Gtc),
                 strategy_position: context.strategy_position,
                 position_instr: context.position_instr,
                 fair_value_signal_id: context.fair_value_signal_id,
@@ -199,6 +304,7 @@ impl ActionRecord {
 pub struct FillRecord {
     pub timestamp: Timestamp,
     pub strategy_id: StrategyId,
+    pub prod_strategy_id: u64,
     pub actor_id: ActorId,
     pub actor_type: String,
     pub client_order_id: ClientOrderId,
@@ -240,6 +346,7 @@ impl FillRecord {
         Some(Self {
             timestamp: *timestamp,
             strategy_id: context.strategy_id,
+            prod_strategy_id: context.prod_strategy_id,
             actor_id: order.actor_id.clone(),
             actor_type: context.actor_type,
             client_order_id: client_order_id.clone(),
@@ -381,6 +488,8 @@ mod tests {
         let record = ActionRecord::from_order_request(&request, context);
 
         assert_eq!(record.action_type, ActionType::Submit);
+        assert_eq!(record.trigger_type, ActionTriggerType::MarketData);
+        assert_eq!(record.prod_strategy_id, 42);
         assert_eq!(record.price, Some(99.98));
         assert_eq!(record.quantity, Some(1000.0));
         assert_eq!(record.position_instr, 50.0);
@@ -405,12 +514,88 @@ mod tests {
         let record = FillRecord::from_order_event(&event, &order, context()).unwrap();
 
         assert_eq!(record.transaction_hash, "tx-1");
+        assert_eq!(record.prod_strategy_id, 42);
         assert_eq!(record.remaining_quantity, 900.0);
         assert_eq!(record.strategy_position_after_fill, 50.0);
         assert_close(
             record.fill_edge_bps.unwrap(),
             (100.0 / 99.0 - 1.0) * 10_000.0,
         );
+    }
+
+    #[test]
+    fn cancel_action_record_captures_live_order_details() {
+        let live_order = live_order(Side::Buy, 900.0);
+        let request = OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {
+            timestamp: 300,
+            client_order_id: live_order.client_order_id.clone(),
+            venue_order_id: live_order.venue_order_id.clone(),
+            actor_id: live_order.actor_id.clone(),
+            instrument: live_order.instrument.clone(),
+            side: live_order.side,
+        });
+
+        let record = ActionRecord::from_order_request_with_live_order(
+            &request,
+            context(),
+            Some(&live_order),
+        );
+
+        assert_eq!(record.action_type, ActionType::Cancel);
+        assert_eq!(record.trigger_type, ActionTriggerType::MarketData);
+        assert_eq!(record.price, Some(99.0));
+        assert_eq!(record.quantity, Some(900.0));
+        assert_eq!(record.order_type, Some(OrderType::Limit));
+        assert_eq!(record.time_in_force, Some(TimeInForce::Gtc));
+    }
+
+    #[test]
+    fn modify_action_record_captures_replacement_details() {
+        let live_order = live_order(Side::Buy, 900.0);
+        let request = OrderRequest::Modify(algo_mm_execution::ModifyOrderRequest {
+            timestamp: 320,
+            client_order_id: live_order.client_order_id.clone(),
+            venue_order_id: live_order.venue_order_id.clone(),
+            actor_id: live_order.actor_id.clone(),
+            instrument: live_order.instrument.clone(),
+            side: live_order.side,
+            price: 98.75,
+            quantity: 500.0,
+        });
+
+        let record = ActionRecord::from_order_request_with_live_order(
+            &request,
+            context(),
+            Some(&live_order),
+        );
+
+        assert_eq!(record.action_type, ActionType::Modify);
+        assert_eq!(record.trigger_type, ActionTriggerType::MarketData);
+        assert_eq!(record.price, Some(98.75));
+        assert_eq!(record.quantity, Some(500.0));
+        assert_eq!(record.order_type, Some(OrderType::Limit));
+        assert_eq!(record.time_in_force, Some(TimeInForce::Gtc));
+    }
+
+    #[test]
+    fn action_record_can_capture_fill_trigger() {
+        let request = OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {
+            timestamp: 300,
+            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+            venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
+            actor_id: ActorId::from("Quoter:q"),
+            instrument: InstrumentId::from("KURU.MONUSDC"),
+            side: Side::Buy,
+        });
+
+        let record = ActionRecord::from_order_request_with_trigger(
+            &request,
+            context(),
+            ActionTriggerType::Fill,
+        );
+
+        assert_eq!(record.action_type, ActionType::Cancel);
+        assert_eq!(record.trigger_type, ActionTriggerType::Fill);
     }
 
     #[test]
@@ -484,11 +669,13 @@ mod tests {
         assert!(output.ends_with('\n'));
         assert!(output.contains("\"record_type\":\"action\""));
         assert!(output.contains("\"action_type\":\"cancel\""));
+        assert!(output.contains("\"trigger_type\":\"market_data\""));
     }
 
     fn context() -> DecisionContextRecord {
         DecisionContextRecord::new(
             "Strategy:s",
+            42,
             "Quoter",
             StrategyMode::Normal,
             50.0,

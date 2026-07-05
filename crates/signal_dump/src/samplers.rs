@@ -1,6 +1,7 @@
 use algo_mm_config::SamplerConfig;
 use algo_mm_core::{InstrumentId, SignalId};
 use algo_mm_engine::{MarketDataEngine, MarketDataEngineCycle};
+use algo_mm_feed::Feed;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value as JsonValue;
 
@@ -56,7 +57,8 @@ impl SamplerNode {
 
     pub(crate) fn on_end_of_packet(&mut self, engine: &MarketDataEngine) -> bool {
         match &mut self.state {
-            SamplerState::Book(_) | SamplerState::Clock(_) | SamplerState::Impulse(_) => false,
+            SamplerState::Book(sampler) => sampler.on_end_of_packet(),
+            SamplerState::Clock(_) | SamplerState::Impulse(_) => false,
             SamplerState::Trade(sampler) => sampler.on_end_of_packet(),
             SamplerState::EopSignal(sampler) => sampler.on_end_of_packet(engine),
         }
@@ -74,6 +76,8 @@ impl SamplerNode {
 struct BookSamplerState {
     instrument: InstrumentId,
     mode: BookSamplerMode,
+    intra_packet: bool,
+    packet_matched: bool,
     last_bbo: Option<BookBbo>,
 }
 
@@ -107,6 +111,16 @@ impl BookSamplerState {
             })
             .transpose()?
             .unwrap_or(false);
+        let intra_packet = config
+            .params
+            .get("intra_packet")
+            .map(|value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| anyhow!("BookSampler.intra_packet must be a boolean"))
+            })
+            .transpose()?
+            .unwrap_or(false);
         let mode = if bbo_price_only {
             BookSamplerMode::BboPrice
         } else if bbo_quantity_only {
@@ -118,44 +132,60 @@ impl BookSamplerState {
         Ok(Self {
             instrument,
             mode,
+            intra_packet,
+            packet_matched: false,
             last_bbo: None,
         })
     }
 
     fn on_market_data_cycle(&mut self, cycle: &MarketDataEngineCycle) -> bool {
-        let MarketDataEngineCycle::Book { update, .. } = cycle else {
+        let Some((feed, is_synthetic)) = book_cycle_feed(cycle) else {
             return false;
         };
-        if update.feed.instrument() != &self.instrument {
+        if feed.instrument() != &self.instrument {
             return false;
         }
         // Synthetic book callbacks refresh book-dependent signals after local
         // trade cleaning, but they are not source book events to sample on.
-        if update.is_synthetic {
+        if is_synthetic {
             return false;
         }
-        if self.mode == BookSamplerMode::AnyBookUpdate {
-            return true;
+        let should_sample = match &self.mode {
+            BookSamplerMode::AnyBookUpdate => true,
+            BookSamplerMode::BboPrice | BookSamplerMode::BboPriceOrQuantity => {
+                let bbo = BookBbo {
+                    bid: feed.best_bid().map(|level| (level.price, level.quantity)),
+                    ask: feed.best_ask().map(|level| (level.price, level.quantity)),
+                };
+                let should_sample = match (&self.mode, &self.last_bbo) {
+                    (_, None) => true,
+                    (BookSamplerMode::BboPrice, Some(last_bbo)) => !last_bbo.same_prices(&bbo),
+                    (BookSamplerMode::BboPriceOrQuantity, Some(last_bbo)) => last_bbo != &bbo,
+                    (BookSamplerMode::AnyBookUpdate, Some(_)) => true,
+                };
+                self.last_bbo = Some(bbo);
+                should_sample
+            }
+        };
+        if !self.intra_packet {
+            self.packet_matched |= should_sample;
+            return false;
         }
-
-        let bbo = BookBbo {
-            bid: update
-                .feed
-                .best_bid()
-                .map(|level| (level.price, level.quantity)),
-            ask: update
-                .feed
-                .best_ask()
-                .map(|level| (level.price, level.quantity)),
-        };
-        let should_sample = match (&self.mode, &self.last_bbo) {
-            (_, None) => true,
-            (BookSamplerMode::BboPrice, Some(last_bbo)) => !last_bbo.same_prices(&bbo),
-            (BookSamplerMode::BboPriceOrQuantity, Some(last_bbo)) => last_bbo != &bbo,
-            (BookSamplerMode::AnyBookUpdate, Some(_)) => true,
-        };
-        self.last_bbo = Some(bbo);
         should_sample
+    }
+
+    fn on_end_of_packet(&mut self) -> bool {
+        let matched = self.packet_matched;
+        self.packet_matched = false;
+        matched
+    }
+}
+
+fn book_cycle_feed(cycle: &MarketDataEngineCycle) -> Option<(&Feed, bool)> {
+    match cycle {
+        MarketDataEngineCycle::Book { update, .. } => Some((&update.feed, update.is_synthetic)),
+        MarketDataEngineCycle::MultiLevelBook { update, .. } => Some((&update.feed, false)),
+        MarketDataEngineCycle::Trade { .. } => None,
     }
 }
 
@@ -183,13 +213,16 @@ impl BookBbo {
 struct TradeSamplerState {
     instrument: InstrumentId,
     min_quantity: f64,
-    end_of_packet: bool,
+    intra_packet: bool,
     packet_quantity: f64,
 }
 
 impl TradeSamplerState {
     fn from_config(config: &SamplerConfig) -> Result<Self> {
         let instrument = string_param(config, "instrument")?.into();
+        if config.params.contains_key("end_of_packet") {
+            bail!("TradeSampler.end_of_packet is no longer supported; use intra_packet");
+        }
         let min_quantity = config
             .params
             .get("min_quantity")
@@ -203,13 +236,13 @@ impl TradeSamplerState {
         if min_quantity < 0.0 || !min_quantity.is_finite() {
             bail!("TradeSampler.min_quantity must be non-negative and finite");
         }
-        let end_of_packet = config
+        let intra_packet = config
             .params
-            .get("end_of_packet")
+            .get("intra_packet")
             .map(|value| {
                 value
                     .as_bool()
-                    .ok_or_else(|| anyhow!("TradeSampler.end_of_packet must be a boolean"))
+                    .ok_or_else(|| anyhow!("TradeSampler.intra_packet must be a boolean"))
             })
             .transpose()?
             .unwrap_or(false);
@@ -217,7 +250,7 @@ impl TradeSamplerState {
         Ok(Self {
             instrument,
             min_quantity,
-            end_of_packet,
+            intra_packet,
             packet_quantity: 0.0,
         })
     }
@@ -228,18 +261,18 @@ impl TradeSamplerState {
         };
         let matched =
             update.feed.instrument() == &self.instrument && update.update.size >= self.min_quantity;
-        if self.end_of_packet {
+        if self.intra_packet {
+            matched
+        } else {
             if update.feed.instrument() == &self.instrument {
                 self.packet_quantity += update.update.size;
             }
             false
-        } else {
-            matched
         }
     }
 
     fn on_end_of_packet(&mut self) -> bool {
-        if !self.end_of_packet {
+        if self.intra_packet {
             return false;
         }
         let should_sample = self.packet_quantity >= self.min_quantity && self.packet_quantity > 0.0;

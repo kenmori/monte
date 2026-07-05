@@ -12,18 +12,21 @@ import unittest
 from unittest.mock import patch
 
 from algo_trading.capture import (
+    BBOPriceChangeLookahead,
+    BBOQuantityChangeLookahead,
     BookSampler,
     ClockSampler,
     Capturer,
     DataCaptureSpec,
     EOPSignalSampler,
     ImpulseSampler,
-    MarketUpdateLookahead,
     SignalLookahead,
     TimeLookahead,
+    TradeCountLookahead,
     TradeSampler,
     VolumeLookahead,
 )
+from algo_trading.fit_signals import CumulativeTradeVolumeFitSignal
 from algo_trading.signals import (
     Accumulator,
     BlockchainAttr,
@@ -33,6 +36,7 @@ from algo_trading.signals import (
     EMA,
     Expression,
     Hold,
+    Invalid,
     LinearCombination,
     MarketDataCounter,
     Midpoint,
@@ -65,6 +69,287 @@ class DataCaptureSpecTests(unittest.TestCase):
         self.assertEqual(payload["metric"], "mean")
         self.assertEqual(payload["invalid_if_out_of_size"], True)
         self.assertEqual(signal.required_instruments, {"COINBASE.MONUSD"})
+
+    def test_invalid_signal_to_json_has_no_required_instruments(self) -> None:
+        signal = Invalid()
+
+        self.assertEqual(
+            signal.to_json(),
+            {
+                "id": signal.id,
+                "type": "Invalid",
+            },
+        )
+        self.assertTrue(signal.id.startswith("Invalid:"))
+        self.assertEqual(signal.required_instruments, set())
+
+    def test_signal_add_returns_expression_over_both_inputs(self) -> None:
+        left = Midpoint("COINBASE.MONUSD")
+        right = Constant(1.0)
+
+        signal = left + right
+
+        self.assertIsInstance(signal, Expression)
+        self.assertEqual(signal.expression, "s0+s1")
+        self.assertEqual(signal.signals, [left, right])
+        self.assertEqual(
+            signal.to_json(),
+            {
+                "id": signal.id,
+                "type": "Expression",
+                "expression": "s0+s1",
+                "signals": [left.id, right.id],
+            },
+        )
+
+    def test_signal_arithmetic_operators_return_expressions(self) -> None:
+        left = Midpoint("COINBASE.MONUSD")
+        right = Constant(2.0)
+
+        cases = [
+            (left - right, "s0-s1", [left, right]),
+            (left * right, "s0*s1", [left, right]),
+            (left / right, "s0/s1", [left, right]),
+            (10.0 + left, "s0+s1", [Constant(10.0), left]),
+            (10.0 - left, "s0-s1", [Constant(10.0), left]),
+            (10.0 * left, "s0*s1", [Constant(10.0), left]),
+            (10.0 / left, "s0/s1", [Constant(10.0), left]),
+            (left**right, "pow(s0,s1)", [left, right]),
+            (2.0**left, "pow(s0,s1)", [Constant(2.0), left]),
+            (-left, "-s0", [left]),
+            (abs(left), "abs(s0)", [left]),
+            (left < right, "s0<s1", [left, right]),
+            (left <= right, "s0<=s1", [left, right]),
+            (left > right, "s0>s1", [left, right]),
+            (left >= right, "s0>=s1", [left, right]),
+        ]
+
+        for signal, expression, inputs in cases:
+            with self.subTest(expression=expression):
+                self.assertIsInstance(signal, Expression)
+                self.assertEqual(signal.expression, expression)
+                self.assertEqual(signal.signals, inputs)
+
+    def test_signal_readable_str_expands_dependencies(self) -> None:
+        expression = Midpoint("COINBASE.MONUSD") + Constant(1.0)
+        signal = EMA(
+            input=expression,
+            clock=TimeClock(1.0),
+            length=Constant(10),
+        )
+
+        self.assertEqual(
+            signal.readable_str(),
+            "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+        )
+        self.assertEqual(
+            signal.readable_str(expand=True),
+            "\n".join(
+                [
+                    "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+                    "  input: Expression(s0+s1)",
+                    "    s0: Midpoint(COINBASE.MONUSD)",
+                    "    s1: Constant(1.0)",
+                    "  clock: TimeClock(1.0s)",
+                    "  length: Constant(10)",
+                ]
+            ),
+        )
+
+    def test_single_input_expression_readable_str_expands_inline(self) -> None:
+        instr = "KURU.MONUSDC"
+        signal = Expression("s0 != 0", [TradeAttrImpulse(instr, "quantity")])
+
+        self.assertEqual(
+            signal.readable_str(expand=True),
+            "Expression(s0 != 0, s0=TradeAttrImpulse(KURU.MONUSDC, quantity))",
+        )
+
+    def test_single_input_expression_readable_str_keeps_nested_child_expanded(
+        self,
+    ) -> None:
+        instr = "KURU.MONUSDC"
+        signal = Expression(
+            "s0 != 0",
+            [PreviousPacket(TradeAttrImpulse(instr, "quantity"))],
+        )
+
+        self.assertEqual(
+            signal.readable_str(expand=True),
+            "\n".join(
+                [
+                    "Expression(s0 != 0)",
+                    "  s0: PreviousPacket(input=TradeAttrImpulse)",
+                    "    input: TradeAttrImpulse(KURU.MONUSDC, quantity)",
+                ]
+            ),
+        )
+
+    def test_signal_readable_str_labels_previous_packet_input(self) -> None:
+        instr = "KURU.MONUSDC"
+        signal = Expression(
+            "s0+s1",
+            [
+                Midpoint(instr),
+                PreviousPacket(TradeAttrImpulse(instr, "price")),
+            ],
+        )
+
+        self.assertEqual(
+            signal.readable_str(expand=True),
+            "\n".join(
+                [
+                    "Expression(s0+s1)",
+                    "  s0: Midpoint(KURU.MONUSDC)",
+                    "  s1: PreviousPacket(input=TradeAttrImpulse)",
+                    "    input: TradeAttrImpulse(KURU.MONUSDC, price)",
+                ]
+            ),
+        )
+
+    def test_linear_combination_readable_str_expands_as_weighted_terms(self) -> None:
+        def trade_average(instrument: str) -> WeightedEMA:
+            trade_quantity = TradeAttrImpulse(instrument, "quantity")
+            return WeightedEMA(
+                input=TradeAttrImpulse(instrument, "price"),
+                weight=trade_quantity,
+                clock=Expression("s0 != 0", [trade_quantity]),
+                length=Constant(5),
+            )
+
+        valuation = Expression(
+            "s0+s1",
+            [
+                Midpoint("COINBASE.MONUSD"),
+                LinearCombination(
+                    weights=[
+                        0.2635684378574077,
+                        0.1431671729730569,
+                        0.05759110656388221,
+                        0.06555254621618145,
+                        0.007078071463347022,
+                        0.042246959068918025,
+                        -0.5792042941427934,
+                    ],
+                    signals=[
+                        trade_average("BINANCE.MONUSDTP"),
+                        Midpoint("BYBIT.MONUSDT"),
+                        Midpoint("BYBIT.MONUSDTP"),
+                        PriceForNotional(
+                            "COINBASE.MONUSD",
+                            10000,
+                            invalid_if_out_of_size=False,
+                        ),
+                        PriceForNotional(
+                            "COINBASE.MONUSD",
+                            250000,
+                            invalid_if_out_of_size=False,
+                        ),
+                        trade_average("COINBASE.MONUSD"),
+                        Midpoint("COINBASE.MONUSD"),
+                    ],
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            valuation.readable_str(expand=True),
+            "\n".join(
+                [
+                    "Expression(",
+                    "  Midpoint(COINBASE.MONUSD)",
+                    "  + LinearCombination(",
+                    (
+                        "      +0.263568 * WeightedEMA("
+                        "input=TradeAttrImpulse, "
+                        "weight=TradeAttrImpulse, "
+                        "length=5, "
+                        "clock=Expression)"
+                    ),
+                    "          input: TradeAttrImpulse(BINANCE.MONUSDTP, price)",
+                    "          weight: TradeAttrImpulse(BINANCE.MONUSDTP, quantity)",
+                    (
+                        "          clock: Expression(s0 != 0, "
+                        "s0=TradeAttrImpulse(BINANCE.MONUSDTP, quantity))"
+                    ),
+                    "          length: Constant(5)",
+                    "      +0.143167 * Midpoint(BYBIT.MONUSDT)",
+                    "      +0.057591 * Midpoint(BYBIT.MONUSDTP)",
+                    (
+                        "      +0.065553 * "
+                        "PriceForNotional(COINBASE.MONUSD, notional=10000, "
+                        "metric=mean, invalid_if_out_of_size=False)"
+                    ),
+                    (
+                        "      +0.007078 * "
+                        "PriceForNotional(COINBASE.MONUSD, notional=250000, "
+                        "metric=mean, invalid_if_out_of_size=False)"
+                    ),
+                    (
+                        "      +0.042247 * WeightedEMA("
+                        "input=TradeAttrImpulse, "
+                        "weight=TradeAttrImpulse, "
+                        "length=5, "
+                        "clock=Expression)"
+                    ),
+                    "          input: TradeAttrImpulse(COINBASE.MONUSD, price)",
+                    "          weight: TradeAttrImpulse(COINBASE.MONUSD, quantity)",
+                    (
+                        "          clock: Expression(s0 != 0, "
+                        "s0=TradeAttrImpulse(COINBASE.MONUSD, quantity))"
+                    ),
+                    "          length: Constant(5)",
+                    "      -0.579204 * Midpoint(COINBASE.MONUSD)",
+                    "    )",
+                    ")",
+                ]
+            ),
+        )
+
+    def test_linear_combination_expands_expression_terms(self) -> None:
+        trade = PriceForNotional(
+            "COINBASE.ETHUSD",
+            10000,
+            invalid_if_out_of_size=False,
+        )
+        ref = PriceForNotional(
+            "BINANCE.ETHUSDTP",
+            10000,
+            invalid_if_out_of_size=False,
+        )
+        relative = Expression(
+            "s0 + s1 * (s2 - s3)",
+            [trade, Constant(2), ref, PreviousPacket(ref)],
+        )
+        linear = LinearCombination(weights=[0.5], signals=[relative])
+
+        self.assertEqual(
+            linear.readable_str(expand=True),
+            "\n".join(
+                [
+                    "LinearCombination(",
+                    "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
+                    (
+                        "      s0: PriceForNotional(COINBASE.ETHUSD, "
+                        "notional=10000, metric=mean, "
+                        "invalid_if_out_of_size=False)"
+                    ),
+                    "      s1: Constant(2)",
+                    (
+                        "      s2: PriceForNotional(BINANCE.ETHUSDTP, "
+                        "notional=10000, metric=mean, "
+                        "invalid_if_out_of_size=False)"
+                    ),
+                    "      s3: PreviousPacket(input=PriceForNotional)",
+                    (
+                        "        input: PriceForNotional(BINANCE.ETHUSDTP, "
+                        "notional=10000, metric=mean, "
+                        "invalid_if_out_of_size=False)"
+                    ),
+                    ")",
+                ]
+            ),
+        )
 
     def test_price_for_size_metric_is_validated(self) -> None:
         self.assertEqual(PriceForSize("COINBASE.MONUSD", 1000, metric="bid").metric, "bid")
@@ -266,7 +551,15 @@ class DataCaptureSpecTests(unittest.TestCase):
         self.assertEqual(first.instrument, "COINBASE.MONUSD")
         self.assertTrue(first.bbo_price_only)
         self.assertFalse(first.bbo_quantity_only)
+        self.assertFalse(first.intra_packet)
         self.assertEqual(first.required_instruments, {"COINBASE.MONUSD"})
+        intra_packet_book_sampler = BookSampler(
+            "COINBASE.MONUSD", bbo_price_only=True, intra_packet=True
+        )
+        self.assertTrue(intra_packet_book_sampler.intra_packet)
+        self.assertNotEqual(first.id, intra_packet_book_sampler.id)
+        with self.assertRaisesRegex(ValueError, "intra_packet"):
+            BookSampler("COINBASE.MONUSD", intra_packet="true")  # type: ignore[arg-type]
         self.assertEqual(
             TradeSampler("COINBASE.MONUSD", min_quantity=1000).required_instruments,
             {"COINBASE.MONUSD"},
@@ -274,13 +567,15 @@ class DataCaptureSpecTests(unittest.TestCase):
         default_trade_sampler = TradeSampler("COINBASE.MONUSD")
         self.assertEqual(default_trade_sampler.instrument, "COINBASE.MONUSD")
         self.assertEqual(default_trade_sampler.min_quantity, 0)
-        self.assertFalse(default_trade_sampler.end_of_packet)
+        self.assertFalse(default_trade_sampler.intra_packet)
         self.assertNotIn("end_of_packet", default_trade_sampler.to_json())
-        eop_trade_sampler = TradeSampler("COINBASE.MONUSD", end_of_packet=True)
-        self.assertTrue(eop_trade_sampler.end_of_packet)
-        self.assertTrue(eop_trade_sampler.to_json()["end_of_packet"])
-        with self.assertRaisesRegex(ValueError, "end_of_packet"):
-            TradeSampler("COINBASE.MONUSD", end_of_packet="true")  # type: ignore[arg-type]
+        self.assertFalse(default_trade_sampler.to_json()["intra_packet"])
+        intra_packet_trade_sampler = TradeSampler("COINBASE.MONUSD", intra_packet=True)
+        self.assertTrue(intra_packet_trade_sampler.intra_packet)
+        self.assertTrue(intra_packet_trade_sampler.to_json()["intra_packet"])
+        self.assertNotEqual(default_trade_sampler.id, intra_packet_trade_sampler.id)
+        with self.assertRaisesRegex(ValueError, "intra_packet"):
+            TradeSampler("COINBASE.MONUSD", intra_packet="true")  # type: ignore[arg-type]
         self.assertEqual(ClockSampler(interval_ms=500).required_instruments, set())
         self.assertEqual(
             EOPSignalSampler(
@@ -298,12 +593,20 @@ class DataCaptureSpecTests(unittest.TestCase):
         clock = ClockSampler(interval_ms=250)
         midpoint = Midpoint("COINBASE.MONUSD")
         time_lookahead = TimeLookahead(midpoint, seconds=1.5)
-        market_update_lookahead = MarketUpdateLookahead(
+        trade_count_lookahead = TradeCountLookahead(
             midpoint,
+            "COINBASE.MONUSD",
             length=3,
-            trades=True,
-            bbo_updates=False,
-            book_updates=True,
+        )
+        bbo_price_lookahead = BBOPriceChangeLookahead(
+            midpoint,
+            "COINBASE.MONUSD",
+            length=2,
+        )
+        bbo_quantity_lookahead = BBOQuantityChangeLookahead(
+            midpoint,
+            "COINBASE.MONUSD",
+            length=4,
         )
         volume_lookahead = VolumeLookahead(midpoint, "KURU.MONUSDC", 10_000)
         clock_signal = Constant(1.0)
@@ -318,10 +621,15 @@ class DataCaptureSpecTests(unittest.TestCase):
         self.assertEqual(clock.interval_ms, 250)
         self.assertEqual(time_lookahead.signal, midpoint)
         self.assertEqual(time_lookahead.seconds, 1.5)
-        self.assertEqual(market_update_lookahead.length, 3)
-        self.assertTrue(market_update_lookahead.trades)
-        self.assertFalse(market_update_lookahead.bbo_updates)
-        self.assertTrue(market_update_lookahead.book_updates)
+        self.assertEqual(trade_count_lookahead.signal, midpoint)
+        self.assertEqual(trade_count_lookahead.instrument, "COINBASE.MONUSD")
+        self.assertEqual(trade_count_lookahead.length, 3)
+        self.assertEqual(bbo_price_lookahead.signal, midpoint)
+        self.assertEqual(bbo_price_lookahead.instrument, "COINBASE.MONUSD")
+        self.assertEqual(bbo_price_lookahead.length, 2)
+        self.assertEqual(bbo_quantity_lookahead.signal, midpoint)
+        self.assertEqual(bbo_quantity_lookahead.instrument, "COINBASE.MONUSD")
+        self.assertEqual(bbo_quantity_lookahead.length, 4)
         self.assertEqual(volume_lookahead.instrument, "KURU.MONUSDC")
         self.assertEqual(volume_lookahead.volume, 10_000)
         self.assertEqual(signal_lookahead.observation_signal, midpoint)
@@ -474,6 +782,7 @@ class DataCaptureSpecTests(unittest.TestCase):
 
         cases = [
             (coinbase, {"COINBASE.MONUSD"}),
+            (Invalid(), set()),
             (okx, {"OKX.MONUSDT"}),
             (BookField("KURU.MONUSDC", "bid", "price"), {"KURU.MONUSDC"}),
             (BlockchainAttr("KURU.MONUSDC", "BlockNumber"), {"KURU.MONUSDC"}),
@@ -530,12 +839,14 @@ class DataCaptureSpecTests(unittest.TestCase):
                         "instrument": "COINBASE.MONUSD",
                         "bbo_price_only": True,
                         "bbo_quantity_only": False,
+                        "intra_packet": False,
                     },
                     {
                         "id": samplers[1].id,
                         "type": "TradeSampler",
                         "instrument": "COINBASE.MONUSD",
                         "min_quantity": 1000,
+                        "intra_packet": False,
                     },
                     {
                         "id": samplers[2].id,
@@ -596,6 +907,7 @@ class DataCaptureSpecTests(unittest.TestCase):
                 "instrument": "COINBASE.MONUSD",
                 "bbo_price_only": False,
                 "bbo_quantity_only": True,
+                "intra_packet": False,
             },
             {
                 "type": "TradeSampler",
@@ -800,9 +1112,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:03:00 GMT",
@@ -994,8 +1306,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=signals,
                 capture_signals=signals,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -1023,6 +1335,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             BookField(instrument, "ask", "price", 0),
             BookField(instrument, "ask", "quantity", 0),
             Midpoint(instrument),
+            PriceForNotional(
+                instrument, target_notional=1000, invalid_if_out_of_size=True
+            ),
             TradeAttrImpulse(instrument, "price"),
             TradeAttrImpulse(instrument, "signed_quantity"),
         ]
@@ -1034,9 +1349,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-02T16:57:26 GMT",
                 end_ts="2026-06-02T16:57:32 GMT",
@@ -1064,6 +1379,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             BookField(instrument, "ask", "price", 0),
             BookField(instrument, "ask", "quantity", 0),
             Midpoint(instrument),
+            PriceForNotional(
+                instrument, target_notional=1000, invalid_if_out_of_size=True
+            ),
             TradeAttrImpulse(instrument, "price"),
             TradeAttrImpulse(instrument, "signed_quantity"),
         ]
@@ -1075,9 +1393,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-23T14:28:39 GMT",
                 end_ts="2026-06-23T14:28:47 GMT",
@@ -1106,6 +1424,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             BookField(instrument, "ask", "price", 0),
             BookField(instrument, "ask", "quantity", 0),
             Midpoint(instrument),
+            PriceForNotional(
+                instrument, target_notional=1000, invalid_if_out_of_size=True
+            ),
             TradeAttrImpulse(instrument, "price"),
             TradeAttrImpulse(instrument, "signed_quantity"),
         ]
@@ -1117,9 +1438,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-23T14:36:16 GMT",
                 end_ts="2026-06-23T14:36:18 GMT",
@@ -1149,6 +1470,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             BookField(instrument, "ask", "price", 0),
             BookField(instrument, "ask", "quantity", 0),
             Midpoint(instrument),
+            PriceForNotional(
+                instrument, target_notional=1000, invalid_if_out_of_size=True
+            ),
             TradeAttrImpulse(instrument, "side"),
             TradeAttrImpulse(instrument, "price"),
             TradeAttrImpulse(instrument, "signed_quantity"),
@@ -1161,9 +1485,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-03T09:49:48 GMT",
                 end_ts="2026-06-03T09:49:54 GMT",
@@ -1197,6 +1521,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                     BookField(instrument, "ask", "price", 0),
                     BookField(instrument, "ask", "quantity", 0),
                     Midpoint(instrument),
+                    PriceForNotional(
+                        instrument, target_notional=1000, invalid_if_out_of_size=True
+                    ),
                     TradeAttrImpulse(instrument, "price"),
                     TradeAttrImpulse(instrument, "signed_quantity"),
                 ]
@@ -1207,9 +1534,17 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                         signals=fields,
                         capture_signals=fields,
                         samplers=[
-                            BookSampler(instrument=instrument, bbo_price_only=True),
-                            BookSampler(instrument=instrument, bbo_quantity_only=True),
-                            TradeSampler(instrument=instrument),
+                            BookSampler(
+                                instrument=instrument,
+                                bbo_price_only=True,
+                                intra_packet=True,
+                            ),
+                            BookSampler(
+                                instrument=instrument,
+                                bbo_quantity_only=True,
+                                intra_packet=True,
+                            ),
+                            TradeSampler(instrument=instrument, intra_packet=True),
                         ],
                         start_ts="2026-06-04T14:51:00 GMT",
                         end_ts="2026-06-04T14:51:02 GMT",
@@ -1263,9 +1598,17 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                         signals=fields,
                         capture_signals=fields,
                         samplers=[
-                            BookSampler(instrument=instrument, bbo_price_only=True),
-                            BookSampler(instrument=instrument, bbo_quantity_only=True),
-                            TradeSampler(instrument=instrument),
+                            BookSampler(
+                                instrument=instrument,
+                                bbo_price_only=True,
+                                intra_packet=True,
+                            ),
+                            BookSampler(
+                                instrument=instrument,
+                                bbo_quantity_only=True,
+                                intra_packet=True,
+                            ),
+                            TradeSampler(instrument=instrument, intra_packet=True),
                         ],
                         start_ts=start_ts,
                         end_ts=end_ts,
@@ -1308,7 +1651,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 capture_signals=signals,
                 samplers=[
                     ClockSampler(interval_ms=10_000),
-                    TradeSampler(instrument),
+                    TradeSampler(instrument, intra_packet=True),
                     EOPSignalSampler(sqty, 0.000001, "absolute"),
                     EOPSignalSampler(sqty_ge_100, 1.0, "absolute"),
                 ],
@@ -1366,8 +1709,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=signals,
                 capture_signals=signals,
                 samplers=[
-                    TradeSampler(instrument),
-                    TradeSampler(instrument, end_of_packet=True),
+                    TradeSampler(instrument, intra_packet=True),
+                    TradeSampler(instrument, intra_packet=False),
                     EOPSignalSampler(packet_count, 1, "absolute"),
                 ],
                 start_ts="2026-06-23T09:00:00 GMT",
@@ -1412,8 +1755,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 capture_signals=signals,
                 samplers=[
                     clock,
-                    TradeSampler(instrument),
-                    TradeSampler(instrument, end_of_packet=True),
+                    TradeSampler(instrument, intra_packet=True),
+                    TradeSampler(instrument, intra_packet=False),
                 ],
                 start_ts="2026-06-23T09:00:00 GMT",
                 end_ts="2026-06-23T09:00:20 GMT",
@@ -1478,7 +1821,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=signals,
                 capture_signals=signals,
                 samplers=[
-                    TradeSampler(instrument),
+                    TradeSampler(instrument, intra_packet=True),
                     EOPSignalSampler(accumulator, 1, "relative"),
                 ],
                 start_ts="2026-06-23T09:00:00 GMT",
@@ -1527,12 +1870,15 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 capture_signals=[bp, bq, aq, ap, sqty, px, mid, packet_count],
                 lookaheads=[
                     TimeLookahead(mid, seconds=1.0),
-                    MarketUpdateLookahead(
+                    BBOPriceChangeLookahead(
                         mid,
+                        instrument,
                         length=5,
-                        trades=True,
-                        bbo_updates=True,
-                        book_updates=False,
+                    ),
+                    BBOQuantityChangeLookahead(
+                        mid,
+                        instrument,
+                        length=5,
                     ),
                     VolumeLookahead(mid, instrument=instrument, volume=10_000),
                     SignalLookahead(
@@ -1543,10 +1889,88 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 ],
                 samplers=[
                     ClockSampler(interval_ms=10_000),
-                    TradeSampler(instrument),
+                    TradeSampler(instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-23T09:00:00 GMT",
                 end_ts="2026-06-23T09:05:00 GMT",
+                output_path=str(output_path),
+                output_format="csv",
+            )
+
+            Capturer.capture_data(
+                spec,
+                env={
+                    "MARKET_DATA_ROOT": self.FIXTURES / "market_data",
+                },
+            )
+
+            self.assertEqual(
+                output_path.read_text(),
+                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
+            )
+
+    def test_weth_sampler_lookahead_profile_fixture_csv_signal_dump_uses_rust_engine(
+        self,
+    ) -> None:
+        instruments = [
+            "BINANCE.ETHUSDTP",
+            "BINANCE.ETHUSDT",
+            "BYBIT.ETHUSDTP",
+            "COINBASE.ETHUSD",
+            "OKX.ETHUSDT",
+            "OKX.ETHUSDTP",
+        ]
+        baseline = Midpoint("COINBASE.ETHUSD")
+        cumulative_volume = CumulativeTradeVolumeFitSignal(
+            "BINANCE.ETHUSDTP"
+        ).get_signal()
+        samplers = []
+        for instrument in instruments:
+            samplers.extend(
+                [
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=False),
+                ]
+            )
+        fixture_stem = (
+            "weth_sampler_lookahead_profile_2026-06-29_060000_060100"
+        )
+
+        with TemporaryDirectory() as tmpdir:
+            output_path = Path(tmpdir) / "capture.csv"
+            spec = DataCaptureSpec(
+                signals=[baseline],
+                capture_signals=[],
+                lookaheads=[
+                    TimeLookahead(baseline, seconds=1.0),
+                    TimeLookahead(baseline, seconds=2.0),
+                    TimeLookahead(baseline, seconds=4.0),
+                    TimeLookahead(baseline, seconds=8.0),
+                    TimeLookahead(baseline, seconds=16.0),
+                    TradeCountLookahead(
+                        baseline,
+                        "COINBASE.ETHUSD",
+                        length=10,
+                    ),
+                    VolumeLookahead(
+                        baseline,
+                        instrument="BINANCE.ETHUSDT",
+                        volume=100,
+                    ),
+                    SignalLookahead(
+                        observation_signal=baseline,
+                        clock_signal=cumulative_volume,
+                        threshold_signal=Constant(10),
+                    ),
+                    SignalLookahead(
+                        observation_signal=baseline,
+                        clock_signal=cumulative_volume,
+                        threshold_signal=Constant(20),
+                    ),
+                ],
+                samplers=samplers,
+                start_ts="2026-06-29T06:00:00 GMT",
+                end_ts="2026-06-29T06:01:00 GMT",
                 output_path=str(output_path),
                 output_format="csv",
             )
@@ -1625,7 +2049,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 lookaheads=[volume_lookahead, accumulator_lookahead],
                 samplers=[
                     ClockSampler(interval_ms=1_000),
-                    TradeSampler(instrument, end_of_packet=True),
+                    TradeSampler(instrument, intra_packet=False),
                 ],
                 start_ts="2026-06-23T09:00:00 GMT",
                 end_ts="2026-06-23T09:05:00 GMT",
@@ -1679,7 +2103,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 capture_signals=signals,
                 samplers=[
                     ClockSampler(interval_ms=10_000),
-                    TradeSampler(instrument),
+                    TradeSampler(instrument, intra_packet=True),
                     EOPSignalSampler(sqty, 0.000001, "absolute"),
                     EOPSignalSampler(sqty_ge_100, 1.0, "absolute"),
                 ],
@@ -1721,6 +2145,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                     BookField(instrument, "ask", "price", 0),
                     BookField(instrument, "ask", "quantity", 0),
                     Midpoint(instrument),
+                    PriceForNotional(
+                        instrument, target_notional=1000, invalid_if_out_of_size=True
+                    ),
                     TradeAttrImpulse(instrument, "price"),
                     TradeAttrImpulse(instrument, "signed_quantity"),
                 ]
@@ -1731,9 +2158,17 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                         signals=fields,
                         capture_signals=fields,
                         samplers=[
-                            BookSampler(instrument=instrument, bbo_price_only=True),
-                            BookSampler(instrument=instrument, bbo_quantity_only=True),
-                            TradeSampler(instrument=instrument),
+                            BookSampler(
+                                instrument=instrument,
+                                bbo_price_only=True,
+                                intra_packet=True,
+                            ),
+                            BookSampler(
+                                instrument=instrument,
+                                bbo_quantity_only=True,
+                                intra_packet=True,
+                            ),
+                            TradeSampler(instrument=instrument, intra_packet=True),
                         ],
                         start_ts="2026-06-04T18:29:21 GMT",
                         end_ts="2026-06-04T18:32:21 GMT",
@@ -1775,9 +2210,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-06T14:08:46 GMT",
                 end_ts="2026-06-06T14:08:55 GMT",
@@ -1819,7 +2254,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    TradeSampler(instrument=instrument),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:05:00 GMT",
@@ -1858,8 +2293,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -1901,8 +2336,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_quantity_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_quantity_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-06-21T19:00:00 GMT",
                 end_ts="2026-06-21T19:00:30 GMT",
@@ -1978,8 +2413,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=[ts1, price],
                 capture_signals=[ts1, price],
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -2022,8 +2457,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=[is_trade, trade_price],
                 capture_signals=[is_trade, trade_price],
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -2073,8 +2508,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -2118,8 +2553,8 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True),
-                    TradeSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -2163,7 +2598,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    TradeSampler(instrument=instrument),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -2205,7 +2640,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    TradeSampler(instrument=instrument),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:05 GMT",
@@ -2245,7 +2680,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 capture_signals=fields,
                 samplers=[
                     ClockSampler(500),
-                    TradeSampler(instrument=instrument),
+                    TradeSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-26T00:00:00 GMT",
                 end_ts="2026-05-26T00:00:10 GMT",
@@ -2288,7 +2723,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 signals=fields,
                 capture_signals=fields,
                 samplers=[
-                    BookSampler(instrument=instrument),
+                    BookSampler(instrument=instrument, intra_packet=True),
                 ],
                 start_ts="2026-05-29T17:09:32 GMT",
                 end_ts="2026-05-29T17:09:33 GMT",

@@ -1,17 +1,137 @@
-use super::*;
-use algo_mm_core::Side;
-use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate};
+use crate::{
+    capture::{
+        DataCaptureProcess, SignalDumpCsvHandler, apply_packet_to_capture,
+        capture_event_loop_clock_config, finish_packet_capture,
+    },
+    trace::{packet_exchanges, packet_instruments, trace_end_of_packet_update},
+    util::init_ns_from_config,
+};
+use algo_mm_config::DataCaptureConfig;
+use algo_mm_core::{InstrumentId, Side, SignalId, Timestamp};
+use algo_mm_engine::{
+    BookSnapshot, KuruTradeOrderUpdate, MarketDataEngine, MarketDataPacket, MarketDataUpdate,
+    VenueEventLoop,
+};
 use algo_mm_feed::{BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use algo_mm_valuation::SignalRegistry;
 use std::collections::BTreeSet;
 
 #[test]
-fn trade_sampler_snapshots_signals_at_callback_time() {
+fn omitted_init_ts_defaults_to_ten_seconds_before_start_ts() {
+    let json = r#"{
+          "samplers": [],
+          "signals": [],
+          "capture_signals": [],
+          "feeds": [],
+          "start_ts": 20000000000,
+          "end_ts": 30000000000,
+          "output_format": "csv"
+        }"#;
+    let config = DataCaptureConfig::from_json(json).unwrap();
+
+    assert_eq!(
+        init_ns_from_config(&config, 20_000_000_000).unwrap(),
+        10_000_000_000
+    );
+}
+
+#[test]
+fn omitted_init_ts_saturates_at_zero() {
+    let json = r#"{
+          "samplers": [],
+          "signals": [],
+          "capture_signals": [],
+          "feeds": [],
+          "start_ts": 5000000000,
+          "end_ts": 30000000000,
+          "output_format": "csv"
+        }"#;
+    let config = DataCaptureConfig::from_json(json).unwrap();
+
+    assert_eq!(init_ns_from_config(&config, 5_000_000_000).unwrap(), 0);
+}
+
+#[test]
+fn explicit_init_ts_is_honored() {
+    let json = r#"{
+          "samplers": [],
+          "signals": [],
+          "capture_signals": [],
+          "feeds": [],
+          "init_ts": 123,
+          "start_ts": 20000000000,
+          "end_ts": 30000000000,
+          "output_format": "csv"
+        }"#;
+    let config = DataCaptureConfig::from_json(json).unwrap();
+
+    assert_eq!(init_ns_from_config(&config, 20_000_000_000).unwrap(), 123);
+}
+
+#[test]
+fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
     let json = r#"{
           "samplers": [
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
               "instrument": "KURU.MONUSDC"
+            }
+          ],
+          "signals": [
+            {
+              "id": "TradeAttrImpulse:signed",
+              "type": "TradeAttrImpulse",
+              "instrument": "KURU.MONUSDC",
+              "attr": "signed_quantity"
+            }
+          ],
+          "capture_signals": ["TradeAttrImpulse:signed"],
+          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "start_ts": 0,
+          "end_ts": 1000,
+          "output_format": "csv"
+        }"#;
+    let config = DataCaptureConfig::from_json(json).unwrap();
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let mut data_capture = DataCaptureProcess::new(&config, 0, 1000).unwrap();
+
+    apply_packet_to_capture(
+        MarketDataPacket::new(vec![
+            MarketDataUpdate::trade_update(
+                "KURU.MONUSDC",
+                TradeUpdate::new(100, Side::Buy, 1.0, 7.0),
+            ),
+            MarketDataUpdate::trade_update(
+                "KURU.MONUSDC",
+                TradeUpdate::new(100, Side::Sell, 1.0, 3.0),
+            ),
+        ]),
+        &mut market_data,
+        &mut data_capture,
+    );
+    finish_packet_capture(100, &mut market_data, &mut data_capture);
+
+    assert_eq!(
+        data_capture.to_csv(),
+        "timestamp,TradeSampler:any,trade_signed_quantity\n100,1,-3.000000\n"
+    );
+}
+
+#[test]
+fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
+    let json = r#"{
+          "samplers": [
+            {
+              "id": "TradeSampler:any",
+              "type": "TradeSampler",
+              "instrument": "KURU.MONUSDC",
+              "intra_packet": true
             }
           ],
           "signals": [
@@ -65,7 +185,8 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU.MONUSDC",
+              "intra_packet": true
             },
             {
               "id": "ImpulseSampler:signed",
@@ -114,15 +235,14 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
 }
 
 #[test]
-fn trade_sampler_can_sample_once_at_end_of_packet() {
+fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
     let json = r#"{
           "samplers": [
             {
               "id": "TradeSampler:eop",
               "type": "TradeSampler",
               "instrument": "KURU.MONUSDC",
-              "min_quantity": 10,
-              "end_of_packet": true
+              "min_quantity": 10
             }
           ],
           "signals": [
@@ -191,10 +311,7 @@ fn trade_sampler_can_sample_once_at_end_of_packet() {
 #[test]
 fn end_of_packet_trace_update_lists_packet_exchanges() {
     let packet = MarketDataPacket::new(vec![
-        MarketDataUpdate::trade_update(
-            "KURU.MONUSDC",
-            TradeUpdate::new(100, Side::Buy, 1.0, 7.0),
-        ),
+        MarketDataUpdate::trade_update("KURU.MONUSDC", TradeUpdate::new(100, Side::Buy, 1.0, 7.0)),
         MarketDataUpdate::trade_update(
             "COINBASE.MONUSD",
             TradeUpdate::new(100, Side::Sell, 1.0, 3.0),
@@ -205,10 +322,7 @@ fn end_of_packet_trace_update_lists_packet_exchanges() {
         ),
     ]);
 
-    let update = trace_end_of_packet_update(
-        packet_exchanges(&packet),
-        packet_instruments(&packet),
-    );
+    let update = trace_end_of_packet_update(packet_exchanges(&packet), packet_instruments(&packet));
 
     assert_eq!(update.update_type, "end_of_packet");
     assert_eq!(update.instrument, None);
@@ -219,12 +333,15 @@ fn end_of_packet_trace_update_lists_packet_exchanges() {
     );
     assert_eq!(
         update.packet_instruments,
-        Some(vec!["COINBASE.MONUSD".to_owned(), "KURU.MONUSDC".to_owned()])
+        Some(vec![
+            "COINBASE.MONUSD".to_owned(),
+            "KURU.MONUSDC".to_owned()
+        ])
     );
 }
 
 #[test]
-fn trace_clock_runtime_drives_ema_before_cleanup() {
+fn time_clock_trace_drives_ema_before_cleanup() {
     let json = r#"{
           "samplers": [],
           "signals": [
@@ -252,12 +369,7 @@ fn trace_clock_runtime_drives_ema_before_cleanup() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut clock_runtime = TraceClockRuntime::new(&config, 0, 3_000_000_000).unwrap();
-
-    let timestamp_ns = clock_runtime
-        .next_time_clock_timestamp_before(1_000_000_000, true)
-        .unwrap();
-    clock_runtime.advance_time_clocks_at(timestamp_ns);
+    let timestamp_ns = 1_000_000_000;
     let mut notifications = market_data.on_time_clock(timestamp_ns);
     notifications.extend(market_data.on_before_end_of_packet());
 
@@ -266,9 +378,11 @@ fn trace_clock_runtime_drives_ema_before_cleanup() {
         .unwrap();
     assert!(ema.is_valid);
     assert_eq!(ema.value.as_f64(), Some(10.0));
-    assert!(notifications
-        .iter()
-        .any(|notification| notification.id == SignalId::from("EMA:clocked")));
+    assert!(
+        notifications
+            .iter()
+            .any(|notification| notification.id == SignalId::from("EMA:clocked"))
+    );
 
     let mut cleanup_notifications = market_data.on_time_clock_cleanup();
     cleanup_notifications.extend(market_data.on_after_packet());
@@ -286,7 +400,7 @@ fn trace_clock_runtime_drives_ema_before_cleanup() {
 }
 
 #[test]
-fn book_sampler_snapshots_signals_at_callback_time() {
+fn book_sampler_snapshots_signals_at_packet_end_by_default() {
     let json = r#"{
           "samplers": [
             {
@@ -335,6 +449,66 @@ fn book_sampler_snapshots_signals_at_callback_time() {
         &mut market_data,
         &mut data_capture,
     );
+    finish_packet_capture(100, &mut market_data, &mut data_capture);
+
+    assert_eq!(
+        data_capture.to_csv(),
+        "timestamp,BookSampler:any,Midpoint:mid\n100,1,21.000000\n"
+    );
+}
+
+#[test]
+fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
+    let json = r#"{
+          "samplers": [
+            {
+              "id": "BookSampler:any",
+              "type": "BookSampler",
+              "instrument": "KURU.MONUSDC",
+              "intra_packet": true
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:mid",
+              "type": "Midpoint",
+              "instrument": "KURU.MONUSDC"
+            }
+          ],
+          "capture_signals": ["Midpoint:mid"],
+          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "start_ts": 0,
+          "end_ts": 1000,
+          "output_format": "csv"
+        }"#;
+    let config = DataCaptureConfig::from_json(json).unwrap();
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let mut data_capture = DataCaptureProcess::new(&config, 0, 1000).unwrap();
+
+    apply_packet_to_capture(
+        MarketDataPacket::new(vec![
+            MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                100,
+                "KURU.MONUSDC",
+                vec![FeedBookLevel::aggregate(10.0, 1.0)],
+                vec![FeedBookLevel::aggregate(12.0, 1.0)],
+            )),
+            MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                100,
+                "KURU.MONUSDC",
+                vec![FeedBookLevel::aggregate(20.0, 1.0)],
+                vec![FeedBookLevel::aggregate(22.0, 1.0)],
+            )),
+        ]),
+        &mut market_data,
+        &mut data_capture,
+    );
+    finish_packet_capture(100, &mut market_data, &mut data_capture);
 
     assert_eq!(
         data_capture.to_csv(),
@@ -416,6 +590,7 @@ fn book_sampler_captures_price_for_resting_quantity_signals() {
         &mut market_data,
         &mut data_capture,
     );
+    finish_packet_capture(100, &mut market_data, &mut data_capture);
 
     assert_eq!(
         data_capture.to_csv(),
@@ -430,12 +605,14 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
             {
               "id": "BookSampler:any",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU.MONUSDC",
+              "intra_packet": true
             },
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU.MONUSDC",
+              "intra_packet": true
             }
           ],
           "signals": [
@@ -559,30 +736,20 @@ fn clock_sampler_injects_rows_at_absolute_intervals() {
     .unwrap();
     let mut data_capture = DataCaptureProcess::new(&config, 0, 3_000_000_000).unwrap();
 
-    apply_trade_packet_with_clock(&mut market_data, &mut data_capture, 100, Side::Buy, 1.0);
-    apply_trade_packet_with_clock(&mut market_data, &mut data_capture, 500, Side::Buy, 1.0);
-    apply_trade_packet_with_clock(
+    run_capture_packets_with_event_loop(
+        &config,
         &mut market_data,
         &mut data_capture,
-        1_000_000_000,
-        Side::Buy,
-        1.0,
+        0,
+        3_000_000_000,
+        vec![
+            trade_packet(100, Side::Buy, 1.0),
+            trade_packet(500, Side::Buy, 1.0),
+            trade_packet(1_000_000_000, Side::Buy, 1.0),
+            trade_packet(1_500_000_000, Side::Buy, 1.0),
+            trade_packet(2_000_000_000, Side::Buy, 1.0),
+        ],
     );
-    apply_trade_packet_with_clock(
-        &mut market_data,
-        &mut data_capture,
-        1_500_000_000,
-        Side::Buy,
-        1.0,
-    );
-    apply_trade_packet_with_clock(
-        &mut market_data,
-        &mut data_capture,
-        2_000_000_000,
-        Side::Buy,
-        1.0,
-    );
-    data_capture.emit_remaining_clock_samples(&mut market_data);
 
     assert_eq!(
         data_capture.to_csv(),
@@ -616,7 +783,14 @@ fn clock_sampler_injects_rows_when_no_packets_arrive() {
     .unwrap();
     let mut data_capture = DataCaptureProcess::new(&config, 500_000_000, 3_000_000_000).unwrap();
 
-    data_capture.emit_remaining_clock_samples(&mut market_data);
+    run_capture_packets_with_event_loop(
+        &config,
+        &mut market_data,
+        &mut data_capture,
+        500_000_000,
+        3_000_000_000,
+        Vec::new(),
+    );
 
     assert_eq!(
         data_capture.to_csv(),
@@ -661,7 +835,14 @@ fn time_clock_drives_signals_on_clock_rows() {
     .unwrap();
     let mut data_capture = DataCaptureProcess::new(&config, 0, 3_000_000_000).unwrap();
 
-    data_capture.emit_remaining_clock_samples(&mut market_data);
+    run_capture_packets_with_event_loop(
+        &config,
+        &mut market_data,
+        &mut data_capture,
+        0,
+        3_000_000_000,
+        Vec::new(),
+    );
 
     assert_eq!(
         data_capture.to_csv(),
@@ -703,7 +884,14 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
     .unwrap();
     let mut data_capture = DataCaptureProcess::new(&config, 0, 3_000_000_000).unwrap();
 
-    data_capture.emit_remaining_clock_samples(&mut market_data);
+    run_capture_packets_with_event_loop(
+        &config,
+        &mut market_data,
+        &mut data_capture,
+        0,
+        3_000_000_000,
+        Vec::new(),
+    );
 
     assert_eq!(
         data_capture.to_csv(),
@@ -770,15 +958,33 @@ fn apply_trade_packet(
     data_capture.on_end_of_packet(timestamp_ns, market_data);
 }
 
-fn apply_trade_packet_with_clock(
+fn run_capture_packets_with_event_loop(
+    config: &DataCaptureConfig,
     market_data: &mut MarketDataEngine,
     data_capture: &mut DataCaptureProcess,
-    timestamp_ns: Timestamp,
-    side: Side,
-    size: f64,
+    start_ns: Timestamp,
+    end_ns: Timestamp,
+    packets: Vec<MarketDataPacket>,
 ) {
-    data_capture.emit_clock_samples_before(timestamp_ns, market_data);
-    apply_trade_packet(market_data, data_capture, timestamp_ns, side, size);
-    market_data.on_after_packet();
-    data_capture.emit_clock_samples_at(timestamp_ns, market_data);
+    let mut event_loop = VenueEventLoop::new(
+        start_ns,
+        end_ns,
+        capture_event_loop_clock_config(config, start_ns).unwrap(),
+    )
+    .unwrap();
+    {
+        let mut handler = SignalDumpCsvHandler {
+            market_data,
+            data_capture,
+        };
+        event_loop.run_replay(packets, &mut handler).unwrap();
+    }
+    data_capture.fulfill_remaining_time_lookaheads(market_data);
+}
+
+fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPacket {
+    MarketDataPacket::trade_update(
+        "KURU.MONUSDC",
+        TradeUpdate::new(timestamp_ns, side, 1.0, size),
+    )
 }

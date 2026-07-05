@@ -43,6 +43,10 @@ impl SignalUpdate {
         Self::default()
     }
 
+    pub fn has_changes(&self) -> bool {
+        self.value_dirty || self.validity_changed
+    }
+
     pub fn combine(&mut self, other: Self) {
         self.value_dirty |= other.value_dirty;
         self.validity_changed |= other.validity_changed;
@@ -92,6 +96,14 @@ impl SignalContext {
         self.signal_indices
             .get(id)
             .and_then(|index| self.snapshots.get(*index))
+    }
+
+    pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
+        self.signal_indices.get(id).copied()
+    }
+
+    pub fn snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
+        self.snapshots.get(index)
     }
 
     pub fn number(&self, id: &SignalId) -> Option<f64> {

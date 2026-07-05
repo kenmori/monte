@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import ClassVar
+
+from algo_trading.fit_signals.base import FitSignal
+from algo_trading.signals import (
+    BookField,
+    Cond,
+    Expression,
+    Invalid,
+    Midpoint,
+    PriceForNotional,
+    PriceForRestingQuantity,
+    PriceForSize,
+)
+
+
+@dataclass(frozen=True)
+class MidpointFitSignal(FitSignal):
+    """Fit signal for the midpoint of one instrument."""
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"midpt_{self.instrument}"
+
+    def get_signal(self) -> Midpoint:
+        return Midpoint(self.instrument)
+
+
+@dataclass(frozen=True)
+class SpreadFilteredMidpointFitSignal(FitSignal):
+    """Fit signal for midpoint, invalid when relative spread is too wide."""
+
+    instrument: str
+    max_relative_spread: int | float = 0.01
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"spread_filtered_midpt_{self.max_relative_spread}_{self.instrument}"
+
+    def get_signal(self) -> Cond:
+        bid = BookField(self.instrument, "bid", "price")
+        ask = BookField(self.instrument, "ask", "price")
+        spread_ok = Expression(
+            f"(s1 - s0) * 2 / (s1 + s0) <= {self.max_relative_spread}",
+            [bid, ask],
+        )
+        return Cond(spread_ok, Midpoint(self.instrument), Invalid())
+
+
+@dataclass(frozen=True)
+class PriceForNotionalFitSignal(FitSignal):
+    """Fit signal for a size-aware book price at a target notional."""
+
+    instrument: str
+    notional: int | float
+    metric: str = "mean"
+    invalid_if_out_of_size: bool = False
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        if self.metric == "mean":
+            return f"pfn_{self.notional}_{self.instrument}"
+        return f"pfn_{self.metric}_{self.notional}_{self.instrument}"
+
+    def get_signal(self) -> PriceForNotional:
+        return PriceForNotional(
+            self.instrument,
+            self.notional,
+            self.metric,
+            invalid_if_out_of_size=self.invalid_if_out_of_size,
+        )
+
+
+@dataclass(frozen=True)
+class PriceForSizeFitSignal(FitSignal):
+    """Fit signal for a size-aware book price at a target base quantity."""
+
+    instrument: str
+    quantity: int | float
+    metric: str = "mean"
+    invalid_if_out_of_size: bool = False
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        if self.metric == "mean":
+            return f"pfs_{self.quantity}_{self.instrument}"
+        return f"pfs_{self.metric}_{self.quantity}_{self.instrument}"
+
+    def get_signal(self) -> PriceForSize:
+        return PriceForSize(
+            self.instrument,
+            self.quantity,
+            self.metric,
+            invalid_if_out_of_size=self.invalid_if_out_of_size,
+        )
+
+
+@dataclass(frozen=True)
+class PriceForRestingQuantityFitSignal(FitSignal):
+    """Fit signal for a resting-quantity book price across book levels."""
+
+    instrument: str
+    levels: int = 1
+    metric: str = "mean"
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"pfrq_{self.metric}_l{self.levels}_{self.instrument}"
+
+    def get_signal(self) -> PriceForRestingQuantity:
+        return PriceForRestingQuantity(
+            self.instrument,
+            metric=self.metric,
+            levels=self.levels,
+        )
