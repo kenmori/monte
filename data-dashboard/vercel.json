@@ -1,6 +1,12 @@
 {
   "redirects": [
     {
+      "source": "/",
+      "has": [{ "type": "host", "value": "algo-trading-md-zeta.vercel.app" }],
+      "destination": "https://algo-trading-data.monadinternal.com/",
+      "permanent": true
+    },
+    {
       "source": "/:path*",
       "has": [{ "type": "host", "value": "algo-trading-md-zeta.vercel.app" }],
       "destination": "https://algo-trading-data.monadinternal.com/:path*",
