@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 2
+Doc version: 3
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -58,12 +58,12 @@ This threat model uses the Aggregate Risk Index, spec v1.1 (https://github.com/k
 **Current score: ARI = 70.7 / 100, Grade F** (Risk Mass 54.42 / Risk Capacity 77). The band is already F; the severity gate "three or more High threats fully open" independently caps it at F (T1, T2, T3, T4 are High with gap 1.0).
 
 Breakdown:
-- RC = 77 (7 High × 5 + 11 Medium × 3 + 9 Low × 1).
-- Four fully open Highs (T1 forged NATS data, T2 unauthenticated control, T3 reference-price manipulation, T4 silent feed) contribute 20.0 of the 55.42 mass. Two partially guarded Highs (T5 gas drain, T6 silent risk-config typos) add 5.0; T8 (stolen trading key) adds 1.0.
-- Medium threats contribute 21.72, of which five fully open ones (T7, T10, T14, T16, T17) supply 15.0. Lows add 6.7.
+- RC = 77 (6 High × 5 + 13 Medium × 3 + 8 Low × 1).
+- Four fully open Highs (T1 forged NATS data, T2 unauthenticated control, T3 reference-price manipulation, T4 silent feed) contribute 20.0 of the 55.42 mass. One partially guarded High (T5 gas drain) adds 2.5; T8 (stolen trading key) adds 1.0.
+- Medium threats contribute 24.72, of which five fully open ones (T7, T10, T14, T16, T17) supply 15.0. Lows add 6.2.
 - ARI = 100 × 54.42 / 77 = **70.7**.
 
-The F is driven by a small number of design-level gaps rather than many scattered bugs: the NATS bus has no authentication, nothing checks an order's price against the venue's own book, and a silent feed is never treated as stale. Parsing, TLS, SQL handling, XSS escaping, and transaction signing are comparatively solid. Nine fixes, most small or medium effort, project to **ARI ≈ 38.9, Grade C** (see backlog).
+The F is driven by a small number of design-level gaps rather than many scattered bugs: the NATS bus has no authentication, nothing checks an order's price against the venue's own book, and a silent feed is never treated as stale. Parsing, TLS, SQL handling, XSS escaping, and transaction signing are comparatively solid. Nine fixes, most small or medium effort, project to **ARI ≈ 39.6, Grade C** (see backlog).
 
 ## Prioritized Remediation Backlog
 
@@ -73,16 +73,16 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | (C1) Authenticated, encrypted NATS with per-identity subject permissions | • (T1) Forged market data and fills on the bus<br>• (T2) Unauthenticated strategy control | High | ⬜ Not Applied | 10.0 | −10.4 | M |
 | 2 | (C21) Private, single-use staging directory for deploys; install only named files | • (T7) Local root via deploy staging<br>• (T14) Credentials left in /tmp | Medium | ⬜ Not Applied | 6.0 | −6.2 | S |
-| 3 | (C7) Pre-submit price guard against the venue's own book; Quoter post-only by default; fair-value jump limit | • (T3) Reference-price manipulation | High | ⬜ Not Applied | 5.0 | −5.2 | M |
-| 4 | (C10) Per-feed silence timer on the wall clock | • (T4) Silent feed keeps quotes live | High | ⬜ Not Applied | 5.0 | −5.2 | S |
+| 3 | (C7) Pre-submit price guard against the venue's own book; Quoter post-only by default; fair-value jump limit | • (T3) Reference-price manipulation | High | ⬜ Not Applied — not planned (strategy responsibility) | 5.0 | −5.2 | M |
+| 4 | (C10) Per-feed silence timer on the wall clock | • (T4) Silent feed keeps quotes live | High | ⬜ Not Applied (fix in review: #354) | 5.0 | −5.2 | S |
 | 5 | (C14) Bind Relay receipts to the bot's own signed intent | • (T10) Relay-reported foreign transaction | Medium | ⬜ Not Applied | 3.0 | −3.1 | M |
 | 6 | (C24) Date-range cap, row limit, and rate limit on the Dashboard API | • (T16) Dashboard query cost abuse | Medium | ⬜ Not Applied | 3.0 | −3.1 | S |
 | 7 | (C27) Publish from a scrubbed, squashed history; drop stale branches | • (T17) Public-release disclosure | Medium | ⬜ Not Applied | 3.0 | −3.1 | S–M |
 | 8 | (C12) Mandatory gas-fee ceiling and gas-spend budget | • (T5) Fee drain via gas price | High | ⚠️ Partial | 2.5 | −1.9 | S |
-| 9 | (C18) Reject unknown config keys; require a loss limit for live runs | • (T6) Silent risk-config typos | High | ⚠️ Partial | 2.5 | −1.9 | S |
+| 9 | (C18) Reject unknown config keys | • (T6) Silent risk-config typos | Medium | ⚠️ Partial (fix in review: #353) | 1.5 | −1.2 | S |
 | 10 | (C5) Host allowlist, read-only default, and token on the Live Viewer | • (T9) DNS rebinding of the operator console | Medium | ⚠️ Partial (via C6) | 1.5 | −1.6 | S |
 | 11 | (C15) Never echo key material in errors; redact `Debug` | • (T11) Key fragments in logs | Medium | ⚠️ Partial | 1.5 | −1.2 | S |
-| 12 | (C19) Count all in-flight and resting exposure per instrument, both sides | • (T12) Position-limit overshoot | Low | ⚠️ Partial | 0.5 | −0.4 | M |
+| 12 | (C19) Count outstanding IOC sells and pending cancels toward the short cap | • (T12) Short cap overshoot | Medium | ⚠️ Partial (fix in review: #355) | 1.5 | −1.2 | S |
 | 13 | (C20) Route every exit through cancel-all; panic hook; order expiry | • (T13) Exits leave orders resting | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 14 | (C23) Build in CI and ship artifacts; pin actions to SHAs | • (T15) Supply chain into root build | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 15 | (C2) Confirm own fills on chain, not from the public feed | • (T1) defense-in-depth | High | ⬜ Not Applied | (layer) | −1.0 | M |
@@ -98,7 +98,7 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | 25 | (C28) Load environment files only from explicit paths | • (T23) Planted `.env` | Low | ⚠️ Partial | 0.5 | −0.4 | S |
 | 26 | (C29) Timeouts, header caps, connection caps on the viewer server | • (T22) Viewer exhaustion | Low | ⬜ Not Applied (C36 Applied) | 0.2 | −0.2 | S |
 
-**Quick wins:** C21 (−6.2, small, closes a local-root path), C10 (−5.2, small — the feed-hold machinery already exists), C24 and C27 (−3.1 each, small). **Highest leverage:** C1 (−10.4) — it is the single fix that removes the attack path behind both forged data and remote disabling of the drawdown stop. **Grade movers:** C1, C7, and C10 clear the "three or more open Highs → F" gate; C12 and C18 then clear the "two or more Highs at gap ≥ 0.5 → D" gate. Ranks 1–9 together project to ARI ≈ 38.9, **Grade C**; the remaining "no better than B" gate stays until each High has two independent layers.
+**Quick wins:** C21 (−6.2, small, closes a local-root path), C10 (−5.2, small — the feed-hold machinery already exists), C24 and C27 (−3.1 each, small). **Highest leverage:** C1 (−10.4) — it is the single fix that removes the attack path behind both forged data and remote disabling of the drawdown stop. **Grade movers:** C1, C7, and C10 clear the "three or more open Highs → F" gate; Ranks 1–9 together project to ARI ≈ 39.6, **Grade C**; the remaining "no better than B" gate stays until each High has two independent layers.
 
 ## UI
 
@@ -119,7 +119,7 @@ The primary non-UI interfaces are command-line programs (`algo_mm_bot`, recorder
 | TB2 | NATS bus ↔ bots and Live Viewer | Consumers trust every message on a subject came from the right recorder or operator | No authentication, encryption, or message signing. Carries market data, the bot's own Kuru fills, *and* control commands. |
 | TB3 | Operator's browser ↔ Live Viewer HTTP | The viewer trusts that requests come from the operator's own page | Origin check blocks ordinary cross-site requests but trusts the browser-supplied Host header. |
 | TB4 | Bot ↔ RPC node and Kuru Relay | The bot trusts the node's gas price, nonce state, and receipts, and the Relay's reported transaction | Any URL scheme is accepted, including plain HTTP. |
-| TB5 | Operator config and secrets files → process | The process trusts configuration to be well-formed and complete | Strategy risk parameters accept unknown keys; loss limit defaults to disabled. Environment files can be picked up implicitly. |
+| TB5 | Operator config and secrets files → process | The process trusts configuration to be well-formed and complete | Optional strategy risk parameters accept unknown keys. Environment files can be picked up implicitly. |
 | TB6 | Deploy workstation → production host (root) | Root on the host trusts the staged bundle and the checked-out code | Staging in a predictable `/tmp` path; build runs as root. |
 | TB7 | Internet → Data Dashboard API → Neon | The API trusts anonymous callers to make reasonable queries | Read-only, parameterized, but unbounded in cost. |
 | TB8 | Private repository → public release | Everything in history and branches becomes world-readable | Commit messages, branch names, research artifacts, and author emails. |
@@ -247,13 +247,13 @@ Severity matrix:
 | T3 | Reference-price manipulation makes quotes cross the venue's book | TB1 · TA1 | • (A1)<br>• (A4) | Medium | High | High |
 | T4 | A silent feed is never treated as stale, so quotes sit on a frozen price | TB1 · TA1, TA2 | • (A1)<br>• (A4) | Medium | High | High |
 | T5 | Uncapped gas price drains the native balance through fees | TB4 · TA4 | • (A1)<br>• (A11) | Medium | High | High |
-| T6 | Mistyped or omitted risk parameters silently disable limits | TB5 · TA9 | • (A3)<br>• (A1)<br>• (A11) | High | High | High |
+| T6 | Mistyped optional risk parameters are silently ignored | TB5 · TA9 | • (A3)<br>• (A1)<br>• (A11) | High | Medium | Medium |
 | T7 | Local user gains root through the deploy staging directory | TB6 · TA5 | • (A6)<br>• (A2) | Low | High | Medium |
 | T8 | Stolen trading key used to trade the account away | TB5 · TA5, TA9 | • (A2)<br>• (A1) | Low | High | High |
 | T9 | Hostile website controls the operator console via DNS rebinding | TB3 · TA3 | • (A3)<br>• (A8)<br>• (A1) | Low | High | Medium |
 | T10 | Relay returns a foreign transaction that is booked as the bot's own | TB4 · TA4 | • (A5)<br>• (A1) | Low | High | Medium |
 | T11 | Malformed key material echoed into logs | TB5 · TA9 | • (A2) | Low | High | Medium |
-| T12 | Short cap overshoot through unanswered IOCs from earlier cycles | TB1 · TA1 | • (A1)<br>• (A5) | Low | Medium | Low |
+| T12 | Short cap overshoot through outstanding IOCs and pending cancels | TB1 · TA1 | • (A1)<br>• (A5) | Medium | Medium | Medium |
 | T13 | Abnormal exits leave orders resting on chain | TB2, TB4 · TA2, TA1 | • (A1) | Medium | Medium | Medium |
 | T14 | Infrastructure credentials left world-readable in `/tmp` | TB6 · TA5 | • (A6) | Medium | Medium | Medium |
 | T15 | Malicious dependency or push executes as root on production | TB9 · TA6 | • (A6)<br>• (A2) | Low | High | Medium |
@@ -358,9 +358,9 @@ Assets Impacted:
 - Provenance: observed at `5a9b23e1`.
 - Verification: read how `GasFees` resolves when both caps are unset.
 
-## (T6) Mistyped or omitted risk parameters silently disable limits
+## (T6) Mistyped optional risk parameters are silently ignored
 
-**Plain-language:** Strategy configuration silently accepts parameter names it does not recognize. A typo such as "drawdown_shutdwon" or "max_short_postion" is ignored, and the bot runs with that limit off. The loss limit itself defaults to disabled when omitted. Inexperienced external developers are the most likely to hit this, and nothing warns them. KURU2's venue settings already reject unknown keys, with a comment that "a misspelt safety limit must fail loudly"; the strategy layer does not follow the same rule.
+**Plain-language:** Strategy configuration silently accepts parameter names it does not recognize. A typo such as "max_short_postion" or "postOnly" is ignored, and the bot runs as if the setting were absent — no short cap, or not post-only. The loss limits themselves are required fields, so omitting or misspelling the only copy fails validation; but a misspelled duplicate next to the real key, and every optional setting, slip through. KURU2's venue settings already reject unknown keys; the strategy layer did not. *Corrected Nov 2026: the earlier claim that an omitted loss limit silently defaults to "off" was wrong — both drawdown keys were already required at the snapshot. Severity lowered from High to Medium.*
 
 Crosses: (TB5) Operator config → process
 Actor(s): (TA9) Operator mistake
@@ -371,10 +371,10 @@ Assets Impacted:
 - (A11) Developer trust
 
 **Technical detail:**
-- Anchors: `drawdown_params_from_config`, `PnlMonitorParams`, `ActorConfig` (flattened `params` map), `StrategyConfig`.
-- Mechanism: at the snapshot, the drawdown parameters used `unwrap_or(0.0)`. Actor and PnL-monitor configs collected extra keys into a flattened map that was never checked against an allowlist. `StrategyConfig` lacked `deny_unknown_fields`.
-- Provenance: observed at `5a9b23e1`.
-- Verification: grep for `deny_unknown_fields` and `serde(flatten)` across the strategy, actors, and config crates.
+- Anchors: `ActorConfig` and `PnlMonitorParams` (flattened `params` map), `StrategyConfig`, `validate_pnl_monitor_params`, `validate_non_negative_option`.
+- Mechanism: at the snapshot, extra keys were collected into flattened maps never checked against an allowlist, and `StrategyConfig` lacked `deny_unknown_fields`. `validate_non_negative_option` reported a missing drawdown value as "missing numeric field", so the `unwrap_or(0.0)` in the strategy runtime was reachable only by configs that skip validation.
+- Provenance: observed at `5a9b23e1`; fix proposed in PR #353.
+- Verification: grep for `deny_unknown_fields` and `serde(flatten)` in the config crate; read `validate_pnl_monitor_params`.
 
 ## (T7) Local user gains root through the deploy staging directory
 
@@ -461,22 +461,22 @@ Assets Impacted:
 - Provenance: observed at `5a9b23e1`.
 - Verification: grep for `even number of digits`; grep `derive(` on structs holding `private_key_hex`.
 
-## (T12) Short cap overshoot through unanswered IOCs from earlier cycles
+## (T12) Short cap overshoot through outstanding IOCs and pending cancels
 
-**Plain-language:** The strategy-wide short-position cap counts resting orders and IOC sells submitted in the same cycle (IOC: immediate-or-cancel orders that fill at once or are discarded), but not IOC sells from earlier cycles still awaiting an answer. An Aggressor without its optional in-flight limit configured can therefore exceed the cap by the IOCs it has outstanding. Each actor's required iteration cap still bounds entries in both directions, and a multi-level Quoter can overshoot that by one sweep, which the project documents. *Downgraded from Medium to Low after independent verification (Nov 2026).*
+**Plain-language:** The strategy-wide short-position cap did not count IOC sells (immediate-or-cancel orders) sent in earlier cycles and still awaiting an answer, and it freed a cancelled sell's quantity before the venue confirmed the cancel. Replaying real recorded Kuru and Coinbase data with realistic venue delays, an Aggressor with a 5,000 cap reached an actual position of −7,000, and a Quoter replacing orders while cancels were pending exceeded a 3,000 cap. Six existing simulation fixtures also exceeded their caps. *Re-upgraded from Low to Medium (Nov 2026) after the real-data reproduction; the earlier downgrade was wrong.*
 
 Crosses: (TB1) Market fills → strategy
-Actor(s): (TA1) Market participant (sweeps the bot's quotes)
+Actor(s): (TA1) Market participant (fills the bot's orders)
 
 Assets Impacted:
 - (A1) Trading funds
 - (A5) Position accounting
 
 **Technical detail:**
-- Anchors: `gate_short_capacity`, `working_sell_quantities`, `LiveOrder::is_resting`, `Quoter::side_allowed`, `project_cancelled_sell_quantity`, `docs/concepts/actors.md`.
-- Mechanism: at the snapshot, the starting projection was built from resting (GTC) orders plus same-cycle IOC intents; outstanding IOCs from prior cycles were not added. The Aggressor's `iterations_max_with_inflights` counted its own in-flight IOCs when set. A pending cancel's quantity was freed before the cancel was confirmed.
-- Provenance: observed at `5a9b23e1`. Related prior fixes: commits `4bd70fcb`, `b6c0e8d5`, `75abe2d6`.
-- Verification: read `gate_short_capacity` and check whether in-flight IOC sells are added.
+- Anchors: `gate_short_capacity`, `working_sell_quantities`, `LiveOrder::is_resting`, `project_cancelled_sell_quantity`, `in_flight_ioc`.
+- Mechanism: at the snapshot, the projection counted resting (GTC) sells and same-cycle IOC intents only, and `project_cancelled_sell_quantity` released cancel quantity before confirmation.
+- Provenance: observed at `5a9b23e1`; reproduced and fixed in PR #355.
+- Verification: run the real-data simulations added in PR #355 against `main`.
 
 ## (T13) Abnormal exits leave orders resting on chain
 
@@ -730,8 +730,8 @@ Status was determined by reading code at the snapshot commit. "Applied" means be
 | C15 | Never echo key material; redact `Debug` on key-holding types | • (T11) | ⚠️ Partial |
 | C16 | Strip URLs from network errors everywhere | • (T20) | ⚠️ Partial |
 | C17 | Separate owner and trading keys; trade-only grant | • (T8) | ✅ Applied |
-| C18 | Reject unknown config keys; require a loss limit for live runs | • (T6) | ⚠️ Partial |
-| C19 | Count all in-flight and resting exposure per instrument, both sides | • (T12) | ⚠️ Partial |
+| C18 | Reject unknown config keys | • (T6) | ⚠️ Partial |
+| C19 | Count outstanding IOC sells and pending cancels toward the short cap | • (T12) | ⚠️ Partial |
 | C20 | Every exit cancels orders; panic hook; order expiry | • (T13) | ⚠️ Partial |
 | C21 | Private single-use deploy staging; install only named files; remove after | • (T7)<br>• (T14) | ⬜ Not Applied |
 | C22 | systemd sandboxing and per-service secrets | • (T7) | ⬜ Not Applied |
@@ -758,7 +758,7 @@ Status values (ARI effectiveness anchors):
 - **⬜ Not Applied**: no evidence found.
 - **⚠️ Partial**: some aspects implemented, gaps remain.
 
-Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 (C12) · T6 0.50 (C18) · T7 1.00 · T8 0.20 (C17) · T9 0.50 (C6) · T10 1.00 · T11 0.50 · T12 0.50 (Low) · T13 0.50 · T14 1.00 · T15 0.50 · T16 1.00 · T17 1.00 · T18 0.04 (C8 × C11, independent: validity logic vs. decoder bounds checks) · T19 0.20 (C30) · T20 0.50 · T21 1.00 · T22 0.20 (C36) · T23 0.50 · T24–T27 1.00.
+Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 (C12) · T6 0.50 (C18, Medium) · T7 1.00 · T8 0.20 (C17) · T9 0.50 (C6) · T10 1.00 · T11 0.50 · T12 0.50 · T13 0.50 · T14 1.00 · T15 0.50 · T16 1.00 · T17 1.00 · T18 0.04 (C8 × C11, independent: validity logic vs. decoder bounds checks) · T19 0.20 (C30) · T20 0.50 · T21 1.00 · T22 0.20 (C36) · T23 0.50 · T24–T27 1.00.
 
 ## (C1) Authenticated, encrypted NATS with per-identity subject permissions
 
@@ -850,7 +850,7 @@ Threats Mitigated:
 
 ## (C10) Per-feed silence timer and configurable staleness
 
-**Status**: ⬜ Not Applied
+**Status**: ⬜ Not Applied (fix in review: PR #354 — any envelope counts as liveness; 30 s for exchange feeds, 90 s for on-chain feeds, configurable)
 
 **Plain-language:** On each wall-clock tick, mark any feed that has delivered nothing within its allowed silence window as stale, using the existing feed-hold mechanism. Have recorders send per-feed heartbeats so quiet markets are not mistaken for dead ones. Make the 30-second threshold configurable per feed, with a tighter default for centralized-exchange references.
 
@@ -945,23 +945,23 @@ Threats Mitigated:
 Threats Mitigated:
 - (T8) Stolen trading key
 
-## (C18) Reject unknown config keys; require a loss limit for live runs
+## (C18) Reject unknown config keys
 
-**Status**: ⚠️ Partial
+**Status**: ⚠️ Partial (fix in review: PR #353)
 
-**Plain-language:** In place: venue-level settings, including KURU2's, reject unknown keys; actor quantity and iteration limits are required and must be positive; reduce-limit-above-shutdown-limit is rejected. Missing: strategy, actor, and PnL-monitor parameters accept unknown keys, and the loss limit silently defaults to off. Reject unknown keys everywhere, and refuse to start a live (non-shadow) run without a loss limit unless the operator explicitly opts out.
+**Plain-language:** In place: venue-level settings, including KURU2's, reject unknown keys; actor quantity and iteration limits and both drawdown limits are required. Missing: strategy, actor, and PnL-monitor parameters accept unknown keys. PR #353 rejects any key the strategy does not read, naming it and suggesting the closest valid key, and validates all committed configs. Venue, signal, and sampler configs remain out of scope.
 
 Threats Mitigated:
 - (T6) Silent risk-config typos
 
-## (C19) Count all in-flight and resting exposure per instrument, both sides
+## (C19) Count outstanding IOC sells and pending cancels toward the short cap
 
-**Status**: ⚠️ Partial
+**Status**: ⚠️ Partial (fix in review: PR #355)
 
-**Plain-language:** In place: the Aggressor counts its own in-flight IOCs toward its limits, and reduce-only sizing includes them (commit `4bd70fcb`). Missing: the short cap ignores in-flight IOC sells; the Quoter counts only filled position; actors don't see each other's exposure; and there is no long cap.
+**Plain-language:** In place: the Aggressor counts its own in-flight IOCs toward its own limits when configured. Missing: the strategy-wide short cap ignored earlier-cycle IOC sells and released pending cancels early. PR #355 counts every actor's unanswered IOC sells and keeps a cancelled sell counted until the venue confirms the cancel. There is no strategy-level long cap by design.
 
 Threats Mitigated:
-- (T12) Position-limit overshoot
+- (T12) Short cap overshoot
 
 ## (C20) Every exit cancels orders; panic hook; order expiry
 
@@ -1204,7 +1204,7 @@ Project-specific: new venues add a TB4-style boundary and usually a T10-style "d
 
 The pending change is the **public release** itself. It does not alter code paths, but it turns T17 from hypothetical into certain if the full history is published, and it multiplies the reach of every inherited-default threat (T1, T2, T5, T6) across external developers (A11).
 
-Projected ARI if backlog ranks 1–9 land before release: **≈ 38.9, Grade C** (from 70.7, F). Δmass ≈ 24.5 (C1 −8.0, C21 −4.8, C7 −4.0, C10 −4.0, C14 −2.4, C24 −2.4, C27 −2.4, C12 −1.5, C18 −1.5), so RM ≈ 29.9 of RC 77. Recompute after implementation.
+Projected ARI if backlog ranks 1–9 land before release: **≈ 39.6, Grade C** (from 70.7, F). Δmass ≈ 23.9 (C1 −8.0, C21 −4.8, C7 −4.0, C10 −4.0, C14 −2.4, C24 −2.4, C27 −2.4, C12 −1.5, C18 −0.9), so RM ≈ 30.5 of RC 77. Note: the team has decided the framework should enforce correctness of what is configured rather than add protective guardrails, so C7 (price guard) is not planned; without it the projection is ≈ 44.8 and T3 remains an accepted, documented strategy responsibility. Recompute after implementation.
 
 # Open Questions for the Team
 
@@ -1227,6 +1227,7 @@ Projected ARI if backlog ranks 1–9 land before release: **≈ 38.9, Grade C** 
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| November 2026 | Fix PRs #353, #354, #355 opened | 70.7 → 70.7 (Δ_scope 0.0 / Δ_controls 0.0) | Corrected T6: drawdown limits were already required; only optional keys were silently ignored (High → Medium). Re-upgraded T12 Low → Medium after a real-data reproduction exceeded the cap. Marked C10, C18, C19 as fix-in-review (statuses unchanged until merged). Recorded the decision not to build the C7 price guard. |
 | November 2026 | Independent adversarial verification (four Fable sub-reviews) | 70.2 → 70.7 (Δ_scope +0.5 / Δ_controls 0.0) | No finding refuted. T12 downgraded Medium → Low (same-cycle IOCs are counted). Corrected projected post-fix ARI from 30.9 to 38.9 (arithmetic error). Narrowed T3 (Crystal/Perpl force post-only) and T5 (Relay pays KURU2 gas). Strengthened T1 (forged fills at any price, session bypass), T2 (two-step resume), T7 (file swap/symlink), T11 (owner key), T16 (CPU-bound cost). |
 | November 2026 | Initial issuance — pre-public-release security review | — → 70.2 (initial) | Created A1–A11, TB1–TB9, TA1–TA9, T1–T27, C1–C37 (C3, C9, C25 unused). |
 
