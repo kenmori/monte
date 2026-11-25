@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 4
+Doc version: 5
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -770,11 +770,13 @@ Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 
 
 **Status**: ⬜ Not Applied
 
-**Plain-language:** Replace or extend the hand-written NATS client so it supports credentials and TLS. Ship a hardened NATS server configuration that binds locally and gives each identity only the subjects it needs. Recorders should be the only identities able to publish market data, and only bots and the viewer should be able to use control subjects. Document this as required for any multi-host setup. Replace the "tunnel production NATS to your laptop" guidance with a read-only identity.
+**Decision (25 Nov 2026):** authentication and per-identity subject permissions are required everywhere; TLS is required only where NATS traffic leaves the host (multi-host setups, replacements for SSH tunnels). Same-host traffic over loopback stays plaintext: encryption there protects nothing an attacker already on the host couldn't read, and it would add per-message encryption cost to the market-data path. Authentication and permissions are what stop forged data and control commands, and they cost nothing per message (credentials are checked at connect; the server caches permission checks).
+
+**Plain-language:** Replace or extend the hand-written NATS client so it supports credentials, and TLS for connections that leave the host. Ship a hardened NATS server configuration that binds locally and gives each identity only the subjects it needs. Recorders should be the only identities able to publish market data, and only bots and the viewer should be able to use control subjects. Document this as required for any multi-host setup. Replace the "tunnel production NATS to your laptop" guidance with a read-only identity.
 
 **Technical detail:**
 - Anchors: `NatsClient::connect`, `nats_addr_from_url`, `MARKET_DATA_NATS_URL`.
-- Mechanism: options are adding `user_jwt`/`nkey`/`auth_token` and TLS to `CONNECT`, or adopting the `async-nats` crate. Also stop printing `user:pass` in connect errors.
+- Mechanism: options are adding `user_jwt`/`nkey`/`auth_token` to `CONNECT` (and TLS for non-loopback URLs), or adopting the `async-nats` crate. Also stop printing `user:pass` in connect errors. Before rollout, compare the live loop's per-envelope timings (#312) with authentication on and off.
 - Provenance: absent at `5a9b23e1`. At `71cab076` the deploy helper writes a NATS config that binds to `127.0.0.1` (#288, #325) and `docs/operations/nats-server.md` documents it. That is network restriction, not this control: credentials, TLS, and subject permissions are all still missing, and co-tenants and SSH-tunnel holders keep full access, so the status stays ⬜.
 - Verification: grep the client for credential fields; look for a shipped `nats-server.conf`.
 
@@ -1234,6 +1236,7 @@ Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** 
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| 25 Nov 2026 | Team decision on C1 transport | 68.3 → 68.3 (no status change) | C1 scoped: authentication and subject permissions everywhere; TLS only for NATS traffic that leaves the host, since loopback TLS adds per-message cost without a security benefit. |
 | 25 Nov 2026 | Refresh to `71cab076` (93 commits) | 70.7 → 68.3 (Δ_scope 0.0 / Δ_controls −2.3) | C18 and C19 → ✅ Applied (#353, #355 merged); T6 and T12 marked mitigated. T7 likelihood Low → Medium: since #317 root runs the generator from a service-owned checkout. T1 strengthened: since #347 one forged snapshot under a new session replaces a book. T13, T15, C20, C23 updated for #324, #317, #373 (statuses unchanged). T5/C12 updated for #384 (cap still optional; tip-only cap and env override gaps). C1 kept ⬜ despite the new loopback NATS config. Removed KURU1 references (#302); fixed moved anchors; corrected a 55.42/54.42 typo in the initial breakdown. |
 | November 2026 | Fix PRs #353, #354, #355 opened | 70.7 → 70.7 (Δ_scope 0.0 / Δ_controls 0.0) | Corrected T6: drawdown limits were already required; only optional keys were silently ignored (High → Medium). Re-upgraded T12 Low → Medium after a real-data reproduction exceeded the cap. Marked C10, C18, C19 as fix-in-review (statuses unchanged until merged). Recorded the decision not to build the C7 price guard. |
 | November 2026 | Independent adversarial verification (four Fable sub-reviews) | 70.2 → 70.7 (Δ_scope +0.5 / Δ_controls 0.0) | No finding refuted. T12 downgraded Medium → Low (same-cycle IOCs are counted). Corrected projected post-fix ARI from 30.9 to 38.9 (arithmetic error). Narrowed T3 (Crystal/Perpl force post-only) and T5 (Relay pays KURU2 gas). Strengthened T1 (forged fills at any price, session bypass), T2 (two-step resume), T7 (file swap/symlink), T11 (owner key), T16 (CPU-bound cost). |
