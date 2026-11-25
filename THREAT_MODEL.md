@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 3
+Doc version: 4
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -36,7 +36,7 @@ A useful task is the inverse of trusting it: read the relevant code, then identi
 
 # Intro
 
-This repository is a market-making framework: it records market data from centralized exchanges and Monad on-chain order books, builds fair-value signals from that data, simulates strategies against recorded history, and runs live trading bots that quote on on-chain venues (Kuru, KURU2 via the Kuru Relay, Crystal, Perpl, HelloTrade). Monad plans to share it so external developers can build their own market-making software on Monad. That changes who the threat model protects: not only Monad's own deployment, but every developer who copies its defaults, deployment scripts, and documentation and puts real funds behind them.
+This repository is a market-making framework: it records market data from centralized exchanges and Monad on-chain order books, builds fair-value signals from that data, simulates strategies against recorded history, and runs live trading bots that quote on on-chain venues (KURU2, directly or via the Kuru Relay; Crystal; Perpl; HelloTrade — KURU1 live trading was removed in #302). Monad plans to share it so external developers can build their own market-making software on Monad. That changes who the threat model protects: not only Monad's own deployment, but every developer who copies its defaults, deployment scripts, and documentation and puts real funds behind them.
 
 The system is in active development (hundreds of commits, many recent fixes to position accounting) and is **pre-public-release**. This model's job is therefore twofold: find exploitable weaknesses, and find the unsafe defaults and documentation that external developers would inherit. Severity is calibrated for a single market-making account holding meaningful but not protocol-scale funds.
 
@@ -46,7 +46,7 @@ The system is in active development (hundreds of commits, many recent fixes to p
 
 **Attack surface.** (1) The NATS bus, which carries both trading inputs and control commands, with no authentication; (2) external market data that sets fair value; (3) RPC and Relay endpoints that report gas prices, receipts, and fills; (4) the Live Viewer's HTTP control endpoint; (5) operator-supplied configuration and secrets files; (6) the SSH deployment path and production hosts; (7) the public Data Dashboard API; (8) the git history, branches, and docs that become public at release. Sensitive data: signing keys (trading key and the more powerful owner key), trading funds and native MON gas balances, infrastructure credentials (object storage, database, RPC provider, Databento market-data API keys), and Monad's confidential strategy and infrastructure details.
 
-**Codebase snapshot used for this analysis.** This threat model was produced against commit `5a9b23e141318438edb35ed71e7ab38fc35a0c64` on branch `main` (committed 21 Nov 2026; analyzed 23 Nov 2026). Repository: `github.com/monad-xyz/algo-trading`. Future updates should re-anchor to the then-current commit hash and record the date of the refresh.
+**Codebase snapshot used for this analysis.** This threat model was produced against commit `5a9b23e141318438edb35ed71e7ab38fc35a0c64` on branch `main` (committed 21 Nov 2026; analyzed 23 Nov 2026) and refreshed against `71cab0761220c5766799b3aae55cda92eb924959` (25 Nov 2026, 93 commits later). Statuses, anchors, and the score reflect the refresh commit; provenance lines say which commit each observation comes from. Repository: `github.com/monad-xyz/algo-trading`. Future updates should re-anchor to the then-current commit hash and record the date of the refresh.
 
 Source code: https://github.com/monad-xyz/algo-trading
 Working notes: none (findings were synthesized directly into this document).
@@ -55,15 +55,15 @@ Working notes: none (findings were synthesized directly into this document).
 
 This threat model uses the Aggregate Risk Index, spec v1.1 (https://github.com/kristovatlas/ari), applied via the Threat Model Generation Skill v8. ARI is a normalized 0–100 coverage index; **lower is safer**.
 
-**Current score: ARI = 70.7 / 100, Grade F** (Risk Mass 54.42 / Risk Capacity 77). The band is already F; the severity gate "three or more High threats fully open" independently caps it at F (T1, T2, T3, T4 are High with gap 1.0).
+**Current score: ARI = 68.3 / 100, Grade F** (Risk Mass 52.62 / Risk Capacity 77), down from 70.7 at the initial snapshot because C18 and C19 merged. The band is already F; the severity gate "three or more High threats fully open" independently caps it at F (T1, T2, T3, T4 are High with gap 1.0).
 
 Breakdown:
 - RC = 77 (6 High × 5 + 13 Medium × 3 + 8 Low × 1).
-- Four fully open Highs (T1 forged NATS data, T2 unauthenticated control, T3 reference-price manipulation, T4 silent feed) contribute 20.0 of the 55.42 mass. One partially guarded High (T5 gas drain) adds 2.5; T8 (stolen trading key) adds 1.0.
-- Medium threats contribute 24.72, of which five fully open ones (T7, T10, T14, T16, T17) supply 15.0. Lows add 6.2.
-- ARI = 100 × 54.42 / 77 = **70.7**.
+- Four fully open Highs (T1 forged NATS data, T2 unauthenticated control, T3 reference-price manipulation, T4 silent feed) contribute 20.0 of the 52.62 mass. One partially guarded High (T5 gas drain) adds 2.5; T8 (stolen trading key) adds 1.0.
+- Medium threats contribute 22.92, of which five fully open ones (T7, T10, T14, T16, T17) supply 15.0. Lows add 6.2.
+- ARI = 100 × 52.62 / 77 = **68.3**.
 
-The F is driven by a small number of design-level gaps rather than many scattered bugs: the NATS bus has no authentication, nothing checks an order's price against the venue's own book, and a silent feed is never treated as stale. Parsing, TLS, SQL handling, XSS escaping, and transaction signing are comparatively solid. Nine fixes, most small or medium effort, project to **ARI ≈ 39.6, Grade C** (see backlog).
+The F is driven by a small number of design-level gaps rather than many scattered bugs: the NATS bus has no authentication, nothing checks an order's price against the venue's own book, and a silent feed is never treated as stale. Parsing, TLS, SQL handling, XSS escaping, and transaction signing are comparatively solid. The eight still-open fixes from the original top nine (ranks 1–8 below), most small or medium effort, project to **ARI ≈ 38.5, Grade C** (see backlog). The refresh also found the deploy root path (T7) got easier, not harder, and that a forged snapshot can now replace a whole book (T1).
 
 ## Prioritized Remediation Backlog
 
@@ -74,15 +74,13 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | 1 | (C1) Authenticated, encrypted NATS with per-identity subject permissions | • (T1) Forged market data and fills on the bus<br>• (T2) Unauthenticated strategy control | High | ⬜ Not Applied | 10.0 | −10.4 | M |
 | 2 | (C21) Private, single-use staging directory for deploys; install only named files | • (T7) Local root via deploy staging<br>• (T14) Credentials left in /tmp | Medium | ⬜ Not Applied | 6.0 | −6.2 | S |
 | 3 | (C7) Pre-submit price guard against the venue's own book; Quoter post-only by default; fair-value jump limit | • (T3) Reference-price manipulation | High | ⬜ Not Applied — not planned (strategy responsibility) | 5.0 | −5.2 | M |
-| 4 | (C10) Per-feed silence timer on the wall clock | • (T4) Silent feed keeps quotes live | High | ⬜ Not Applied (fix in review: #354) | 5.0 | −5.2 | S |
+| 4 | (C10) Per-feed silence timer on the wall clock | • (T4) Silent feed keeps quotes live | High | ⬜ Not Applied (fix in review: #354, still open) | 5.0 | −5.2 | S |
 | 5 | (C14) Bind Relay receipts to the bot's own signed intent | • (T10) Relay-reported foreign transaction | Medium | ⬜ Not Applied | 3.0 | −3.1 | M |
 | 6 | (C24) Date-range cap, row limit, and rate limit on the Dashboard API | • (T16) Dashboard query cost abuse | Medium | ⬜ Not Applied | 3.0 | −3.1 | S |
 | 7 | (C27) Publish from a scrubbed, squashed history; drop stale branches | • (T17) Public-release disclosure | Medium | ⬜ Not Applied | 3.0 | −3.1 | S–M |
 | 8 | (C12) Mandatory gas-fee ceiling and gas-spend budget | • (T5) Fee drain via gas price | High | ⚠️ Partial | 2.5 | −1.9 | S |
-| 9 | (C18) Reject unknown config keys | • (T6) Silent risk-config typos | Medium | ⚠️ Partial (fix in review: #353) | 1.5 | −1.2 | S |
 | 10 | (C5) Host allowlist, read-only default, and token on the Live Viewer | • (T9) DNS rebinding of the operator console | Medium | ⚠️ Partial (via C6) | 1.5 | −1.6 | S |
 | 11 | (C15) Never echo key material in errors; redact `Debug` | • (T11) Key fragments in logs | Medium | ⚠️ Partial | 1.5 | −1.2 | S |
-| 12 | (C19) Count outstanding IOC sells and pending cancels toward the short cap | • (T12) Short cap overshoot | Medium | ⚠️ Partial (fix in review: #355) | 1.5 | −1.2 | S |
 | 13 | (C20) Route every exit through cancel-all; panic hook; order expiry | • (T13) Exits leave orders resting | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 14 | (C23) Build in CI and ship artifacts; pin actions to SHAs | • (T15) Supply chain into root build | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 15 | (C2) Confirm own fills on chain, not from the public feed | • (T1) defense-in-depth | High | ⬜ Not Applied | (layer) | −1.0 | M |
@@ -97,8 +95,10 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | 24 | (C16) Strip URLs from RPC errors in the market-data crate | • (T20) RPC API keys in logs | Low | ⚠️ Partial | 0.5 | −0.4 | S |
 | 25 | (C28) Load environment files only from explicit paths | • (T23) Planted `.env` | Low | ⚠️ Partial | 0.5 | −0.4 | S |
 | 26 | (C29) Timeouts, header caps, connection caps on the viewer server | • (T22) Viewer exhaustion | Low | ⬜ Not Applied (C36 Applied) | 0.2 | −0.2 | S |
+| — | (C18) Reject unknown config keys | • (T6) Silent risk-config typos | Medium | ✅ Applied (#353, Nov 23) | 0.6 | — | — |
+| — | (C19) Count outstanding IOC sells and pending cancels toward the short cap | • (T12) Short cap overshoot | Medium | ✅ Applied (#355, Nov 23) | 0.6 | — | — |
 
-**Quick wins:** C21 (−6.2, small, closes a local-root path), C10 (−5.2, small — the feed-hold machinery already exists), C24 and C27 (−3.1 each, small). **Highest leverage:** C1 (−10.4) — it is the single fix that removes the attack path behind both forged data and remote disabling of the drawdown stop. **Grade movers:** C1, C7, and C10 clear the "three or more open Highs → F" gate; Ranks 1–9 together project to ARI ≈ 39.6, **Grade C**; the remaining "no better than B" gate stays until each High has two independent layers.
+**Quick wins:** C21 (−6.2, small, closes a local-root path), C10 (−5.2, small — the feed-hold machinery already exists), C24 and C27 (−3.1 each, small). **Highest leverage:** C1 (−10.4) — it is the single fix that removes the attack path behind both forged data and remote disabling of the drawdown stop. **Grade movers:** C1, C7, and C10 clear the "three or more open Highs → F" gate; ranks 1–8 together project to ARI ≈ 38.5, **Grade C** (Δmass 23.0 from 52.62) (rank numbers are kept from the initial issuance, so 9 and 12 are gone now that C18 and C19 are applied); the remaining "no better than B" gate stays until each High has two independent layers.
 
 ## UI
 
@@ -116,14 +116,14 @@ The primary non-UI interfaces are command-line programs (`algo_mm_bot`, recorder
 | **ID** | **Boundary** | **Direction of Trust** | **Notes** |
 | --- | --- | --- | --- |
 | TB1 | External markets → recorders → fair value and orders | The bot trusts that the prices it sees reflect a real, fair market and that the feed is current | **The key boundary**: attacker-influenceable prices become orders. Checks catch gaps, crossed books, and late data, but not manipulated or frozen prices. |
-| TB2 | NATS bus ↔ bots and Live Viewer | Consumers trust every message on a subject came from the right recorder or operator | No authentication, encryption, or message signing. Carries market data, the bot's own Kuru fills, *and* control commands. |
+| TB2 | NATS bus ↔ bots and Live Viewer | Consumers trust every message on a subject came from the right recorder or operator | No authentication, encryption, or message signing. Carries market data, the bot's own KURU2 fills, *and* control commands. The deploy helper now writes a loopback-only NATS config (#288, #325), which narrows who can reach it but authenticates nothing. |
 | TB3 | Operator's browser ↔ Live Viewer HTTP | The viewer trusts that requests come from the operator's own page | Origin check blocks ordinary cross-site requests but trusts the browser-supplied Host header. |
 | TB4 | Bot ↔ RPC node and Kuru Relay | The bot trusts the node's gas price, nonce state, and receipts, and the Relay's reported transaction | Any URL scheme is accepted, including plain HTTP. |
 | TB5 | Operator config and secrets files → process | The process trusts configuration to be well-formed and complete | Optional strategy risk parameters accept unknown keys. Environment files can be picked up implicitly. |
-| TB6 | Deploy workstation → production host (root) | Root on the host trusts the staged bundle and the checked-out code | Staging in a predictable `/tmp` path; build runs as root. |
+| TB6 | Deploy workstation → production host (root) | Root on the host trusts the staged bundle and the checked-out code | Staging in a predictable `/tmp` path. Since #317 the build runs as the service user, but root still runs the unit generator from the service-owned checkout and installs its output by wildcard. |
 | TB7 | Internet → Data Dashboard API → Neon | The API trusts anonymous callers to make reasonable queries | Read-only, parameterized, but unbounded in cost. |
 | TB8 | Private repository → public release | Everything in history and branches becomes world-readable | Commit messages, branch names, research artifacts, and author emails. |
-| TB9 | Third-party code (crates, actions, installer) → built artifact | The build trusts dependencies and upstream tooling | CI uses a locked dependency file; production host build does not. |
+| TB9 | Third-party code (crates, actions, installer) → built artifact | The build trusts dependencies and upstream tooling | CI uses a locked dependency file; production host build does not. Since #373, release binaries may be built on the research host and shipped to production unsigned. |
 
 ## Threat Actors
 
@@ -248,7 +248,7 @@ Severity matrix:
 | T4 | A silent feed is never treated as stale, so quotes sit on a frozen price | TB1 · TA1, TA2 | • (A1)<br>• (A4) | Medium | High | High |
 | T5 | Uncapped gas price drains the native balance through fees | TB4 · TA4 | • (A1)<br>• (A11) | Medium | High | High |
 | T6 | Mistyped optional risk parameters are silently ignored | TB5 · TA9 | • (A3)<br>• (A1)<br>• (A11) | High | Medium | Medium |
-| T7 | Local user gains root through the deploy staging directory | TB6 · TA5 | • (A6)<br>• (A2) | Low | High | Medium |
+| T7 | Local user gains root through the deploy staging directory | TB6 · TA5 | • (A6)<br>• (A2) | Medium | High | Medium |
 | T8 | Stolen trading key used to trade the account away | TB5 · TA5, TA9 | • (A2)<br>• (A1) | Low | High | High |
 | T9 | Hostile website controls the operator console via DNS rebinding | TB3 · TA3 | • (A3)<br>• (A8)<br>• (A1) | Low | High | Medium |
 | T10 | Relay returns a foreign transaction that is booked as the bot's own | TB4 · TA4 | • (A5)<br>• (A1) | Low | High | Medium |
@@ -272,7 +272,7 @@ Severity matrix:
 
 ## (T1) Forged market data and own-fill events published on NATS
 
-**Plain-language:** Anyone who can reach the NATS port can publish messages on the subjects bots read. The bot cannot tell a forged order book from a real one, so a forged book shifts its fair value and makes it quote at prices the attacker then trades against. On Kuru venues the bot also learns about some of its *own* passive fills from trade events on this public feed, so forged trade events can rewrite its position and inventory. A forged fill is accepted at any price (only side, size, and order identity are checked), and a forged "order gone" makes the bot forget orders that are still resting on chain. Nothing reconciles position against the chain until restart. A deliberately malformed fill stops the bot with one message. Gap detection is no barrier: a forger simply announces a new publisher session. The shipped client cannot use NATS passwords, tokens, or TLS at all, so operators cannot lock the bus down even if they try. The repository ships no hardened NATS server configuration, and the docs tell operators to tunnel production NATS to their laptops.
+**Plain-language:** Anyone who can reach the NATS port can publish messages on the subjects bots read. The bot cannot tell a forged order book from a real one, so a forged book shifts its fair value and makes it quote at prices the attacker then trades against. On KURU2 the bot also learns about some of its *own* passive fills from trade events on this public feed, so forged trade events can rewrite its position and inventory. A forged fill is accepted at any price (only side, size, and order identity are checked), and a forged "order gone" makes the bot forget orders that are still resting on chain. Nothing reconciles position against the chain until restart. A deliberately malformed fill stops the bot with one message. Gap detection is no barrier: a forger announces a new publisher session starting at sequence 0, and since #347 its first book snapshot replaces the bot's whole book without holding the feed. Interleaving with the real recorder triggers gap holds, but reusing the real session ID with a higher sequence does not. The shipped client cannot use NATS passwords, tokens, or TLS at all, so operators cannot lock the bus down even if they try. The deployment helper now writes a NATS config that listens only on the local machine, without authentication or subject permissions, and the docs still tell operators to tunnel production NATS to their laptops. *(Updated Nov 25, 2026.)*
 
 Crosses: (TB2) NATS bus ↔ bots and Live Viewer
 Actor(s): (TA2) Network-adjacent party
@@ -284,9 +284,9 @@ Assets Impacted:
 - (A11) Developer trust — external developers will inherit this design
 
 **Technical detail:**
-- Anchors: `crates/market_data/src/live_consume.rs` (`NatsClient::connect`), `crates/market_data/src/live_publish.rs` (`nats_addr_from_url`), `crates/runtime/src/lib.rs` (`process_kuru_market_data_order_fills`, `kuru2_unmatched_own_fills`), `docs/core-workflow/live-viewer.md` (SSH tunnel instructions).
+- Anchors: `crates/market_data/src/live_consume.rs` (`NatsClient::connect`), `crates/market_data/src/live_publish.rs` (`nats_addr_from_url`), `crates/runtime/src/lib.rs` (`process_kuru_market_data_order_fills`, `kuru2_unmatched_own_fills`), `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs`, `crates/runtime/src/bin/algo_mm_bot.rs` (`FeedSequences::observe`, the `reseeding` snapshot filter), `docs/core-workflow/live-viewer/development.md` (SSH tunnel instructions), `src/algo_trading/deployment/hosts.py` (NATS `host: 127.0.0.1`).
 - Mechanism: at the snapshot, the hand-written client opened a plain TCP socket and sent a `CONNECT` with only `verbose`, `pedantic`, and `name`, ignoring the server's `auth_required`/`tls_required`. `tls://` URLs were rejected, and `user:pass@host` URLs failed to connect, printing the credentials in the error (and the bot printed the NATS URL verbatim at startup). `FeedSequences::observe` treated a new session ID as a recorder restart, so forged streams under a fresh session never triggered a gap hold. `apply_fill` checked order identity, side, remaining quantity, and duplicate fill IDs, but not price against the order's limit. Publisher sequence numbers detect gaps but do not authenticate. KURU2 trade events whose maker account matched the bot's account were turned into the bot's own passive fills.
-- Provenance: observed at `5a9b23e1`.
+- Provenance: observed at `5a9b23e1`; re-confirmed at `71cab076`, where a restarted session also marks the feed as reseeding and the next recorder book snapshot is accepted even on a valid feed (added in #347).
 - Verification: read the `CONNECT` line construction; grep for `user`, `pass`, `token`, `nkey`, `tls` in the NATS client; trace callers of `kuru2_unmatched_own_fills`.
 
 ## (T2) Unauthenticated control commands resume trading and remove the loss limit
@@ -309,7 +309,7 @@ Assets Impacted:
 
 ## (T3) Reference-price manipulation makes quotes cross the venue's book
 
-**Plain-language:** The bot's fair value often comes from another market. An attacker who briefly moves a thin reference market can lift the bot's fair value above the Monad venue's best ask, or below its best bid. The bot then posts a bid that immediately trades as a taker against the attacker's resting order. Nothing compares the order's price to the venue's own book unless post-only is turned on, and post-only is off by default. Crystal and Perpl already force post-only Quoters, so the exposure is on Kuru, KURU2, and HelloTrade. Each episode is bounded by the actor's quantity, levels, and iteration cap. The loss stop is also blind to this. By default PnL is marked at the same manipulated fair value, so the books look healthy while the account bleeds.
+**Plain-language:** The bot's fair value often comes from another market. An attacker who briefly moves a thin reference market can lift the bot's fair value above the Monad venue's best ask, or below its best bid. The bot then posts a bid that immediately trades as a taker against the attacker's resting order. Nothing compares the order's price to the venue's own book unless post-only is turned on, and post-only is off by default. Crystal and Perpl already force post-only Quoters, so the exposure is on KURU2 and HelloTrade. Since #359 each side of a Quoter can price off its own signal, which adds reference inputs an attacker can move. #385 lets a post-only `modify` Quoter run on KURU2 but does not change the default. Each episode is bounded by the actor's quantity, levels, and iteration cap. The loss stop is also blind to this. By default PnL is marked at the same manipulated fair value, so the books look healthy while the account bleeds.
 
 Crosses: (TB1) External markets → fair value and orders
 Actor(s): (TA1) Market participant / price manipulator
@@ -319,7 +319,7 @@ Assets Impacted:
 - (A4) Fair-value integrity
 
 **Technical detail:**
-- Anchors: `crates/strategy/src/runtime.rs` (`post_only` read via `optional_bool_param`), `ActorContext::fair_value_number`, `pnl_mark_signals_for_config`, `ExecutionLimits::check`.
+- Anchors: `crates/config/src/actor_config.rs` (`QuoterConfig.post_only`, `#[serde(default)]`; moved there by #353), `crates/actors/src/lib.rs` (`ActorContext::fair_value_number`, `side_fair_value_number`), `pnl_mark_signals_for_config`, `ExecutionLimits::check`.
 - Mechanism: at the snapshot, fair value was used whenever its signal was valid. Price-versus-book checks existed only for post-only Quoter orders. The execution guard checked only positivity, finiteness, and optional size caps. No signal rejected outliers or limited per-update jumps.
 - Provenance: observed at `5a9b23e1`.
 - Verification: trace a Quoter bid from fair value to submit; grep for comparisons against best bid/ask outside the post-only branch.
@@ -336,14 +336,14 @@ Assets Impacted:
 - (A4) Fair-value integrity
 
 **Technical detail:**
-- Anchors: `crates/runtime/src/bin/algo_mm_bot.rs` (`update_feed_age`, `STALE_FEED_AGE_NS`), `docs/architecture/feed-validity.md`.
+- Anchors: `crates/runtime/src/bin/algo_mm_bot.rs` (`update_feed_age`, `STALE_FEED_AGE_NS`, the `ShadowRuntime` call site), `crates/runtime/src/bin/algo_mm_bot/live.rs` (`on_market_data_packet`, the live call site), `docs/architecture/feed-validity.md`.
 - Mechanism: at the snapshot, `update_feed_age` had two production call sites (live and shadow-live), both on packet arrival. The feed-validity doc stated that "Recorders send no heartbeat, so a dead recorder looks like a quiet market." The live loop had clock ticks, but none of them re-evaluated feed age. Bus heartbeats were counted globally, not per feed.
-- Provenance: observed at `5a9b23e1`.
+- Provenance: observed at `5a9b23e1`; unchanged at `71cab076`. The fix, PR #354, is still open.
 - Verification: list the callers of `update_feed_age`; read the clock-tick handler in the live loop.
 
 ## (T5) Uncapped gas price drains the native balance through fees
 
-**Plain-language:** Unless the operator sets a maximum fee, the bot pays whatever gas price its RPC node reports, refreshed every second, and sets the tip equal to it, so it pays the full reported price on every transaction. This applies to Kuru, KURU2 direct sends, Crystal, and Perpl. KURU2 orders sent through the Relay are not exposed, because the Relay pays their gas. The loss is bounded by the wallet's MON balance. Monad charges the full gas limit, not the gas actually used. A hostile or compromised RPC provider, an attacker on a plain-HTTP RPC URL, or a genuine fee spike can therefore make each transaction burn a large share of the MON balance. The docs present "no cap" as a normal configuration. No spend budget stops the bot.
+**Plain-language:** Unless the operator sets a maximum fee (in the secrets file or, for direct KURU2 since #384, in the venue config), the bot pays whatever gas price its RPC node reports, refreshed every second, and sets the tip equal to it, so it pays the full reported price on every transaction. This applies to KURU2 direct sends, Crystal, and Perpl. KURU2 orders sent through the Relay are not exposed, because the Relay pays their gas. The loss is bounded by the wallet's MON balance. Monad charges the full gas limit, not the gas actually used. A hostile or compromised RPC provider, an attacker on a plain-HTTP RPC URL, or a genuine fee spike can therefore make each transaction burn a large share of the MON balance. The docs present "no cap" as a normal configuration. No spend budget stops the bot. Two gaps came with #384: setting only a tip cap leaves the maximum fee uncapped (the KURU2 venue doc's example does exactly that), and the secrets file overrides the config, so a cap set in config can be quietly loosened. *(Updated Nov 25, 2026.)*
 
 Crosses: (TB4) Bot ↔ RPC node
 Actor(s): (TA4) Malicious RPC / on-path attacker
@@ -353,14 +353,16 @@ Assets Impacted:
 - (A11) Developer trust — an inherited default
 
 **Technical detail:**
-- Anchors: `crates/venues/src/evm/fees.rs` (`GasFees`, `MAX_FEE_PER_GAS_WEI`, gas-price refresh), `RpcTransport::send`, `KuruRpcTransactionClient::sign_transaction`, `docs/operations/live-strategies.md` (Secrets).
+- Anchors: `crates/venues/src/evm/fees.rs` (`GasFees`, `MAX_FEE_PER_GAS_WEI`, gas-price refresh), `RpcTransport::send`, `KuruRpcTransactionClient::sign_transaction`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs` (venue fee caps, env override), `docs/operations/live-strategies.md` (Secrets), `docs/operations/live-venues/kuru2.md`.
 - Mechanism: at the snapshot, the maximum fee was optional. With no cap set, the fee was taken from `eth_gasPrice` and checked only against the u64 range. Gas spent was reported in telemetry but enforced nowhere.
 - Provenance: observed at `5a9b23e1`.
 - Verification: read how `GasFees` resolves when both caps are unset.
 
 ## (T6) Mistyped optional risk parameters are silently ignored
 
-**Plain-language:** Strategy configuration silently accepts parameter names it does not recognize. A typo such as "max_short_postion" or "postOnly" is ignored, and the bot runs as if the setting were absent — no short cap, or not post-only. The loss limits themselves are required fields, so omitting or misspelling the only copy fails validation; but a misspelled duplicate next to the real key, and every optional setting, slip through. KURU2's venue settings already reject unknown keys; the strategy layer did not. *Corrected Nov 2026: the earlier claim that an omitted loss limit silently defaults to "off" was wrong — both drawdown keys were already required at the snapshot. Severity lowered from High to Medium.*
+**Status at refresh: mitigated by PR #353 (merged Nov 23).** Strategy, actor, and loss-monitor configs now reject unknown keys at load and suggest the closest valid key; signal, feed, projector, and sampler parameters still accept them. The rest of this entry describes the snapshot. *(Updated Nov 25, 2026.)*
+
+**Plain-language:** Before PR #353, strategy configuration silently accepted parameter names it did not recognize. A typo such as "max_short_postion" or "postOnly" is ignored, and the bot runs as if the setting were absent — no short cap, or not post-only. The loss limits themselves are required fields, so omitting or misspelling the only copy fails validation; but a misspelled duplicate next to the real key, and every optional setting, slip through. KURU2's venue settings already reject unknown keys; the strategy layer did not. *Corrected Nov 2026: the earlier claim that an omitted loss limit silently defaults to "off" was wrong — both drawdown keys were already required at the snapshot. Severity lowered from High to Medium.*
 
 Crosses: (TB5) Operator config → process
 Actor(s): (TA9) Operator mistake
@@ -373,12 +375,14 @@ Assets Impacted:
 **Technical detail:**
 - Anchors: `ActorConfig` and `PnlMonitorParams` (flattened `params` map), `StrategyConfig`, `validate_pnl_monitor_params`, `validate_non_negative_option`.
 - Mechanism: at the snapshot, extra keys were collected into flattened maps never checked against an allowlist, and `StrategyConfig` lacked `deny_unknown_fields`. `validate_non_negative_option` reported a missing drawdown value as "missing numeric field", so the `unwrap_or(0.0)` in the strategy runtime was reachable only by configs that skip validation.
-- Provenance: observed at `5a9b23e1`; fix proposed in PR #353.
+- Provenance: observed at `5a9b23e1`; fixed in PR #353 (`4f2c78d2`). At `71cab076`, `ActorConfig` is a typed enum in `crates/config/src/actor_config.rs` and `StrategyConfig` and `PnlMonitorParams` deny unknown fields.
 - Verification: grep for `deny_unknown_fields` and `serde(flatten)` in the config crate; read `validate_pnl_monitor_params`.
 
 ## (T7) Local user gains root through the deploy staging directory
 
 **Plain-language:** The deployment script generates systemd service files into a fixed, predictable folder under `/tmp`. If the folder already exists it reuses it without checking who owns it. Root then installs *every* service file it finds there. A local user, including the service account that parses untrusted market data, can create that folder first and plant a service that systemd runs as root. Because the attacker owns the folder, they can also swap generated files before installation, or plant links that make the generator overwrite arbitrary files as root. A planted service runs once it shadows a service the deploy restarts, or at next boot via a planted timer. Generated services have no private `/tmp`, so a compromised recorder can do this.
+
+**Worse since the snapshot.** #317 moved the pull and build to the service user and hands the whole checkout to it, but the deploy still runs the unit generator *from that checkout* as the SSH user (root by default) and installs its output as root. A compromised service account can therefore edit the generator (`services.py`) and get root at the next deploy, without winning any `/tmp` race. The deploy now deletes the bundle directory first, but the generator recreates it with `exist_ok=True`, so the race window remains. Likelihood raised Low → Medium; severity stays Medium per the matrix. *(Updated Nov 25, 2026.)*
 
 Crosses: (TB6) Deploy workstation → production host
 Actor(s): (TA5) Local unprivileged user / compromised service account
@@ -388,10 +392,10 @@ Assets Impacted:
 - (A2) Signing keys on the host
 
 **Technical detail:**
-- Anchors: `src/algo_trading/deployment/hosts.py` (`DEFAULT_BUNDLE_DIR`, `_install_services_command`), `src/algo_trading/deployment/services.py` (`generate_deployment`).
+- Anchors: `src/algo_trading/deployment/hosts.py` (`DEFAULT_BUNDLE_DIR`, `_install_services_command`, `_repo_owner_command`), `src/algo_trading/deployment/services.py` (`generate_deployment`), `src/algo_trading/deployment/market_stats_job.py` (`install_market_stats_job_commands`).
 - Mechanism: at the snapshot, the bundle directory was `/tmp/algo-mm-production-services`, created with `mkdir(parents=True, exist_ok=True)`, never emptied, and installed with root glob commands `install -m 0644 <bundle>/systemd/*.service /etc/systemd/system/`. Generated units had no `PrivateTmp`. Severity is Medium because it requires an existing local foothold.
-- Provenance: observed at `5a9b23e1`.
-- Verification: read the install command list and the directory creation in the generator.
+- Provenance: observed at `5a9b23e1`; the service-owned-checkout path observed at `71cab076` (introduced by #317).
+- Verification: read the install command list and the directory creation in the generator; check which user runs `scripts/deployment/services.py generate`.
 
 ## (T8) Stolen trading key used to trade the account away
 
@@ -405,7 +409,7 @@ Assets Impacted:
 - (A1) Trading funds
 
 **Technical detail:**
-- Anchors: `crates/venues/src/kuru/v2/onboard.rs` (`Grant`, trade-permission constant), `docs/glossary.md` (Kuru Relay), `docs/operations/live-strategies.md` (Kuru2 Live).
+- Anchors: `crates/venues/src/kuru/v2/onboard.rs` (`Grant`, trade-permission constant), `docs/glossary.md` (Kuru Relay), `docs/operations/live-venues/kuru2.md`, `docs/architecture/kuru-relay.md`.
 - Mechanism: at the snapshot, onboarding granted only the trade permission with expiry 0 (no expiry). Whether the venue enforces price bands that would limit this was not verified.
 - Provenance: observed at `5a9b23e1`.
 - Verification: read the grant construction in onboarding.
@@ -447,7 +451,7 @@ Assets Impacted:
 
 ## (T11) Malformed key material echoed into logs
 
-**Plain-language:** If an operator pastes a private key with one character missing or extra, the error message prints the key text. Likewise, if the secrets file has a syntax error, the error prints the offending line. Either way 63 of the 64 digits can land in journald or a terminal scrollback, which is enough to recover the key by brute force. This affects the trading key on every on-chain venue, and the KURU2 owner key (the one that can withdraw) during onboarding. One public configuration type also prints its key when debug-formatted, a pattern external developers are likely to trip over.
+**Plain-language:** If an operator pastes a private key with one character missing or extra, the error message prints the key text. Likewise, if the secrets file has a syntax error, the error prints the offending line. Either way 63 of the 64 digits can land in journald or a terminal scrollback, which is enough to recover the key by brute force. This affects the trading key on every on-chain venue, and the KURU2 owner key (the one that can withdraw) during onboarding. One public configuration type also prints its key when debug-formatted, a pattern external developers are likely to trip over; since KURU1 was removed it sits on the direct KURU2 path.
 
 Crosses: (TB5) Secrets file → process
 Actor(s): (TA9) Operator mistake / anyone with log access
@@ -463,7 +467,9 @@ Assets Impacted:
 
 ## (T12) Short cap overshoot through outstanding IOCs and pending cancels
 
-**Plain-language:** The strategy-wide short-position cap did not count IOC sells (immediate-or-cancel orders) sent in earlier cycles and still awaiting an answer, and it freed a cancelled sell's quantity before the venue confirmed the cancel. Replaying real recorded Kuru and Coinbase data with realistic venue delays, an Aggressor with a 5,000 cap reached an actual position of −7,000, and a Quoter replacing orders while cancels were pending exceeded a 3,000 cap. Six existing simulation fixtures also exceeded their caps. *Re-upgraded from Low to Medium (Nov 2026) after the real-data reproduction; the earlier downgrade was wrong.*
+**Status at refresh: mitigated by PR #355 (merged Nov 23).** Every Actor's unanswered IOC sells now count toward the cap, and a cancelled sell stays counted until the venue ends it. *(Updated Nov 25, 2026.)*
+
+**Plain-language:** Before PR #355, the strategy-wide short-position cap did not count IOC sells (immediate-or-cancel orders) sent in earlier cycles and still awaiting an answer, and it freed a cancelled sell's quantity before the venue confirmed the cancel. Replaying real recorded Kuru and Coinbase data with realistic venue delays, an Aggressor with a 5,000 cap reached an actual position of −7,000, and a Quoter replacing orders while cancels were pending exceeded a 3,000 cap. Six existing simulation fixtures also exceeded their caps. *Re-upgraded from Low to Medium (Nov 2026) after the real-data reproduction; the earlier downgrade was wrong.*
 
 Crosses: (TB1) Market fills → strategy
 Actor(s): (TA1) Market participant (fills the bot's orders)
@@ -473,14 +479,14 @@ Assets Impacted:
 - (A5) Position accounting
 
 **Technical detail:**
-- Anchors: `gate_short_capacity`, `working_sell_quantities`, `LiveOrder::is_resting`, `project_cancelled_sell_quantity`, `in_flight_ioc`.
+- Anchors: `crates/strategy/src/runtime.rs` (`gate_short_capacity`, `working_sell_quantities`), `crates/execution/src/order.rs` (`LiveOrder::is_resting`, `is_open_ioc`), `in_flight_ioc`. `project_cancelled_sell_quantity` was removed by the fix.
 - Mechanism: at the snapshot, the projection counted resting (GTC) sells and same-cycle IOC intents only, and `project_cancelled_sell_quantity` released cancel quantity before confirmation.
-- Provenance: observed at `5a9b23e1`; reproduced and fixed in PR #355.
+- Provenance: observed at `5a9b23e1`; reproduced and fixed in PR #355 (`a701034a`).
 - Verification: run the real-data simulations added in PR #355 against `main`.
 
 ## (T13) Abnormal exits leave orders resting on chain
 
-**Plain-language:** On a normal shutdown signal the bot cancels its orders. If the NATS connection drops or a read error occurs, it exits without cancelling, even though the venue is still reachable. A panic also exits without cancelling. On-chain orders have no expiry, so quotes sit at stale prices until the bot restarts. Restart does cancel leftovers and starts in a stopped state.
+**Plain-language:** On a normal shutdown signal the bot cancels its orders. Since #324, a dropped NATS connection or a read error also cancels orders and sweeps the venue before exiting. A panic still exits without cancelling, and stops caused by cancel rejects deliberately exit without retrying cancels. Anyone who can drop NATS can still stop every bot, and the bots stay down. *(Updated Nov 25, 2026.)* On-chain orders have no expiry, so quotes sit at stale prices until the bot restarts. Restart does cancel leftovers and starts in a stopped state.
 
 Crosses: (TB2) NATS bus; (TB4) Bot ↔ venue
 Actor(s): (TA2) Network-adjacent party (can drop the bus connection); (TA1) Market participant (picks off the stale orders)
@@ -489,14 +495,14 @@ Assets Impacted:
 - (A1) Trading funds
 
 **Technical detail:**
-- Anchors: `crates/runtime/src/bin/algo_mm_bot/live.rs` (`run_live`, `graceful_shutdown`, `stop_after_error`), `cancel_resting_at_startup`.
-- Mechanism: at the snapshot, "NATS connection closed" and pending-data errors returned directly with `bail!` rather than through the graceful path, and no panic hook was installed.
+- Anchors: `crates/runtime/src/bin/algo_mm_bot/live.rs` (`run_live`, `graceful_shutdown`, `stop_after_error`, `stop_after_feed_error`), `cancel_resting_at_startup`.
+- Mechanism: at the snapshot, "NATS connection closed" and pending-data errors returned directly with `bail!` rather than through the graceful path, and no panic hook was installed. At `71cab076` they go through `stop_after_feed_error` → `graceful_shutdown`; there is still no panic hook in `crates/runtime` and no resting-order expiry.
 - Provenance: observed at `5a9b23e1`.
 - Verification: list the early returns in the live loop and check which go through the cancel path.
 
 ## (T14) Infrastructure credentials left world-readable in `/tmp`
 
-**Plain-language:** The deploy uploads the object-storage credentials file and the services configuration to fixed `/tmp` names and never deletes them. The files keep whatever permissions they had on the operator's machine, which is typically readable by everyone. Any local user can read the storage keys until the next reboot.
+**Plain-language:** The deploy uploads the object-storage credentials file and the services configuration to fixed `/tmp` names and never deletes them. The files keep whatever permissions they had on the operator's machine, which is typically readable by everyone. Any local user can read the storage keys until the next reboot. #373 adds another fixed upload path, `/tmp/algo-mm-release.tar.gz`, for unsigned release binaries that the service user unpacks into `target/release` (deleted afterwards).
 
 Crosses: (TB6) Deploy workstation → production host
 Actor(s): (TA5) Local unprivileged user
@@ -505,14 +511,14 @@ Assets Impacted:
 - (A6) Infrastructure credentials
 
 **Technical detail:**
-- Anchors: `src/algo_trading/deployment/hosts.py` (`build_host_deploy_plan`; `/tmp/algo-mm-rclone.conf`, `/tmp/algo-mm-production-services.json`).
+- Anchors: `src/algo_trading/deployment/hosts.py` (`build_host_deploy_plan`; `/tmp/algo-mm-rclone.conf`, `/tmp/algo-mm-production-services.json`), `src/algo_trading/deployment/release_ship.py` (`REMOTE_UPLOAD`, `DEFAULT_LOCAL_BUNDLE`).
 - Mechanism: at the snapshot, the files were sent with `scp` (without `-p`) and then `install`ed into `/etc/algo-mm`, with no removal of the `/tmp` copies.
 - Provenance: observed at `5a9b23e1`.
 - Verification: read the upload and install steps of the deploy plan.
 
 ## (T15) Malicious dependency or push executes as root on production
 
-**Plain-language:** Production hosts pull the tip of a branch and compile it, as root with the example configuration, without pinning a commit. The committed lockfile is honoured, but the build doesn't enforce it. They install the Rust toolchain by piping a download straight into a shell. A malicious crate's build script, or any push to the deployed branch, therefore runs as root on hosts holding all credentials. CI uses locked dependencies, but its actions are pinned by tag rather than by commit hash.
+**Plain-language:** Production hosts pull the tip of a branch and build it as the service user (since #317), without `--locked` and without pinning a commit, after installing Rust by piping a download into a shell. A build host, usually the research host, can instead build the binaries and ship them, without signing, for production hosts to install (#373). A malicious crate or push therefore runs as the service user, which holds the host's credentials and can reach root through T7. Compromising the research host or its checkout now also reaches production. *(Updated Nov 25, 2026.)* CI uses locked dependencies, but its actions are pinned by tag rather than by commit hash.
 
 Crosses: (TB9) Third-party code → built artifact
 Actor(s): (TA6) Supply-chain attacker / compromised maintainer
@@ -522,8 +528,8 @@ Assets Impacted:
 - (A2) Signing keys on the host
 
 **Technical detail:**
-- Anchors: `src/algo_trading/deployment/hosts.py` (`_build_release_command`, `_rustup_command`, `_repo_checkout_command`), `.github/workflows/tests.yml`, `.github/workflows/cla.yml`.
-- Mechanism: at the snapshot, the build used `cargo build --release` without `--locked`, run as root. CI used `--locked`. `actions/github-script@v7` ran in a job with `contents: write`.
+- Anchors: `src/algo_trading/deployment/hosts.py` (`_build_release_command`, `_rustup_command`, `_repo_checkout_command`), `scripts/deployment/build-release.sh` (refuses root; no `--locked`), `src/algo_trading/deployment/release_ship.py`, `.github/workflows/tests.yml`, `.github/workflows/cla.yml`.
+- Mechanism: at the snapshot, the build used `cargo build --release` without `--locked`, run as root. At `71cab076` it runs as the service user via `sudo -u <user> -H`, still without `--locked`. CI used `--locked`. `actions/github-script@v7` ran in a job with `contents: write`.
 - Provenance: observed at `5a9b23e1`.
 - Verification: read the build and toolchain commands; grep the workflows for `uses:` pins.
 
@@ -693,7 +699,7 @@ Assets Impacted:
 
 **Technical detail:**
 - Anchors: `crates/venues/src/evm/sync_send.rs` (`SyncSender::run`, refused branch), `nonce.rs` (`NonceSequence::release`).
-- Provenance: observed at `5a9b23e1` (plausible; not exercised).
+- Provenance: observed at `5a9b23e1` (plausible; not exercised); unchanged at `71cab076`. PR #386 queries the nonce only to keep polling an unconfirmed send while it is unused; the refused branch still releases the nonce without checking the chain. A refusal already raised a fatal error or venue fault at the snapshot, so reuse is limited to sends already in flight.
 
 ## (T27) Resource exhaustion from oversized responses or on-chain order spam
 
@@ -711,7 +717,7 @@ Assets Impacted:
 
 # Countermeasures
 
-Status was determined by reading code at the snapshot commit. "Applied" means behaviour was confirmed in code; it does not mean it was tested in production.
+Status was determined by reading code at the refresh commit `71cab076`. "Applied" means behaviour was confirmed in code; it does not mean it was tested in production.
 
 | **ID** | **Title** | **Threats Mitigated** | **Status** |
 | --- | --- | --- | --- |
@@ -730,8 +736,8 @@ Status was determined by reading code at the snapshot commit. "Applied" means be
 | C15 | Never echo key material; redact `Debug` on key-holding types | • (T11) | ⚠️ Partial |
 | C16 | Strip URLs from network errors everywhere | • (T20) | ⚠️ Partial |
 | C17 | Separate owner and trading keys; trade-only grant | • (T8) | ✅ Applied |
-| C18 | Reject unknown config keys | • (T6) | ⚠️ Partial |
-| C19 | Count outstanding IOC sells and pending cancels toward the short cap | • (T12) | ⚠️ Partial |
+| C18 | Reject unknown config keys | • (T6) | ✅ Applied (#353) |
+| C19 | Count outstanding IOC sells and pending cancels toward the short cap | • (T12) | ✅ Applied (#355) |
 | C20 | Every exit cancels orders; panic hook; order expiry | • (T13) | ⚠️ Partial |
 | C21 | Private single-use deploy staging; install only named files; remove after | • (T7)<br>• (T14) | ⬜ Not Applied |
 | C22 | systemd sandboxing and per-service secrets | • (T7) | ⬜ Not Applied |
@@ -758,7 +764,7 @@ Status values (ARI effectiveness anchors):
 - **⬜ Not Applied**: no evidence found.
 - **⚠️ Partial**: some aspects implemented, gaps remain.
 
-Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 (C12) · T6 0.50 (C18, Medium) · T7 1.00 · T8 0.20 (C17) · T9 0.50 (C6) · T10 1.00 · T11 0.50 · T12 0.50 · T13 0.50 · T14 1.00 · T15 0.50 · T16 1.00 · T17 1.00 · T18 0.04 (C8 × C11, independent: validity logic vs. decoder bounds checks) · T19 0.20 (C30) · T20 0.50 · T21 1.00 · T22 0.20 (C36) · T23 0.50 · T24–T27 1.00.
+Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 (C12) · T6 0.20 (C18, Medium) · T7 1.00 · T8 0.20 (C17) · T9 0.50 (C6) · T10 1.00 · T11 0.50 · T12 0.20 (C19) · T13 0.50 · T14 1.00 · T15 0.50 · T16 1.00 · T17 1.00 · T18 0.04 (C8 × C11, independent: validity logic vs. decoder bounds checks) · T19 0.20 (C30) · T20 0.50 · T21 1.00 · T22 0.20 (C36) · T23 0.50 · T24–T27 1.00.
 
 ## (C1) Authenticated, encrypted NATS with per-identity subject permissions
 
@@ -769,7 +775,7 @@ Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 
 **Technical detail:**
 - Anchors: `NatsClient::connect`, `nats_addr_from_url`, `MARKET_DATA_NATS_URL`.
 - Mechanism: options are adding `user_jwt`/`nkey`/`auth_token` and TLS to `CONNECT`, or adopting the `async-nats` crate. Also stop printing `user:pass` in connect errors.
-- Provenance: absent at `5a9b23e1`.
+- Provenance: absent at `5a9b23e1`. At `71cab076` the deploy helper writes a NATS config that binds to `127.0.0.1` (#288, #325) and `docs/operations/nats-server.md` documents it. That is network restriction, not this control: credentials, TLS, and subject permissions are all still missing, and co-tenants and SSH-tunnel holders keep full access, so the status stays ⬜.
 - Verification: grep the client for credential fields; look for a shipped `nats-server.conf`.
 
 Threats Mitigated:
@@ -874,7 +880,7 @@ Threats Mitigated:
 
 **Status**: ⚠️ Partial
 
-**Plain-language:** In place: operators *can* set a maximum fee and a maximum priority fee, and the two are validated against each other. Missing: the cap is optional and the docs treat no cap as normal. Make it required, or ship a hard default ceiling. Reject, rather than pay, a reported gas price above it. Add a per-minute gas-spend budget that stops the bot.
+**Plain-language:** In place: operators *can* set a maximum fee and a maximum priority fee, and the two are validated against each other. Since #384, direct KURU2 venue configs can also set fee caps and gas limits, which validation range-checks. Missing: the cap is still optional, environment variables override the config, a tip-only cap leaves the maximum fee uncapped, and the docs treat no cap as normal. Make it required, or ship a hard default ceiling. Reject, rather than pay, a reported gas price above it. Add a per-minute gas-spend budget that stops the bot.
 
 **Technical detail:**
 - Anchors: `crates/venues/src/evm/fees.rs` (`GasFees::from_env`-style resolution, `MAX_FEE_PER_GAS_WEI`).
@@ -947,7 +953,7 @@ Threats Mitigated:
 
 ## (C18) Reject unknown config keys
 
-**Status**: ⚠️ Partial (fix in review: PR #353)
+**Status**: ✅ Applied (PR #353, merged Nov 23)
 
 **Plain-language:** In place: venue-level settings, including KURU2's, reject unknown keys; actor quantity and iteration limits and both drawdown limits are required. Missing: strategy, actor, and PnL-monitor parameters accept unknown keys. PR #353 rejects any key the strategy does not read, naming it and suggesting the closest valid key, and validates all committed configs. Venue, signal, and sampler configs remain out of scope.
 
@@ -956,7 +962,7 @@ Threats Mitigated:
 
 ## (C19) Count outstanding IOC sells and pending cancels toward the short cap
 
-**Status**: ⚠️ Partial (fix in review: PR #355)
+**Status**: ✅ Applied (PR #355, merged Nov 23)
 
 **Plain-language:** In place: the Aggressor counts its own in-flight IOCs toward its own limits when configured. Missing: the strategy-wide short cap ignored earlier-cycle IOC sells and released pending cancels early. PR #355 counts every actor's unanswered IOC sells and keeps a cancelled sell counted until the venue confirms the cancel. There is no strategy-level long cap by design.
 
@@ -967,7 +973,7 @@ Threats Mitigated:
 
 **Status**: ⚠️ Partial
 
-**Plain-language:** In place: shutdown signals trigger a graceful cancel; venue errors attempt a graceful shutdown; startup cancels leftover orders, refuses a dirty account, and starts stopped. Missing: bus errors and panics bypass the cancel path, and on-chain orders carry no expiry.
+**Plain-language:** In place: shutdown signals trigger a graceful cancel; venue errors attempt a graceful shutdown; startup cancels leftover orders, refuses a dirty account, and starts stopped. Since #324, NATS connection and read errors also go through the graceful cancel and venue sweep. Missing: panics bypass the cancel path, and on-chain orders carry no expiry.
 
 Threats Mitigated:
 - (T13) Exits leave orders resting
@@ -976,7 +982,7 @@ Threats Mitigated:
 
 **Status**: ⬜ Not Applied
 
-**Plain-language:** Create the staging directory on the host with a random, root-owned, owner-only name, and fail if it already exists. Upload credentials into it with restrictive permissions. Install only the exact file names the generator produced, never wildcards. Delete the directory when done.
+**Plain-language:** Create the staging directory on the host with a random, root-owned, owner-only name, and fail if it already exists. Upload credentials into it with restrictive permissions. Install only the exact file names the generator produced, never wildcards. Delete the directory when done. Run the generator as the service user into a fresh `mktemp -d` directory and have root install only the unit names it produced; that also closes the service-owned-checkout path added by #317.
 
 **Technical detail:**
 - Anchors: `DEFAULT_BUNDLE_DIR`, `_install_services_command`, `build_host_deploy_plan`.
@@ -1003,7 +1009,7 @@ Threats Mitigated:
 
 **Status**: ⚠️ Partial
 
-**Plain-language:** In place: CI builds with locked dependencies and read-only permissions, and the CLA workflow never runs pull-request code. Missing: production builds from an unpinned branch as root without locked dependencies, installs the toolchain by piping a download into a shell, and workflow actions are pinned by tag. There is no Python dependency manifest.
+**Plain-language:** In place: CI builds with locked dependencies and read-only permissions, and the CLA workflow never runs pull-request code. Since #317 the production build no longer runs as root. Missing: production builds the tip of a branch, as the service user, without locked dependencies, either in place or on a build host whose binaries are shipped unsigned (#373). The toolchain is installed by piping a download into a shell, and workflow actions are pinned by tag. There is no Python dependency manifest.
 
 Threats Mitigated:
 - (T15) Supply chain into root build
@@ -1204,29 +1210,31 @@ Project-specific: new venues add a TB4-style boundary and usually a T10-style "d
 
 The pending change is the **public release** itself. It does not alter code paths, but it turns T17 from hypothetical into certain if the full history is published, and it multiplies the reach of every inherited-default threat (T1, T2, T5, T6) across external developers (A11).
 
-Projected ARI if backlog ranks 1–9 land before release: **≈ 39.6, Grade C** (from 70.7, F). Δmass ≈ 23.9 (C1 −8.0, C21 −4.8, C7 −4.0, C10 −4.0, C14 −2.4, C24 −2.4, C27 −2.4, C12 −1.5, C18 −0.9), so RM ≈ 30.5 of RC 77. Note: the team has decided the framework should enforce correctness of what is configured rather than add protective guardrails, so C7 (price guard) is not planned; without it the projection is ≈ 44.8 and T3 remains an accepted, documented strategy responsibility. Recompute after implementation.
+Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** (from 68.3, F). Δmass ≈ 23.0 (C1 −8.0, C21 −4.8, C7 −4.0, C10 −4.0, C14 −2.4, C24 −2.4, C27 −2.4, C12 −1.5), so RM ≈ 29.6 of RC 77. Note: the team has decided the framework should enforce correctness of what is configured rather than add protective guardrails, so C7 (price guard) is not planned; without it the projection is ≈ 43.7 and T3 remains an accepted, documented strategy responsibility. Recompute after implementation.
 
 # Open Questions for the Team
 
 1. **Licensing.** Cargo declares `UNLICENSED` and there is no LICENSE file, while CLA.md asks contributors to grant rights. What licence will external developers receive? Without one they have no right to use the code.
 2. **Release mechanics.** Will the existing repository be made public (all branches and history), or will a fresh repository be published? This decides whether T17 is mitigated.
-3. **NATS deployment.** How is production NATS actually configured and exposed: bind address, firewalling, and who holds SSH tunnels? Are there other hosts or VPC peers on that network?
+3. **NATS deployment.** Partly answered: `docs/operations/nats-server.md` documents production NATS listening only on `127.0.0.1:4222`, with a local monitoring endpoint on `:8222`. Still open: who holds SSH tunnels to it, and whether every host's config matches the documented one (the helper skips a host whose config was edited).
 4. **Research artifacts.** Are the fitted parameters under `scripts/research/`, and the runtime directory and account ID used as examples in the live-strategies doc, real production values? (Deliberately not named here, per AGENTS.md.)
 5. **Venue-side protections.** Do Kuru/KURU2, Crystal, Perpl, or HelloTrade enforce price bands or self-trade limits that would bound T3 or T8?
-6. **Shared hosts.** Do production or research hosts have any other local users or services (relevant to T7, T14, T25, and wallet lock-file visibility)?
+6. **Shared hosts.** Do production or research hosts have any other local users or services (relevant to T7, T14, T25, and wallet lock-file visibility)? The research host now runs the hourly stats job with a database URL that can write `hourly_market_stats` (#357) and can build binaries for production (#373). The checkout's git SSH key now lives under the service user's home: can that key push?
 7. **Dashboard database role.** Is the Neon `DATABASE_URL` used by the public API a read-only role restricted to the two tables?
 8. **Branch protection.** Is `license/cla` a required status check, and are `main` and `cla-signatures` protected?
 
 ## Coverage & Unknowns
 
 - **Examined (at `5a9b23e1`):** key loading and signing (EVM signer, EIP-1559 and EIP-712, KURU2 intents and onboarding, HelloTrade signing), gas fees, nonce handling, Relay receipts; actors, strategy runtime, order manager, execution guard, feed validity, live loop shutdown paths, strategy control; NATS client and publisher, live consumer, on-chain decoders, ClickHouse/Postgres access, market-data RPC client; Live Viewer HTTP server, all browser front ends, Data Dashboard API and lockfile (npm audit: 0 vulnerabilities), Signal Viewer, notebook launcher; deployment scripts, systemd generation, CI workflows, build script; git history regex secret scan, commit messages, and branch names.
-- **Not examined:** Kuru v1 receipt decoding in full; Perpl and HelloTrade fill and recovery logic in depth; every centralized-exchange parser beyond an unwrap/slicing census; the Databento decoder and Avro allocation on downloaded segments; rclone/sync paths; simulator fidelity; the contents of approximately 200 unmerged branches; `cargo audit` (not installed); full-entropy secret scanning (gitleaks/trufflehog not installed).
+- **Refresh (at `71cab076`):** every threat's mechanism and every countermeasure status was re-checked against code by three parallel read-only reviews, and the two new weaknesses (T1 reseeding snapshot, T7 service-owned generator) were re-verified by the lead reviewer. The ~39k changed lines in `crates/` were not re-audited outside these threats. New items folded into existing threats rather than given new IDs: the viewer's `/strategy-history` endpoint (T9, readable via rebinding) and its unbounded per-strategy-ID history map and discovery set (T22); #386's nonce check, which extends polling of an unconfirmed send but does not guard reuse after a refusal (T26).
+- **Not examined:** Kuru v1 receipt decoding in full (KURU1 live trading has since been removed); Perpl and HelloTrade fill and recovery logic in depth; every centralized-exchange parser beyond an unwrap/slicing census; the Databento decoder and Avro allocation on downloaded segments; rclone/sync paths; simulator fidelity; the contents of approximately 200 unmerged branches; `cargo audit` (not installed); full-entropy secret scanning (gitleaks/trufflehog not installed).
 - **Could not verify from code alone:** production NATS exposure and configuration; Cloudflare Access policy and cookie SameSite settings; Vercel and Neon configuration and database role permissions; venue-side price bands; whether reqwest error text includes the URL (T20, from library knowledge); browser private-network-access behaviour for T9; whether named research artifacts are production values; GitHub branch protection.
 
 # Change Log
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| 25 Nov 2026 | Refresh to `71cab076` (93 commits) | 70.7 → 68.3 (Δ_scope 0.0 / Δ_controls −2.3) | C18 and C19 → ✅ Applied (#353, #355 merged); T6 and T12 marked mitigated. T7 likelihood Low → Medium: since #317 root runs the generator from a service-owned checkout. T1 strengthened: since #347 one forged snapshot under a new session replaces a book. T13, T15, C20, C23 updated for #324, #317, #373 (statuses unchanged). T5/C12 updated for #384 (cap still optional; tip-only cap and env override gaps). C1 kept ⬜ despite the new loopback NATS config. Removed KURU1 references (#302); fixed moved anchors; corrected a 55.42/54.42 typo in the initial breakdown. |
 | November 2026 | Fix PRs #353, #354, #355 opened | 70.7 → 70.7 (Δ_scope 0.0 / Δ_controls 0.0) | Corrected T6: drawdown limits were already required; only optional keys were silently ignored (High → Medium). Re-upgraded T12 Low → Medium after a real-data reproduction exceeded the cap. Marked C10, C18, C19 as fix-in-review (statuses unchanged until merged). Recorded the decision not to build the C7 price guard. |
 | November 2026 | Independent adversarial verification (four Fable sub-reviews) | 70.2 → 70.7 (Δ_scope +0.5 / Δ_controls 0.0) | No finding refuted. T12 downgraded Medium → Low (same-cycle IOCs are counted). Corrected projected post-fix ARI from 30.9 to 38.9 (arithmetic error). Narrowed T3 (Crystal/Perpl force post-only) and T5 (Relay pays KURU2 gas). Strengthened T1 (forged fills at any price, session bypass), T2 (two-step resume), T7 (file swap/symlink), T11 (owner key), T16 (CPU-bound cost). |
 | November 2026 | Initial issuance — pre-public-release security review | — → 70.2 (initial) | Created A1–A11, TB1–TB9, TA1–TA9, T1–T27, C1–C37 (C3, C9, C25 unused). |
@@ -1239,5 +1247,5 @@ Projected ARI if backlog ranks 1–9 land before release: **≈ 39.6, Grade C** 
 - Model degradation: None — ran on the intended top choice.
 - Method: the lead reviewer surveyed the repository and history, ran five parallel read-only sub-reviews (keys and signing; risk controls; market data and NATS; web surfaces; deployment and supply chain), and personally re-verified the load-bearing High findings in code: NATS `CONNECT` without credentials, zero-means-disabled drawdown, optional post-only, the single arrival-time feed-age call site, own Kuru fills derived from the feed, the viewer Host check, the optional gas cap, key echo in the hex decoder, and the `/tmp` glob install.
 - Verification: every High and most Medium findings were re-checked by four independent adversarial sub-reviews on claude-fable-5-2 (the user asked for "mythos" subagents; no model of that name was available). One verifier had sight of a draft of this document, so it was not fully blind.
-- Generated / refreshed: November 2026
+- Generated / refreshed: November 2026; refreshed 25 Nov 2026 against `71cab076` (three parallel read-only reviews on claude-opus-5-5, with lead re-verification of new findings)
 - Initial issuance: November 2026
