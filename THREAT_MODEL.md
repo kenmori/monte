@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 5
+Doc version: 6
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -78,7 +78,7 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | 5 | (C14) Bind Relay receipts to the bot's own signed intent | • (T10) Relay-reported foreign transaction | Medium | ⬜ Not Applied | 3.0 | −3.1 | M |
 | 6 | (C24) Date-range cap, row limit, and rate limit on the Dashboard API | • (T16) Dashboard query cost abuse | Medium | ⬜ Not Applied | 3.0 | −3.1 | S |
 | 7 | (C27) Publish from a scrubbed, squashed history; drop stale branches | • (T17) Public-release disclosure | Medium | ⬜ Not Applied | 3.0 | −3.1 | S–M |
-| 8 | (C12) Mandatory gas-fee ceiling and gas-spend budget | • (T5) Fee drain via gas price | High | ⚠️ Partial | 2.5 | −1.9 | S |
+| 8 | (C12) Mandatory gas-fee ceiling and gas-spend budget | • (T5) Fee drain via gas price | High | ⚠️ Partial — deferred: team follows the RPC price, see C12 | 2.5 | −1.9 | S |
 | 10 | (C5) Host allowlist, read-only default, and token on the Live Viewer | • (T9) DNS rebinding of the operator console | Medium | ⚠️ Partial (via C6) | 1.5 | −1.6 | S |
 | 11 | (C15) Never echo key material in errors; redact `Debug` | • (T11) Key fragments in logs | Medium | ⚠️ Partial | 1.5 | −1.2 | S |
 | 13 | (C20) Route every exit through cancel-all; panic hook; order expiry | • (T13) Exits leave orders resting | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
@@ -343,7 +343,7 @@ Assets Impacted:
 
 ## (T5) Uncapped gas price drains the native balance through fees
 
-**Plain-language:** Unless the operator sets a maximum fee (in the secrets file or, for direct KURU2 since #384, in the venue config), the bot pays whatever gas price its RPC node reports, refreshed every second, and sets the tip equal to it, so it pays the full reported price on every transaction. This applies to KURU2 direct sends, Crystal, and Perpl. KURU2 orders sent through the Relay are not exposed, because the Relay pays their gas. The loss is bounded by the wallet's MON balance. Monad charges the full gas limit, not the gas actually used. A hostile or compromised RPC provider, an attacker on a plain-HTTP RPC URL, or a genuine fee spike can therefore make each transaction burn a large share of the MON balance. The docs present "no cap" as a normal configuration. No spend budget stops the bot. Two gaps came with #384: setting only a tip cap leaves the maximum fee uncapped (the KURU2 venue doc's example does exactly that), and the secrets file overrides the config, so a cap set in config can be quietly loosened. *(Updated Nov 25, 2026.)*
+**Plain-language:** Unless the operator sets a maximum fee (in the secrets file or, for direct KURU2 since #384, in the venue config), the bot pays whatever gas price its RPC node reports, refreshed every second, and sets the tip equal to it, so it pays the full reported price on every transaction. This applies to KURU2 direct sends, Crystal, and Perpl. KURU2 orders sent through the Relay are not exposed, because the Relay pays their gas. The loss is bounded by the wallet's MON balance. Monad charges the full gas limit, not the gas actually used. A hostile or compromised RPC provider, an attacker on a plain-HTTP RPC URL, or a genuine fee spike can therefore make each transaction burn a large share of the MON balance. The docs present "no cap" as a normal configuration. No spend budget stops the bot. The team has decided, for now, to keep following the RPC price uncapped; see the caveat under C12. Two gaps came with #384: setting only a tip cap leaves the maximum fee uncapped (the KURU2 venue doc's example does exactly that), and the secrets file overrides the config, so a cap set in config can be quietly loosened. *(Updated Nov 25, 2026.)*
 
 Crosses: (TB4) Bot ↔ RPC node
 Actor(s): (TA4) Malicious RPC / on-path attacker
@@ -880,7 +880,9 @@ Threats Mitigated:
 
 ## (C12) Mandatory gas-fee ceiling and gas-spend budget
 
-**Status**: ⚠️ Partial
+**Status**: ⚠️ Partial — default ceiling deferred by team decision (see below)
+
+**Decision and caveat (25 Nov 2026):** the team has chosen to keep following the RPC's gas price, so the bot can always pay to get cancels and requotes included during a genuine spike, and not to limit tips. No default ceiling is being added for now. The residual risk is a hostile, buggy, or on-path RPC (plain-HTTP URL, see C13) reporting an absurd price: nothing bounds what each transaction pays except the wallet's MON balance. For scale, from the `monad_data` ClickHouse mirror: the mainnet base fee has never exceeded 343 gwei (6 Nov 2026) across 125M blocks since May 2025; it sits at the 100 gwei floor at the 99.99th percentile, and spikes above 150 gwei last seconds to a few hours. Over the last three months, effective prices paid (tips included) had a median of 103 gwei, a 99th percentile of 215 gwei, a 99.99th percentile of about 7,900 gwei, and a maximum of 28,000,000 gwei, which shows what an unbounded fee can cost. A 10,000 gwei default ceiling on the max fee (about 29× the highest base fee seen, leaving the tip unlimited below it) was discussed as the option if this is revisited; note that EIP-1559 requires the tip not to exceed the max fee, so any max-fee ceiling also bounds the tip. Until then, operators should use `https://` RPC URLs, keep the MON float small, and watch gas spend. Status stays ⚠️ Partial.
 
 **Plain-language:** In place: operators *can* set a maximum fee and a maximum priority fee, and the two are validated against each other. Since #384, direct KURU2 venue configs can also set fee caps and gas limits, which validation range-checks. Missing: the cap is still optional, environment variables override the config, a tip-only cap leaves the maximum fee uncapped, and the docs treat no cap as normal. Make it required, or ship a hard default ceiling. Reject, rather than pay, a reported gas price above it. Add a per-minute gas-spend budget that stops the bot.
 
@@ -1236,6 +1238,7 @@ Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** 
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| 25 Nov 2026 | Team decision on C12 gas ceiling | 68.3 → 68.3 (no status change) | Default gas-fee ceiling deferred: the bot keeps following the RPC price and tips stay unlimited. Recorded the residual risk and historical mainnet fee data (max base fee 343 gwei) as a caveat under C12 and T5. |
 | 25 Nov 2026 | Team decision on C1 transport | 68.3 → 68.3 (no status change) | C1 scoped: authentication and subject permissions everywhere; TLS only for NATS traffic that leaves the host, since loopback TLS adds per-message cost without a security benefit. |
 | 25 Nov 2026 | Refresh to `71cab076` (93 commits) | 70.7 → 68.3 (Δ_scope 0.0 / Δ_controls −2.3) | C18 and C19 → ✅ Applied (#353, #355 merged); T6 and T12 marked mitigated. T7 likelihood Low → Medium: since #317 root runs the generator from a service-owned checkout. T1 strengthened: since #347 one forged snapshot under a new session replaces a book. T13, T15, C20, C23 updated for #324, #317, #373 (statuses unchanged). T5/C12 updated for #384 (cap still optional; tip-only cap and env override gaps). C1 kept ⬜ despite the new loopback NATS config. Removed KURU1 references (#302); fixed moved anchors; corrected a 55.42/54.42 typo in the initial breakdown. |
 | November 2026 | Fix PRs #353, #354, #355 opened | 70.7 → 70.7 (Δ_scope 0.0 / Δ_controls 0.0) | Corrected T6: drawdown limits were already required; only optional keys were silently ignored (High → Medium). Re-upgraded T12 Low → Medium after a real-data reproduction exceeded the cap. Marked C10, C18, C19 as fix-in-review (statuses unchanged until merged). Recorded the decision not to build the C7 price guard. |
