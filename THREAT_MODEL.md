@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 7
+Doc version: 8
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -79,7 +79,7 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | 6 | (C24) Date-range cap, row limit, and rate limit on the Dashboard API | • (T16) Dashboard query cost abuse | Medium | ⬜ Not Applied | 3.0 | −3.1 | S |
 | 7 | (C27) Publish from a scrubbed, squashed history; drop stale branches | • (T17) Public-release disclosure | Medium | ⬜ Not Applied | 3.0 | −3.1 | S–M |
 | 8 | (C12) Mandatory gas-fee ceiling and gas-spend budget | • (T5) Fee drain via gas price | High | ⚠️ Partial — deferred: team follows the RPC price, see C12 | 2.5 | −1.9 | S |
-| 10 | (C5) Host allowlist, read-only default, and token on the Live Viewer | • (T9) DNS rebinding of the operator console | Medium | ⚠️ Partial (via C6) | 1.5 | −1.6 | S |
+| 10 | (C5) Host allowlist, read-only default, and token on the Live Viewer | • (T9) DNS rebinding of the operator console | Medium | ⚠️ Partial (via C6) — C5 declined, accepted risk | 1.5 | −1.6 | S |
 | 11 | (C15) Never echo key material in errors; redact `Debug` | • (T11) Key fragments in logs | Medium | ⚠️ Partial | 1.5 | −1.2 | S |
 | 13 | (C20) Route every exit through cancel-all; panic hook; order expiry | • (T13) Exits leave orders resting | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 14 | (C23) Build in CI and ship artifacts; pin actions to SHAs | • (T15) Supply chain into root build | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
@@ -416,7 +416,7 @@ Assets Impacted:
 
 ## (T9) Hostile website controls the operator console via DNS rebinding
 
-**Plain-language:** The Live Viewer blocks ordinary cross-site requests, but it accepts any request whose claimed origin matches the Host header, and both of those come from the browser. In a DNS-rebinding attack (a malicious domain re-points itself to 127.0.0.1 after the page loads), a website the operator visits becomes "same-origin" with the local viewer. It can then read positions, orders, and PnL, and send control commands, including removing the loss limit (T2). Requests with no origin at all are also accepted, so any local program can send control commands. Control is enabled by default. The managed production service does not turn on read-only mode, and the generated deployment README wrongly describes the viewer as read-only.
+**Plain-language:** The Live Viewer blocks ordinary cross-site requests, but it accepts any request whose claimed origin matches the Host header, and both of those come from the browser. In a DNS-rebinding attack (a malicious domain re-points itself to 127.0.0.1 after the page loads), a website the operator visits becomes "same-origin" with the local viewer. It can then read positions, orders, and PnL, and send control commands, including removing the loss limit (T2). Requests with no origin at all are also accepted, so any local program can send control commands. Control is enabled by default. The managed production service does not turn on read-only mode, and the generated deployment README wrongly describes the viewer as read-only. *The team has accepted this risk (26 Nov 2026); see C5.*
 
 Crosses: (TB3) Operator's browser ↔ Live Viewer
 Actor(s): (TA3) Hostile website
@@ -724,7 +724,7 @@ Status was determined by reading code at the refresh commit `71cab076`. "Applied
 | C1 | Authenticated, encrypted NATS with per-identity subject permissions | • (T1)<br>• (T2) | ⬜ Not Applied |
 | C2 | Confirm own fills on chain, not from the public feed | • (T1) | ⬜ Not Applied |
 | C4 | Signed control messages; refuse loosening limits beyond config | • (T2) | ⬜ Not Applied |
-| C5 | Live Viewer Host allowlist, read-only default, control token | • (T9) | ⬜ Not Applied |
+| C5 | Live Viewer Host allowlist, read-only default, control token | • (T9) | ⬜ Not Applied — accepted risk (team decision) |
 | C6 | Live Viewer cross-origin allowlist and loopback default | • (T9) | ⚠️ Partial |
 | C7 | Pre-submit price guard against the venue book; post-only default; fair-value jump limit; independent PnL mark | • (T3) | ⬜ Not Applied |
 | C8 | Feed-validity holds (gaps, crossed, unseeded, late data) cancel all orders | • (T18) | ✅ Applied |
@@ -810,7 +810,9 @@ Threats Mitigated:
 
 ## (C5) Live Viewer Host allowlist, read-only default, control token
 
-**Status**: ⬜ Not Applied
+**Status**: ⬜ Not Applied — accepted risk
+
+**Decision (26 Nov 2026):** accepted risk. The team's position is that anyone who can use the Live Viewer should have write access to strategy controls, so it will not default to read-only or add a control token or Host allowlist. Access is controlled at the edge instead: the viewer binds to loopback by default, operators reach production through an SSH tunnel, and hosted viewers sit behind Cloudflare Access. Residual risk the rationale does not cover: a DNS-rebinding website in the operator's browser, or any other program on the operator's machine, is not a viewer user but can still send control commands to a loopback viewer, including setting drawdown limits to 0 (T2). Status stays ⬜; the ARI is unchanged.
 
 **Plain-language:** Reject requests whose Host header is not the viewer's own address or a configured name; this defeats DNS rebinding. Default to read-only with an explicit flag to enable control, and require a per-process random token on control requests.
 
@@ -1240,6 +1242,7 @@ Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** 
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| 26 Nov 2026 | Team decision on C5 Live Viewer controls | 68.3 → 68.3 (no status change) | Read-only default, control token and Host allowlist declined as an accepted risk: anyone able to use the viewer is meant to have write access; access is controlled by loopback binding, SSH tunnels and Cloudflare Access. Recorded the residual DNS-rebinding and local-program path under C5 and T9. |
 | 26 Nov 2026 | Team decision on C13 HTTPS enforcement | 68.3 → 68.3 (no status change) | HTTPS enforcement for RPC and Relay URLs declined as an accepted risk: self-hosted nodes on private networks commonly use plain HTTP. PR #395 closed unmerged. Operators are advised to use `https://` for endpoints outside their own network. |
 | 25 Nov 2026 | Team decision on C12 gas ceiling | 68.3 → 68.3 (no status change) | Default gas-fee ceiling deferred: the bot keeps following the RPC price and tips stay unlimited. Recorded the residual risk and historical mainnet fee data (max base fee 343 gwei) as a caveat under C12 and T5. |
 | 25 Nov 2026 | Team decision on C1 transport | 68.3 → 68.3 (no status change) | C1 scoped: authentication and subject permissions everywhere; TLS only for NATS traffic that leaves the host, since loopback TLS adds per-message cost without a security benefit. |
