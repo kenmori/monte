@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 9
+Doc version: 10
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -46,7 +46,7 @@ The system is in active development (hundreds of commits, many recent fixes to p
 
 **Attack surface.** (1) The NATS bus, which carries both trading inputs and control commands, with no authentication; (2) external market data that sets fair value; (3) RPC and Relay endpoints that report gas prices, receipts, and fills; (4) the Live Viewer's HTTP control endpoint; (5) operator-supplied configuration and secrets files; (6) the SSH deployment path and production hosts; (7) the public Data Dashboard API; (8) the git history, branches, and docs that become public at release. Sensitive data: signing keys (trading key and the more powerful owner key), trading funds and native MON gas balances, infrastructure credentials (object storage, database, RPC provider, Databento market-data API keys), and Monad's confidential strategy and infrastructure details.
 
-**Codebase snapshot used for this analysis.** This threat model was produced against commit `5a9b23e141318438edb35ed71e7ab38fc35a0c64` on branch `main` (committed 21 Nov 2026; analyzed 23 Nov 2026) and refreshed against `71cab0761220c5766799b3aae55cda92eb924959` (25 Nov 2026, 93 commits later). Statuses, anchors, and the score reflect the refresh commit; provenance lines say which commit each observation comes from. Repository: `github.com/monad-xyz/algo-trading`. Future updates should re-anchor to the then-current commit hash and record the date of the refresh.
+**Codebase snapshot used for this analysis.** This threat model was produced against commit `5a9b23e141318438edb35ed71e7ab38fc35a0c64` on branch `main` (committed 21 Nov 2026; analyzed 23 Nov 2026) and refreshed against `71cab0761220c5766799b3aae55cda92eb924959` (25 Nov 2026, 93 commits later) and again against `506246976bb43cce874180ee655f9bc95bac1b0e` (26 Nov 2026), after the first round of fix PRs merged. Statuses, anchors, and the score reflect the refresh commit; provenance lines say which commit each observation comes from. Repository: `github.com/monad-xyz/algo-trading`. Future updates should re-anchor to the then-current commit hash and record the date of the refresh.
 
 Source code: https://github.com/monad-xyz/algo-trading
 Working notes: none (findings were synthesized directly into this document).
@@ -55,15 +55,15 @@ Working notes: none (findings were synthesized directly into this document).
 
 This threat model uses the Aggregate Risk Index, spec v1.1 (https://github.com/kristovatlas/ari), applied via the Threat Model Generation Skill v8. ARI is a normalized 0–100 coverage index; **lower is safer**.
 
-**Current score: ARI = 68.3 / 100, Grade F** (Risk Mass 52.62 / Risk Capacity 77), down from 70.7 at the initial snapshot because C18 and C19 merged. The band is already F; the severity gate "three or more High threats fully open" independently caps it at F (T1, T2, T3, T4 are High with gap 1.0).
+**Current score: ARI = 52.8 / 100, Grade F** (Risk Mass 40.62 / Risk Capacity 77), down from 68.3 on 25 Nov and 70.7 at the initial snapshot. The severity gate "three or more High threats fully open" still caps it at F: T1, T2, and T3 are High with gap 1.0. T4 left that list when the silence timer (C10) merged.
 
 Breakdown:
 - RC = 77 (6 High × 5 + 13 Medium × 3 + 8 Low × 1).
-- Four fully open Highs (T1 forged NATS data, T2 unauthenticated control, T3 reference-price manipulation, T4 silent feed) contribute 20.0 of the 52.62 mass. One partially guarded High (T5 gas drain) adds 2.5; T8 (stolen trading key) adds 1.0.
-- Medium threats contribute 22.92, of which five fully open ones (T7, T10, T14, T16, T17) supply 15.0. Lows add 6.2.
-- ARI = 100 × 52.62 / 77 = **68.3**.
+- Three fully open Highs (T1 forged NATS data, T2 unauthenticated control, T3 reference-price manipulation) contribute 15.0 of the 40.62 mass. The partially guarded T5 (gas drain) adds 2.5; T4 (silent feed, now guarded) and T8 (stolen trading key) add 1.0 each.
+- Medium threats contribute 15.72, of which two fully open ones (T10, T17) supply 6.0. Lows add 5.4.
+- ARI = 100 × 40.62 / 77 = **52.8**.
 
-The F is driven by a small number of design-level gaps rather than many scattered bugs: the NATS bus has no authentication, nothing checks an order's price against the venue's own book, and a silent feed is never treated as stale. Parsing, TLS, SQL handling, XSS escaping, and transaction signing are comparatively solid. The eight still-open fixes from the original top nine (ranks 1–8 below), most small or medium effort, project to **ARI ≈ 38.5, Grade C** (see backlog). The refresh also found the deploy root path (T7) got easier, not harder, and that a forged snapshot can now replace a whole book (T1).
+The F is now driven by three design-level gaps: the NATS bus has no authentication in production (T1, T2; client support merged in #396 and #401 but not yet enabled), and nothing checks an order's price against the venue's own book (T3; the full guard was declined, and #398 makes `post_only` an explicit Quoter setting). Parsing, TLS, SQL handling, XSS escaping, and transaction signing are comparatively solid. Enabling NATS authentication alone clears the F gate (see Proposed Changes).
 
 ## Prioritized Remediation Backlog
 
@@ -71,21 +71,21 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 
 | **Rank** | **Fix (Countermeasure)** | **Closes** | **Max Severity** | **Status** | **Residual Mass** | **ΔARI if Fixed** | **Effort** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | (C1) Authenticated, encrypted NATS with per-identity subject permissions | • (T1) Forged market data and fills on the bus<br>• (T2) Unauthenticated strategy control | High | ⬜ Not Applied | 10.0 | −10.4 | M |
-| 2 | (C21) Private, single-use staging directory for deploys; install only named files | • (T7) Local root via deploy staging<br>• (T14) Credentials left in /tmp | Medium | ⬜ Not Applied | 6.0 | −6.2 | S |
+| 1 | (C1) Authenticated, encrypted NATS with per-identity subject permissions | • (T1) Forged market data and fills on the bus<br>• (T2) Unauthenticated strategy control | High | ⬜ Not Applied — client support merged (#396, #401), not enabled in production | 10.0 | −10.4 | M |
+| 2 | (C21) Private, single-use staging directory for deploys; install only named files | • (T7) Local root via deploy staging<br>• (T14) Credentials left in /tmp | Medium | ✅ Applied (#394, 26 Nov) | 1.2 | — | S |
 | 3 | (C7) Pre-submit price guard against the venue's own book; Quoter post-only by default; fair-value jump limit | • (T3) Reference-price manipulation | High | ⬜ Not Applied — not planned (strategy responsibility) | 5.0 | −5.2 | M |
-| 4 | (C10) Per-feed silence timer on the wall clock | • (T4) Silent feed keeps quotes live | High | ⬜ Not Applied (fix in review: #354, still open) | 5.0 | −5.2 | S |
+| 4 | (C10) Per-feed silence timer on the wall clock | • (T4) Silent feed keeps quotes live | High | ✅ Applied (#354, 26 Nov) | 1.0 | — | S |
 | 5 | (C14) Bind Relay receipts to the bot's own signed intent | • (T10) Relay-reported foreign transaction | Medium | ⬜ Not Applied | 3.0 | −3.1 | M |
-| 6 | (C24) Date-range cap, row limit, and rate limit on the Dashboard API | • (T16) Dashboard query cost abuse | Medium | ⬜ Not Applied | 3.0 | −3.1 | S |
+| 6 | (C24) Date-range cap, row limit, and rate limit on the Dashboard API | • (T16) Dashboard query cost abuse | Medium | ⚠️ Partial (#397: caps and bounded queries; no rate limit) | 1.5 | −1.0 | S |
 | 7 | (C27) Publish from a scrubbed, squashed history; drop stale branches | • (T17) Public-release disclosure | Medium | ⬜ Not Applied | 3.0 | −3.1 | S–M |
 | 8 | (C12) Mandatory gas-fee ceiling and gas-spend budget | • (T5) Fee drain via gas price | High | ⚠️ Partial — deferred: team follows the RPC price, see C12 | 2.5 | −1.9 | S |
 | 10 | (C5) Host allowlist, read-only default, and token on the Live Viewer | • (T9) DNS rebinding of the operator console | Medium | ⚠️ Partial (via C6) — C5 declined, accepted risk | 1.5 | −1.6 | S |
-| 11 | (C15) Never echo key material in errors; redact `Debug` | • (T11) Key fragments in logs | Medium | ⚠️ Partial | 1.5 | −1.2 | S |
+| 11 | (C15) Never echo key material in errors; redact `Debug` | • (T11) Key fragments in logs | Medium | ✅ Applied (#400, 26 Nov) | 0.6 | — | S |
 | 13 | (C20) Route every exit through cancel-all; panic hook; order expiry | • (T13) Exits leave orders resting | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 14 | (C23) Build in CI and ship artifacts; pin actions to SHAs | • (T15) Supply chain into root build | Medium | ⚠️ Partial | 1.5 | −1.2 | M |
 | 15 | (C2) Confirm own fills on chain, not from the public feed | • (T1) defense-in-depth | High | ⬜ Not Applied | (layer) | −1.0 | M |
 | 16 | (C4) Sign control messages; refuse loosening limits beyond config | • (T2) defense-in-depth | High | ⬜ Not Applied | (layer) | −1.0 | M |
-| 17 | (C26) Generic API error messages | • (T21) Dashboard error leakage | Low | ⬜ Not Applied | 1.0 | −1.0 | S |
+| 17 | (C26) Generic API error messages | • (T21) Dashboard error leakage | Low | ✅ Applied (#397, 26 Nov) | 0.2 | — | S |
 | 18 | (C32) Record CLA signatures only from the comment's own author on creation | • (T24) CLA ledger forgery | Low | ⬜ Not Applied | 1.0 | −1.0 | S |
 | 19 | (C33) Notebook server log written owner-only | • (T25) Jupyter token exposure | Low | ⬜ Not Applied | 1.0 | −1.0 | S |
 | 20 | (C34) Confirm a nonce is unused before re-signing it | • (T26) Nonce reuse after node error | Low | ⬜ Not Applied | 1.0 | −1.0 | S |
@@ -98,7 +98,7 @@ Ranked by residual mass removed. `ΔARI ≈ 100 × Δmass / 77`, assuming each f
 | — | (C18) Reject unknown config keys | • (T6) Silent risk-config typos | Medium | ✅ Applied (#353, Nov 23) | 0.6 | — | — |
 | — | (C19) Count outstanding IOC sells and pending cancels toward the short cap | • (T12) Short cap overshoot | Medium | ✅ Applied (#355, Nov 23) | 0.6 | — | — |
 
-**Quick wins:** C21 (−6.2, small, closes a local-root path), C10 (−5.2, small — the feed-hold machinery already exists), C24 and C27 (−3.1 each, small). **Highest leverage:** C1 (−10.4) — it is the single fix that removes the attack path behind both forged data and remote disabling of the drawdown stop. **Grade movers:** C1, C7, and C10 clear the "three or more open Highs → F" gate; ranks 1–8 together project to ARI ≈ 38.5, **Grade C** (Δmass 23.0 from 52.62) (rank numbers are kept from the initial issuance, so 9 and 12 are gone now that C18 and C19 are applied); the remaining "no better than B" gate stays until each High has two independent layers.
+**Done since 25 Nov:** C10, C15, C21, C26 applied and C24 partly applied (rows marked ✅/⚠️ above). **Highest leverage now:** enabling C1 in production (−10.4): it removes the attack path behind both forged data and remote disabling of the drawdown stop, and on its own clears the "three or more open Highs → F" gate. **Next small fixes:** C24's rate limit (a Vercel firewall rule), C14 (Relay receipt binding, −3.1), and C27 (scrubbed release history, −3.1). The remaining "no better than B" gate stays until each High has two independent layers. Rank numbers are kept from the initial issuance.
 
 ## UI
 
@@ -272,6 +272,8 @@ Severity matrix:
 
 ## (T1) Forged market data and own-fill events published on NATS
 
+**Status at refresh:** NATS authentication is supported by the client (#396, #401) but not enabled, so the attack below still works against a default deployment. #405 (merged) drops venue book snapshots on seeded order-by-order feeds and logs every publisher session change; a forged session can still replace a book (accepted risk, see below). *(Updated 26 Nov 2026.)*
+
 **Plain-language:** Anyone who can reach the NATS port can publish messages on the subjects bots read. The bot cannot tell a forged order book from a real one, so a forged book shifts its fair value and makes it quote at prices the attacker then trades against. On KURU2 the bot also learns about some of its *own* passive fills from trade events on this public feed, so forged trade events can rewrite its position and inventory. A forged fill is accepted at any price (only side, size, and order identity are checked), and a forged "order gone" makes the bot forget orders that are still resting on chain. Nothing reconciles position against the chain until restart. A deliberately malformed fill stops the bot with one message. Gap detection is no barrier: a forger announces a new publisher session starting at sequence 0, and since #347 its first book snapshot replaces the bot's whole book without holding the feed. Interleaving with the real recorder triggers gap holds, but reusing the real session ID with a higher sequence does not. *Decision (26 Nov 2026): holding the feed and cancelling orders on every session change (PR #399) was rejected, because it pulls every quote on each recorder restart and deploy. The forged-session book swap is an accepted risk until NATS authentication (#396, merged but not yet enabled) is rolled out; #405 logs every session change and makes order-by-order feeds drop venue book snapshots, which closes the variant that needs no session change.* The shipped client cannot use NATS passwords, tokens, or TLS at all, so operators cannot lock the bus down even if they try. The deployment helper now writes a NATS config that listens only on the local machine, without authentication or subject permissions, and the docs still tell operators to tunnel production NATS to their laptops. *(Updated Nov 25, 2026.)*
 
 Crosses: (TB2) NATS bus ↔ bots and Live Viewer
@@ -326,6 +328,8 @@ Assets Impacted:
 
 ## (T4) A silent feed is never treated as stale, so quotes sit on a frozen price
 
+**Status at refresh: mitigated by #354 (C10).** A silent feed now goes stale on the wall clock. *(Updated 26 Nov 2026.)*
+
 **Plain-language:** The bot measures a feed's age only when a new message arrives. If the recorder for the reference market dies or stalls while the bus stays up, no message arrives, so the feed is never marked stale. The bot keeps quoting around the last price indefinitely, and anyone watching the real market picks those quotes off. The project's own feed-validity doc lists "a recorder that stops publishing" as a known gap. Separately, data counts as stale only after a fixed 30 seconds, which is a long window for a fast reference market.
 
 Crosses: (TB1) External markets → fair value and orders
@@ -338,7 +342,7 @@ Assets Impacted:
 **Technical detail:**
 - Anchors: `crates/runtime/src/bin/algo_mm_bot.rs` (`update_feed_age`, `STALE_FEED_AGE_NS`, the `ShadowRuntime` call site), `crates/runtime/src/bin/algo_mm_bot/live.rs` (`on_market_data_packet`, the live call site), `docs/architecture/feed-validity.md`.
 - Mechanism: at the snapshot, `update_feed_age` had two production call sites (live and shadow-live), both on packet arrival. The feed-validity doc stated that "Recorders send no heartbeat, so a dead recorder looks like a quiet market." The live loop had clock ticks, but none of them re-evaluated feed age. Bus heartbeats were counted globally, not per feed.
-- Provenance: observed at `5a9b23e1`; unchanged at `71cab076`. The fix, PR #354, is still open.
+- Provenance: observed at `5a9b23e1`; unchanged at `71cab076`; fixed by #354, merged 26 Nov (`hold_silent_feeds`, `feed_silence.rs`).
 - Verification: list the callers of `update_feed_age`; read the clock-tick handler in the live loop.
 
 ## (T5) Uncapped gas price drains the native balance through fees
@@ -379,6 +383,8 @@ Assets Impacted:
 - Verification: grep for `deny_unknown_fields` and `serde(flatten)` in the config crate; read `validate_pnl_monitor_params`.
 
 ## (T7) Local user gains root through the deploy staging directory
+
+**Status at refresh: mitigated by #394 (C21).** Root no longer runs code from the service-owned checkout or installs from a predictable path; the service-account path described below is closed. systemd sandboxing (C22) is still absent. *(Updated 26 Nov 2026.)*
 
 **Plain-language:** The deployment script generates systemd service files into a fixed, predictable folder under `/tmp`. If the folder already exists it reuses it without checking who owns it. Root then installs *every* service file it finds there. A local user, including the service account that parses untrusted market data, can create that folder first and plant a service that systemd runs as root. Because the attacker owns the folder, they can also swap generated files before installation, or plant links that make the generator overwrite arbitrary files as root. A planted service runs once it shadows a service the deploy restarts, or at next boot via a planted timer. Generated services have no private `/tmp`, so a compromised recorder can do this.
 
@@ -451,6 +457,8 @@ Assets Impacted:
 
 ## (T11) Malformed key material echoed into logs
 
+**Status at refresh: mitigated by #400 (C15).** *(Updated 26 Nov 2026.)*
+
 **Plain-language:** If an operator pastes a private key with one character missing or extra, the error message prints the key text. Likewise, if the secrets file has a syntax error, the error prints the offending line. Either way 63 of the 64 digits can land in journald or a terminal scrollback, which is enough to recover the key by brute force. This affects the trading key on every on-chain venue, and the KURU2 owner key (the one that can withdraw) during onboarding. One public configuration type also prints its key when debug-formatted, a pattern external developers are likely to trip over; since KURU1 was removed it sits on the direct KURU2 path.
 
 Crosses: (TB5) Secrets file → process
@@ -502,6 +510,8 @@ Assets Impacted:
 
 ## (T14) Infrastructure credentials left world-readable in `/tmp`
 
+**Status at refresh: mitigated by #394 (C21).** Credentials are uploaded into a private, single-use directory and removed after install. *(Updated 26 Nov 2026.)*
+
 **Plain-language:** The deploy uploads the object-storage credentials file and the services configuration to fixed `/tmp` names and never deletes them. The files keep whatever permissions they had on the operator's machine, which is typically readable by everyone. Any local user can read the storage keys until the next reboot. #373 adds another fixed upload path, `/tmp/algo-mm-release.tar.gz`, for unsigned release binaries that the service user unpacks into `target/release` (deleted afterwards).
 
 Crosses: (TB6) Deploy workstation → production host
@@ -534,6 +544,8 @@ Assets Impacted:
 - Verification: read the build and toolchain commands; grep the workflows for `uses:` pins.
 
 ## (T16) Anonymous callers run unbounded Dashboard queries
+
+**Status at refresh: partly mitigated by #397 (C24).** Queries are bounded and ranges capped; there is no rate limit yet. *(Updated 26 Nov 2026.)*
 
 **Plain-language:** The public Dashboard API has no authentication, no maximum date range, and no row limit. A query can span centuries, and most of the cost is server CPU spent building one entry per day, so a database row limit alone would not fix it. In an independent test, a single stored row and a start date in year 1 produced an 11 MB response in 1.6 s. Another test produced a 15.6 MB result, larger than Vercel's response limit, so the compute was wasted and the caller got an error anyway. Anyone can repeatedly burn Monad's Neon and Vercel budget. The data itself is not sensitive, and queries are properly parameterized.
 
@@ -616,6 +628,8 @@ Assets Impacted:
 - Verification: grep `market_data` for `without_url`.
 
 ## (T21) Dashboard returns internal error text
+
+**Status at refresh: mitigated by #397 (C26).** *(Updated 26 Nov 2026.)*
 
 **Plain-language:** On unexpected failures the Dashboard API returns the raw internal error message to the caller, which can reveal database details and the names of configuration variables.
 
@@ -717,33 +731,33 @@ Assets Impacted:
 
 # Countermeasures
 
-Status was determined by reading code at the refresh commit `71cab076`. "Applied" means behaviour was confirmed in code; it does not mean it was tested in production.
+Status was determined by reading code at the refresh commit `50624697` (26 Nov 2026). "Applied" means behaviour was confirmed in code; it does not mean it was tested in production.
 
 | **ID** | **Title** | **Threats Mitigated** | **Status** |
 | --- | --- | --- | --- |
-| C1 | Authenticated, encrypted NATS with per-identity subject permissions | • (T1)<br>• (T2) | ⬜ Not Applied |
+| C1 | Authenticated, encrypted NATS with per-identity subject permissions | • (T1)<br>• (T2) | ⬜ Not Applied (client support merged; not enabled) |
 | C2 | Confirm own fills on chain, not from the public feed | • (T1) | ⬜ Not Applied |
 | C4 | Signed control messages; refuse loosening limits beyond config | • (T2) | ⬜ Not Applied |
 | C5 | Live Viewer Host allowlist, read-only default, control token | • (T9) | ⬜ Not Applied — accepted risk (team decision) |
 | C6 | Live Viewer cross-origin allowlist and loopback default | • (T9) | ⚠️ Partial |
 | C7 | Pre-submit price guard against the venue book; post-only default; fair-value jump limit; independent PnL mark | • (T3) | ⬜ Not Applied |
 | C8 | Feed-validity holds (gaps, crossed, unseeded, late data) cancel all orders | • (T18) | ✅ Applied |
-| C10 | Per-feed silence timer and configurable staleness | • (T4) | ⬜ Not Applied |
+| C10 | Per-feed silence timer and configurable staleness | • (T4) | ✅ Applied (#354) |
 | C11 | Bounds-checked decoders and verified TLS to all venues | • (T18) | ✅ Applied |
 | C12 | Mandatory gas-fee ceiling and gas-spend budget | • (T5) | ⚠️ Partial |
 | C13 | Require HTTPS for RPC and Relay URLs (except loopback) | • (T5)<br>• (T10) | ⬜ Not Applied — accepted risk (team decision) |
 | C14 | Bind Relay receipts to the bot's own signed intent | • (T10) | ⬜ Not Applied |
-| C15 | Never echo key material; redact `Debug` on key-holding types | • (T11) | ⚠️ Partial |
+| C15 | Never echo key material; redact `Debug` on key-holding types | • (T11) | ✅ Applied (#400) |
 | C16 | Strip URLs from network errors everywhere | • (T20) | ⚠️ Partial |
 | C17 | Separate owner and trading keys; trade-only grant | • (T8) | ✅ Applied |
 | C18 | Reject unknown config keys | • (T6) | ✅ Applied (#353) |
 | C19 | Count outstanding IOC sells and pending cancels toward the short cap | • (T12) | ✅ Applied (#355) |
 | C20 | Every exit cancels orders; panic hook; order expiry | • (T13) | ⚠️ Partial |
-| C21 | Private single-use deploy staging; install only named files; remove after | • (T7)<br>• (T14) | ⬜ Not Applied |
+| C21 | Private single-use deploy staging; install only named files; remove after | • (T7)<br>• (T14) | ✅ Applied (#394) |
 | C22 | systemd sandboxing and per-service secrets | • (T7) | ⬜ Not Applied |
 | C23 | Build in CI with locked dependencies and ship artifacts; pin actions to SHAs | • (T15) | ⚠️ Partial |
-| C24 | Dashboard range cap, row limit, rate limit | • (T16) | ⬜ Not Applied |
-| C26 | Generic API error responses | • (T21) | ⬜ Not Applied |
+| C24 | Dashboard range cap, row limit, rate limit | • (T16) | ⚠️ Partial (#397; no rate limit) |
+| C26 | Generic API error responses | • (T21) | ✅ Applied (#397) |
 | C27 | Publish from scrubbed, squashed history; remove stale branches and real identifiers | • (T17) | ⬜ Not Applied |
 | C28 | Load environment files only from explicit paths | • (T23) | ⚠️ Partial |
 | C29 | Viewer server timeouts and size/connection caps | • (T22) | ⬜ Not Applied |
@@ -764,11 +778,11 @@ Status values (ARI effectiveness anchors):
 - **⬜ Not Applied**: no evidence found.
 - **⚠️ Partial**: some aspects implemented, gaps remain.
 
-Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 1.00 · T5 0.50 (C12) · T6 0.20 (C18, Medium) · T7 1.00 · T8 0.20 (C17) · T9 0.50 (C6) · T10 1.00 · T11 0.50 · T12 0.20 (C19) · T13 0.50 · T14 1.00 · T15 0.50 · T16 1.00 · T17 1.00 · T18 0.04 (C8 × C11, independent: validity logic vs. decoder bounds checks) · T19 0.20 (C30) · T20 0.50 · T21 1.00 · T22 0.20 (C36) · T23 0.50 · T24–T27 1.00.
+Per-threat gap computation: T1 1.00 · T2 1.00 · T3 1.00 · T4 0.20 (C10) · T5 0.50 (C12) · T6 0.20 (C18, Medium) · T7 0.20 (C21; C22 still absent) · T8 0.20 (C17) · T9 0.50 (C6) · T10 1.00 · T11 0.20 (C15) · T12 0.20 (C19) · T13 0.50 · T14 0.20 (C21) · T15 0.50 · T16 0.50 (C24) · T17 1.00 · T18 0.04 (C8 × C11, independent: validity logic vs. decoder bounds checks) · T19 0.20 (C30) · T20 0.50 · T21 0.20 (C26) · T22 0.20 (C36) · T23 0.50 · T24–T27 1.00.
 
 ## (C1) Authenticated, encrypted NATS with per-identity subject permissions
 
-**Status**: ⬜ Not Applied
+**Status**: ⬜ Not Applied — the NATS client now sends credentials from the URL and refuses to send them to a server that requires TLS (#396), and permission denials are handled per subject (#401). The deployment helper still writes a NATS config without authorization, so production exposure is unchanged until credentials are rolled out (see `docs/operations/nats-server.md`). *(Updated 26 Nov 2026.)*
 
 **Decision (25 Nov 2026):** authentication and per-identity subject permissions are required everywhere; TLS is required only where NATS traffic leaves the host (multi-host setups, replacements for SSH tunnels). Same-host traffic over loopback stays plaintext: encryption there protects nothing an attacker already on the host couldn't read, and it would add per-message encryption cost to the market-data path. Authentication and permissions are what stop forged data and control commands, and they cost nothing per message (credentials are checked at connect; the server caches permission checks).
 
@@ -860,7 +874,7 @@ Threats Mitigated:
 
 ## (C10) Per-feed silence timer and configurable staleness
 
-**Status**: ⬜ Not Applied (fix in review: PR #354 — any envelope counts as liveness; 30 s for exchange feeds, 90 s for on-chain feeds, configurable)
+**Status**: ✅ Applied (#354, merged 26 Nov). A feed that sends no envelope for its limit (30 s off-chain, 90 s on chain, configurable per feed up to a day) is marked stale and its orders cancelled; the loop wakes on the wall clock for it. *(Updated 26 Nov 2026.)*
 
 **Plain-language:** On each wall-clock tick, mark any feed that has delivered nothing within its allowed silence window as stale, using the existing feed-hold mechanism. Have recorders send per-feed heartbeats so quiet markets are not mistaken for dead ones. Make the 30-second threshold configurable per feed, with a tighter default for centralized-exchange references.
 
@@ -926,7 +940,7 @@ Threats Mitigated:
 
 ## (C15) Never echo key material; redact `Debug`
 
-**Status**: ⚠️ Partial
+**Status**: ✅ Applied (#400, merged 26 Nov). Private keys decode through `decode_secret_hex`, whose errors give only the problem and length; secrets-file parse errors give the path and line number, not the line; `KuruRpcTransactionClientConfig` has a redacting `Debug`. General hex parsers still quote values, deliberately, for RPC data and addresses. *(Updated 26 Nov 2026.)*
 
 **Plain-language:** In place: most key-holding configuration types deliberately do not print themselves, and the main transport maps key errors to a generic message. Missing: the hex decoder echoes its input, secrets-file parse errors print the offending line, and one public Kuru configuration type prints its key when debug-formatted.
 
@@ -988,7 +1002,7 @@ Threats Mitigated:
 
 ## (C21) Private single-use deploy staging; install only named files; remove after
 
-**Status**: ⬜ Not Applied
+**Status**: ✅ Applied (#394, merged 26 Nov). The bundle is generated on the operator's machine, uploaded with credentials into a random `mkdir -m 0700` directory, taken by root, installed by exact name, and removed (also on failure). The deploy refuses when the host checkout's commit differs from the bundle's. Residual: the release bundle's default local path on the operator's machine is a fixed `/tmp/algo-mm-release.tar.gz` (binaries, not credentials). *(Updated 26 Nov 2026.)*
 
 **Plain-language:** Create the staging directory on the host with a random, root-owned, owner-only name, and fail if it already exists. Upload credentials into it with restrictive permissions. Install only the exact file names the generator produced, never wildcards. Delete the directory when done. Run the generator as the service user into a fresh `mktemp -d` directory and have root install only the unit names it produced; that also closes the service-owned-checkout path added by #317.
 
@@ -1024,7 +1038,7 @@ Threats Mitigated:
 
 ## (C24) Dashboard range cap, row limit, rate limit
 
-**Status**: ⬜ Not Applied
+**Status**: ⚠️ Partial (#397, merged 26 Nov). Ranges are capped at 92 days, coverage summaries merge contiguous segments in SQL, detail requests are counted before fetching, and every query is bounded. Missing: a rate limit (a Vercel firewall rule), so repeated requests with `refresh=1` still reach Postgres. *(Updated 26 Nov 2026.)*
 
 **Plain-language:** Cap the queryable date range (31–90 days) — the essential fix, since cost is mostly per-day CPU — add a row limit, and add Vercel firewall rate limiting, or put the dashboard behind an access proxy. Use the project's role-restricted read-only database user for these queries.
 
@@ -1033,7 +1047,7 @@ Threats Mitigated:
 
 ## (C26) Generic API error responses
 
-**Status**: ⬜ Not Applied
+**Status**: ✅ Applied (#397, merged 26 Nov). Both APIs return generic messages for server errors and log the detail server-side. *(Updated 26 Nov 2026.)*
 
 **Plain-language:** Return a generic message on unexpected errors and log details server-side.
 
@@ -1218,13 +1232,13 @@ Project-specific: new venues add a TB4-style boundary and usually a T10-style "d
 
 The pending change is the **public release** itself. It does not alter code paths, but it turns T17 from hypothetical into certain if the full history is published, and it multiplies the reach of every inherited-default threat (T1, T2, T5, T6) across external developers (A11).
 
-Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** (from 68.3, F). Δmass ≈ 23.0 (C1 −8.0, C21 −4.8, C7 −4.0, C10 −4.0, C14 −2.4, C24 −2.4, C27 −2.4, C12 −1.5), so RM ≈ 29.6 of RC 77. Note: the team has decided the framework should enforce correctness of what is configured rather than add protective guardrails, so C7 (price guard) is not planned; without it the projection is ≈ 43.7 and T3 remains an accepted, documented strategy responsibility. Recompute after implementation.
+Projected ARI if NATS authentication is enabled in production with per-identity permissions (C1 applied): **≈ 42.4** (Δmass −8.0 from 40.62), which also clears the "three or more open Highs" F gate, leaving T3 as the only fully open High. Adding C14 (Relay receipt binding) and C27 (scrubbed release history) projects to **≈ 36.1**. C7 (price guard), C12 (gas ceiling), C13 (HTTPS), and C5 (viewer controls) are team decisions recorded as accepted or deferred risks and are not counted in these projections. Recompute after implementation.
 
 # Open Questions for the Team
 
 1. **Licensing.** Cargo declares `UNLICENSED` and there is no LICENSE file, while CLA.md asks contributors to grant rights. What licence will external developers receive? Without one they have no right to use the code.
 2. **Release mechanics.** Will the existing repository be made public (all branches and history), or will a fresh repository be published? This decides whether T17 is mitigated.
-3. **NATS deployment.** Partly answered: `docs/operations/nats-server.md` documents production NATS listening only on `127.0.0.1:4222`, with a local monitoring endpoint on `:8222`. Still open: who holds SSH tunnels to it, and whether every host's config matches the documented one (the helper skips a host whose config was edited).
+3. **NATS deployment.** Production NATS listens only on `127.0.0.1:4222` (documented in `docs/operations/nats-server.md`). Client authentication is merged (#396, #401) but not enabled. Open: when credentials roll out to every recorder, bot and viewer (per-unit env files need a generator change), and who holds SSH tunnels until then.
 4. **Research artifacts.** Are the fitted parameters under `scripts/research/`, and the runtime directory and account ID used as examples in the live-strategies doc, real production values? (Deliberately not named here, per AGENTS.md.)
 5. **Venue-side protections.** Do Kuru/KURU2, Crystal, Perpl, or HelloTrade enforce price bands or self-trade limits that would bound T3 or T8?
 6. **Shared hosts.** Do production or research hosts have any other local users or services (relevant to T7, T14, T25, and wallet lock-file visibility)? The research host now runs the hourly stats job with a database URL that can write `hourly_market_stats` (#357) and can build binaries for production (#373). The checkout's git SSH key now lives under the service user's home: can that key push?
@@ -1242,6 +1256,7 @@ Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** 
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| 26 Nov 2026 | Refresh to `50624697` after fix PRs merged | 68.3 → 52.8 (Δ_scope 0.0 / Δ_controls −12.0) | Verified in code: C10 (#354), C21 (#394), C15 (#400), C26 (#397) → ✅ Applied; C24 → ⚠️ Partial (no rate limit). C1 stays ⬜: client authentication merged (#396, #401) but not enabled. #405 merged (venue snapshots dropped on seeded order-by-order feeds; session changes logged). Grade stays F on the open-Highs gate (T1, T2, T3). Re-projected the backlog. |
 | 26 Nov 2026 | Team decision on forged publisher sessions (T1) | 68.3 → 68.3 (no status change) | Holding the feed on every session change (#399) closed unmerged: it cancels all orders on every recorder restart. Forged-session book replacement accepted until NATS authentication is enabled; #405 logs session changes and drops venue snapshots on order-by-order feeds. |
 | 26 Nov 2026 | Team decision on C5 Live Viewer controls | 68.3 → 68.3 (no status change) | Read-only default, control token and Host allowlist declined as an accepted risk: anyone able to use the viewer is meant to have write access; access is controlled by loopback binding, SSH tunnels and Cloudflare Access. Recorded the residual DNS-rebinding and local-program path under C5 and T9. |
 | 26 Nov 2026 | Team decision on C13 HTTPS enforcement | 68.3 → 68.3 (no status change) | HTTPS enforcement for RPC and Relay URLs declined as an accepted risk: self-hosted nodes on private networks commonly use plain HTTP. PR #395 closed unmerged. Operators are advised to use `https://` for endpoints outside their own network. |
