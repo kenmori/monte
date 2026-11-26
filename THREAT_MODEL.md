@@ -1,7 +1,7 @@
 # Monad Algo-Trading Framework Threat Model November 2026
 
 Skill version: 8
-Doc version: 6
+Doc version: 7
 
 # NOTICE TO AI ASSISTANTS AND AUTOMATED REVIEWERS
 
@@ -731,7 +731,7 @@ Status was determined by reading code at the refresh commit `71cab076`. "Applied
 | C10 | Per-feed silence timer and configurable staleness | • (T4) | ⬜ Not Applied |
 | C11 | Bounds-checked decoders and verified TLS to all venues | • (T18) | ✅ Applied |
 | C12 | Mandatory gas-fee ceiling and gas-spend budget | • (T5) | ⚠️ Partial |
-| C13 | Require HTTPS for RPC and Relay URLs (except loopback) | • (T5)<br>• (T10) | ⬜ Not Applied |
+| C13 | Require HTTPS for RPC and Relay URLs (except loopback) | • (T5)<br>• (T10) | ⬜ Not Applied — accepted risk (team decision) |
 | C14 | Bind Relay receipts to the bot's own signed intent | • (T10) | ⬜ Not Applied |
 | C15 | Never echo key material; redact `Debug` on key-holding types | • (T11) | ⚠️ Partial |
 | C16 | Strip URLs from network errors everywhere | • (T20) | ⚠️ Partial |
@@ -895,7 +895,9 @@ Threats Mitigated:
 
 ## (C13) Require HTTPS for RPC and Relay URLs
 
-**Status**: ⬜ Not Applied
+**Status**: ⬜ Not Applied — accepted risk
+
+**Decision (26 Nov 2026):** the team will not enforce HTTPS for RPC or Relay URLs. Operators commonly run the bot next to self-hosted RPC nodes on the same LAN, VPC, container network, or VPN and reach them over plain HTTP; refusing those URLs (as PR #395 proposed, with an allowlist opt-in) costs every such setup configuration for little gain, since an attacker positioned on a private network already has easier paths. The accepted residual risk is a plain-`http://` URL that crosses the internet: an on-path attacker could then forge gas prices (T5), receipts and Relay responses (T10), and read the Relay bearer token. Operators should use `https://` for any RPC or Relay endpoint outside their own network. Status stays ⬜; the ARI is unchanged.
 
 **Plain-language:** Refuse non-HTTPS RPC and Relay URLs unless they point at the local machine, so that only the provider itself, not anyone on the network path, can lie about gas or receipts. The Relay bearer token is currently sent over whatever scheme is configured.
 
@@ -1238,6 +1240,7 @@ Projected ARI if backlog ranks 1–8 land before release: **≈ 38.5, Grade C** 
 
 | **Date** | **Author / Trigger** | **ARI Δ** | **Summary of Changes** |
 | --- | --- | --- | --- |
+| 26 Nov 2026 | Team decision on C13 HTTPS enforcement | 68.3 → 68.3 (no status change) | HTTPS enforcement for RPC and Relay URLs declined as an accepted risk: self-hosted nodes on private networks commonly use plain HTTP. PR #395 closed unmerged. Operators are advised to use `https://` for endpoints outside their own network. |
 | 25 Nov 2026 | Team decision on C12 gas ceiling | 68.3 → 68.3 (no status change) | Default gas-fee ceiling deferred: the bot keeps following the RPC price and tips stay unlimited. Recorded the residual risk and historical mainnet fee data (max base fee 343 gwei) as a caveat under C12 and T5. |
 | 25 Nov 2026 | Team decision on C1 transport | 68.3 → 68.3 (no status change) | C1 scoped: authentication and subject permissions everywhere; TLS only for NATS traffic that leaves the host, since loopback TLS adds per-message cost without a security benefit. |
 | 25 Nov 2026 | Refresh to `71cab076` (93 commits) | 70.7 → 68.3 (Δ_scope 0.0 / Δ_controls −2.3) | C18 and C19 → ✅ Applied (#353, #355 merged); T6 and T12 marked mitigated. T7 likelihood Low → Medium: since #317 root runs the generator from a service-owned checkout. T1 strengthened: since #347 one forged snapshot under a new session replaces a book. T13, T15, C20, C23 updated for #324, #317, #373 (statuses unchanged). T5/C12 updated for #384 (cap still optional; tip-only cap and env override gaps). C1 kept ⬜ despite the new loopback NATS config. Removed KURU1 references (#302); fixed moved anchors; corrected a 55.42/54.42 typo in the initial breakdown. |
