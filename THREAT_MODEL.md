@@ -607,7 +607,7 @@ Assets Impacted:
 - Provenance: observed at `5a9b23e1`.
 - Verification: run gitleaks/trufflehog over all refs; grep history for `strategy [0-9]`.
 
-**26 Nov 2026 re-review: items to fix before release.** `docs/operations/strategy-repo.md` names a specific production strategy (ID, market, unit name, sizing and edge), which also breaks the repo's own AGENTS.md rule; `deploy/production-services.json.example` calls itself "what production records" and names the real bucket remote; `tests/test_deployment_hosts.py` contains a routable hosting-provider IP address; history carries personal author emails. A pattern scan of tracked files and 1,154 commits found no private keys or tokens.
+**26 Nov 2026 re-review: items to fix before release.** `deploy/production-services.json.example` calls itself "what production records" and names the real bucket remote; `tests/test_deployment_hosts.py` contains a routable hosting-provider IP address; history carries personal author emails. (The strategy example in `docs/operations/strategy-repo.md` describes the author's own strategy repository and is intentionally public.) A pattern scan of tracked files and 1,154 commits found no private keys or tokens.
 
 ## (T18) Hostile venue or RPC payload crashes or corrupts a recorder or bot
 
