@@ -4,39 +4,78 @@ This file has the findings with the prefix `DAT` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [DAT-01](#dat-01) | Medium | Verified | A simulation spec truncates and writes files at any path before the replay starts |
-| [DAT-02](#dat-02) | Medium | Verified | The availability manifest archive extraction follows a symbolic link member out of the destination |
-| [DAT-03](#dat-03) | Medium | Verified | The signal sampling spec sets the output file path with no limit |
+| [DAT-01](#dat-01) | Medium | Verified | A signal sampling spec sets the output file path with no limit and puts attacker lines in the file |
+| [DAT-02](#dat-02) | Medium | Verified | A simulation spec truncates and writes files at any path before the replay starts |
+| [DAT-03](#dat-03) | Medium | Verified | The availability manifest archive extraction follows a symbolic link member out of the destination |
 | [DAT-04](#dat-04) | Medium | Verified | The upload job copies each local path that a segment index row names to an object key that the row also names |
-| [DAT-05](#dat-05) | Medium | Verified | The database URL templates use sslmode=require, and the psql loader does not require server authentication |
+| [DAT-05](#dat-05) | Medium | Verified | The database URL templates use sslmode=require, and the psql helper does not require server authentication |
 | [DAT-06](#dat-06) | Medium | Not verified | A fetch writes each segment to the path that a manifest or a segment index row gives, with no containment in the market data root |
 | [DAT-07](#dat-07) | Low | Verified | Catalog directory names come from segment index rows and segment headers with no validation |
 | [DAT-08](#dat-08) | Low | Verified | Fetched segments have no integrity anchor outside the bucket, and the hash check is optional |
 | [DAT-09](#dat-09) | Low | Verified | On-chain replay uses the receive time, the block position, and the snapshot time from rows without range checks, so one value stops a feed with no error or makes replay read all history |
 | [DAT-10](#dat-10) | Low | Verified | Perpl replay takes price and size decimals from the segment header or sidecar with no upper limit |
 | [DAT-11](#dat-11) | Low | Verified | Replay takes the market identity and the units from the first header or sidecar that names the instrument, with no authentication and no cross-check |
-| [DAT-12](#dat-12) | Low | Verified | The remote simulation job directory uses start_ns and end_ns from the spec without validation |
-| [DAT-13](#dat-13) | Low | Verified | The segment decoder sets no limit on the decompressed size of a block or on the file size |
-| [DAT-14](#dat-14) | Low | Verified | UNIV3 replay uses the pool address from a segment header as a directory name with no format check |
-| [DAT-15](#dat-15) | Low | Verified | A recursive writer schema in a segment causes unlimited recursion in the decoder and a stack overflow that aborts the process |
-| [DAT-16](#dat-16) | Low | Verified | Example notebooks read the SSH host config from a sibling directory outside the checkout |
-| [DAT-17](#dat-17) | Low | Verified | Segment recovery and compaction write through fixed temporary names and follow symbolic links |
-| [DAT-18](#dat-18) | Low | Verified | The market lookup reads segment headers with `apache_avro::Reader`, which reserves memory from an entry count in the file |
-| [DAT-19](#dat-19) | Low | Verified | The remote research config has a fixed default bucket |
-| [DAT-20](#dat-20) | Low | Verified | The segment decoder does not compare an array item count with the remaining input, so items of zero bytes give a loop that does not end in practical time |
-| [DAT-21](#dat-21) | Low | Not verified | Signal sampling writes text cells into the sample table without quotes |
-| [DAT-22](#dat-22) | Low | Not verified | The simulator section of a simulation spec ignores unknown keys, so a misspelled latency key gives zero latency |
-| [DAT-23](#dat-23) | Low | Not verified | The post-trade CSV writer does not neutralize spreadsheet formulas in text cells |
-| [DAT-24](#dat-24) | Info | Verified | A crafted segment header stops the catalog and segment index tools with an error that no code catches |
+| [DAT-12](#dat-12) | Low | Verified | Signal sampling writes text cells into the sample table without quotes |
+| [DAT-13](#dat-13) | Low | Verified | The post-trade CSV writer does not neutralize spreadsheet formulas in text cells |
+| [DAT-14](#dat-14) | Low | Verified | The remote simulation job directory uses start_ns and end_ns from the spec without validation |
+| [DAT-15](#dat-15) | Low | Verified | UNIV3 replay uses the pool address from a segment header as a directory name with no format check |
+| [DAT-16](#dat-16) | Low | Verified | A recursive writer schema in a segment causes unlimited recursion in the decoder and a stack overflow that aborts the process |
+| [DAT-17](#dat-17) | Low | Verified | Example notebooks read the SSH host config from a sibling directory outside the checkout |
+| [DAT-18](#dat-18) | Low | Verified | Segment recovery and compaction write through fixed temporary names and follow symbolic links |
+| [DAT-19](#dat-19) | Low | Verified | The market lookup reads segment headers with `apache_avro::Reader`, which reserves memory from an entry count in the file |
+| [DAT-20](#dat-20) | Low | Verified | The remote research config has a fixed default bucket |
+| [DAT-21](#dat-21) | Low | Verified | The segment decoder does not compare an array item count with the remaining input, so items of zero bytes give a loop that does not end in practical time |
+| [DAT-22](#dat-22) | Low | Verified | The segment decoder sets no limit on the decompressed size of a block or on the file size |
+| [DAT-23](#dat-23) | Info | Verified | A crafted segment header stops the catalog and segment index tools with an error that no code catches |
+| [DAT-24](#dat-24) | Info | Verified | A signal sampling spec can use memory and disk space with no limit |
 | [DAT-25](#dat-25) | Info | Verified | A simulation case name that starts with a hyphen becomes a tar option on the research host |
 | [DAT-26](#dat-26) | Info | Verified | Feed replay prints strings from segments to the terminal without removal of control characters |
 | [DAT-27](#dat-27) | Info | Verified | Replay of level-archive, Hyperliquid, and Databento segments accepts prices and sizes that are not finite |
 | [DAT-28](#dat-28) | Info | Verified | The Kuru backpopulate script sends ClickHouse Basic credentials on a cleartext http URL |
 | [DAT-29](#dat-29) | Info | Verified | The segment compactor accepts any path from a spool event |
-| [DAT-30](#dat-30) | Info | Not verified | A signal sampling spec can use memory and disk space with no limit |
+| [DAT-30](#dat-30) | Info | Verified | The simulator section of a simulation spec ignores unknown keys, so a misspelled latency key gives zero latency |
 
 <a id="dat-01"></a>
-### DAT-01 · Medium · A simulation spec truncates and writes files at any path before the replay starts
+### DAT-01 · Medium · A signal sampling spec sets the output file path with no limit and puts attacker lines in the file
+
+- Severity: Medium. Status: Verified. Category: path-traversal.
+- Components: signal_sampling binary (crates/signal_sampling); SignalSamplingConfig and spec validation (crates/config)
+- Locations: `crates/signal_sampling/src/cli.rs:20`, `crates/signal_sampling/src/main.rs:47`, `crates/signal_sampling/src/main.rs:37`, `crates/signal_sampling/src/main.rs:43`, `crates/signal_sampling/src/output.rs:65`, `crates/signal_sampling/src/process.rs:409`, `crates/config/src/validation.rs:703`, `crates/config/src/validation.rs:281`
+
+The `output_path` field of a signal sampling spec is a free string, and `resolve_output_path` returns it with no check. The binary makes the parent directories, truncates the file, and writes the CSV header from sampler IDs and lookahead IDs that have no character check. A person who supplies a crafted spec thus replaces a file of the operator with content that contains complete attacker lines. This can give code execution or SSH access under the operator account.
+
+**Attacker.** A person who supplies a crafted signal sampling spec, for example in a shared research bundle, an issue, or a pull request.
+
+**Preconditions.** An operator runs the `signal_sampling` binary with the crafted JSON spec and does not give `--output-path`. The operator account can write the target file. The spec path must be absolute or relative to the working directory, because the code does not expand `~`. In a normal run with market data, the header reaches the file at the end of the run.
+
+**Attack path.**
+
+1. The spec sets `output_path` to a target file, for example a shell start file or an `authorized_keys` file. `resolve_output_path` returns this path with no check (crates/signal_sampling/src/cli.rs:20-21).
+2. The spec gives a sampler `id` or a lookahead `id` that contains line breaks and the attacker text. Validation refuses only a duplicate sampler ID (crates/config/src/validation.rs:703-710) and a duplicate or absent lookahead ID (validation.rs:281-291).
+3. `main` makes the parent directories (crates/signal_sampling/src/main.rs:37) and truncates the target file with `File::create` (main.rs:47).
+4. `SignalSamplingProcess::new` puts the IDs into the column list (crates/signal_sampling/src/process.rs:409 and :416).
+5. `write_csv_header_to` writes each column name as raw bytes with no quotes (crates/signal_sampling/src/output.rs:60-68). The run writes the header on the first call of `write_ready_csv`, and `write_csv` calls it at the end of each run (crates/signal_sampling/src/run.rs:143).
+6. The first line of the file starts with `timestamp,`. The attacker controls complete lines from the second line. A shell start file or an `authorized_keys` file then contains the attacker lines.
+
+**Impact.** The attacker replaces the content of a file that the operator can write, and the old content is lost. Attacker lines in a shell start file run commands on the control host or research host at the next shell start. Attacker lines in an `authorized_keys` file give SSH access. With `--trace-json`, the binary writes JSON text to the same spec path (crates/signal_sampling/src/main.rs:43), so the attacker selects the file but does not control complete lines.
+
+**Evidence.**
+
+- `crates/config/src/lib.rs:1001`: `pub output_path: Option<String>,` The spec field is a free string. Validation does not examine it.
+- `crates/signal_sampling/src/cli.rs:21`: `return Ok(PathBuf::from(output_path));` The function returns the spec path as it is. Only the `name` form has a check (cli.rs:38-48).
+- `crates/signal_sampling/src/main.rs:47`: `let file = File::create(&output_path)` The call truncates the target file. Line 37 makes the parent directories before this call.
+- `crates/config/src/validation.rs:703`: `if let Some(id) = &sampler.id` The only check of a sampler ID is the duplicate check at lines 703-710. The character allow-list `is_valid_component_id` (validation.rs:1975) does not apply to sampler IDs or lookahead IDs.
+- `crates/signal_sampling/src/process.rs:409`: `columns.extend(samplers.iter().map(|sampler| sampler.id.clone()));` The sampler IDs become column names. Line 416 does the same for lookahead IDs.
+- `crates/signal_sampling/src/output.rs:65`: `writer.write_all(column.as_bytes())?;` The header writer writes each column name as raw bytes, with no quotes and no escape of line breaks.
+
+**Existing mitigations.** The `--output-path` argument has priority over the spec path (crates/signal_sampling/src/cli.rs:17-19), and the documented examples give it (docs/reference/cli-commands.md:84-86). `validate_sampling_name` permits only one directory name below `SIGNAL_SAMPLING_ROOT` for the `name` form (cli.rs:38-48). Signal IDs have a character allow-list (crates/config/src/validation.rs:1975-1987). The Python helpers make sampler IDs and lookahead IDs from a digest (src/algo_trading/signal_sampling/_spec.py:44-53), so the attack needs a raw JSON spec from a second person. The binary is a research tool, not a live Strategy process.
+
+**Recommendation.** In `resolve_output_path` (crates/signal_sampling/src/cli.rs), resolve the spec `output_path` below an output root such as `SIGNAL_SAMPLING_ROOT`, and refuse an absolute path and `..` components unless the operator gives `--output-path`. In `validate_samplers` and `validate_lookaheads` (crates/config/src/validation.rs), apply `is_valid_component_id` to sampler IDs and lookahead IDs. In `write_csv_header_to` (crates/signal_sampling/src/output.rs), quote the header fields as RFC 4180 specifies. Create the output file with `create_new`, or write a temporary file and rename it.
+
+**Verification.** Three verifier checks examined the weakness. Two confirmed the complete path (unchecked path plus unchecked IDs) at medium, and one confirmed the unchecked path alone at info with weak content control. The code supports the higher value, because the IDs have no character check and the header writer writes them as raw bytes. One verifier did not confirm the claim that the header reaches the file without market data, so this entry does not use that claim.
+
+<a id="dat-02"></a>
+### DAT-02 · Medium · A simulation spec truncates and writes files at any path before the replay starts
 
 - Severity: Medium. Status: Verified. Category: path-traversal.
 - Components: strategy_simulation binary (crates/runtime/src/bin/strategy_simulation); CSV file writer (crates/post_trade); Actor ID validation (crates/config)
@@ -74,70 +113,44 @@ The simulation spec gives five output paths (`actions_csv`, `responses_csv`, `fi
 
 **Verification.** Two verifiers examined the weakness and confirmed each step in the code at severity medium. One verifier corrected the impact into two levels: file destruction is sure, and line injection needs market data, a Strategy that sends orders, and a valid strategy file, with only command substitution text active in a shell start file.
 
-<a id="dat-02"></a>
-### DAT-02 · Medium · The availability manifest archive extraction follows a symbolic link member out of the destination
-
-- Severity: Medium. Status: Verified. Category: path-traversal.
-- Components: scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py and src/algo_trading/market_data/availability.py
-- Locations: `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py:384`, `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py:527`, `src/algo_trading/market_data/availability.py:218`, `src/algo_trading/market_data/availability.py:222`, `src/algo_trading/market_data/availability.py:313`, `src/algo_trading/market_data/availability.py:317`
-
-**Attacker.** An attacker who controls the account that runs research jobs on the research host or prod host (root in the example host configs). A compromised service user can get this position through finding research-python-misc-3.
-
-**Preconditions.** 1. An operator runs the fit script in its default mode (without --local-market-data-root and without --skip-availability-check). 2. The control host uses Python 3.10 to 3.13. The quickstart recommends 3.12 (docs/quickstart.md:40).
-
-**Attack path.**
-
-1. main calls select_data_available_fit_window (fit script line 527). The default branch calls copy_remote_manifests_to_local_catalog (line 384). This script is the only caller of that function.
-2. The function tells the remote host to make manifests.tar.gz. It copies the archive with scp (availability.py:218-221). It then calls _extract_manifest_archive (availability.py:222).
-3. The attacker supplies an archive with two members: a symbolic link (for example with a relative target that points to src/algo_trading of the checkout), and then a regular file below the link name.
-4. The check at availability.py:313-316 resolves each member name before extraction. At that time the link does not exist. Thus each name is inside the destination and the check passes.
-5. archive.extractall(destination) (line 317) has no filter argument. Python 3.12 and 3.13 make the link and then write the second member through the link.
-6. The file goes to a location that the attacker selects: a Python module of the checkout, a shell start file, or ~/.ssh/authorized_keys.
-
-**Impact.** Arbitrary file write as the operator on the control host. This gives code execution on the control host. The control host holds the SSH keys for all hosts and the secret files of the control repo. Thus a compromise of a research host becomes a compromise of the prod hosts, their private keys and funds.
-
-**Evidence.**
-
-- `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py:384`: `` `catalog_root = copy_remote_manifests_to_local_catalog(`. src/algo_trading/market_data/availability.py:222 `_extract_manifest_archive(local_archive_path, local_catalog_root)`. :313-316 `for member in archive.getmembers():`, `target = (destination / member.name).resolve()`, `if target != destination and destination not in target.parents:`. :317 `archive.extractall(destination)`. Test with Python 3.12.3 in a scratch directory: I copy the function. I make an archive with a symbolic link member and a file member below the link. The function gives no error. The file replaces a module outside the destination. The same archive with filter="data" gives LinkOutsideDestinationError. ``
-
-**Existing mitigations.** The check at lines 313-316 stops absolute names and names with `..`. SSH host key verification and BatchMode=yes stop an attacker on the network path. Python 3.14 uses the data filter by default. The simulation result archives use extractfile with fixed names (src/algo_trading/signal_sampling/historical_research.py:1196-1202).
-
-**Recommendation.** Call archive.extractall(destination, filter="data") at availability.py:317.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. 5 reviewers reported it independently. Correction from a verifier: No change to the severity or the attack path. Small additions: (1) The remote side makes the archive in `remote_output_root` and `scp` copies it in a second step (availability.py:212-221). A user who can write to that directory on the remote host can also replace the archive between the two steps. I did not check the mode of that directory. (2) The `filter` argument does not exist in Python 3.10 before 3.10.12 and in 3.11 before 3.11.4. On those versions the recommended call fails with a TypeError. Also refuse link members in the check loop. (3) The script is a research script for one market. The exposure is the single caller, not each research run.
-
 <a id="dat-03"></a>
-### DAT-03 · Medium · The signal sampling spec sets the output file path with no limit
+### DAT-03 · Medium · The availability manifest archive extraction follows a symbolic link member out of the destination
 
 - Severity: Medium. Status: Verified. Category: path-traversal.
-- Components: signal_sampling binary (crates/signal_sampling); sampler ID and lookahead ID validation (crates/config)
-- Locations: `crates/signal_sampling/src/cli.rs:20`, `crates/signal_sampling/src/main.rs:37`, `crates/signal_sampling/src/main.rs:47`, `crates/signal_sampling/src/main.rs:43`, `crates/signal_sampling/src/process.rs:409`, `crates/signal_sampling/src/process.rs:416`, `crates/signal_sampling/src/output.rs:65`, `crates/config/src/validation.rs:703`
+- Components: src/algo_trading/market_data/availability.py (copy_remote_manifests_to_local_catalog, _extract_manifest_archive); scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py
+- Locations: `src/algo_trading/market_data/availability.py:317`, `src/algo_trading/market_data/availability.py:314`, `src/algo_trading/market_data/availability.py:222`, `src/algo_trading/market_data/availability.py:219`, `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py:384`, `src/algo_trading/signal_sampling/historical_research.py:253`
 
-**Attacker.** A person who supplies a crafted signal sampling spec. Examples: a spec in a shared research bundle, in an issue, or in a pull request.
+`_extract_manifest_archive` checks each member name before the extraction and then calls `extractall` with no filter. The check does not examine link members. An archive with a symbolic link member and a file member below the link name passes the check, and Python before 3.14 writes the file through the link. A compromised remote host thus writes files as the operator on the control host, which holds the SSH access to all hosts.
 
-**Preconditions.** An operator runs the signal_sampling binary with the crafted spec. The operator does not give the --output-path argument. The operator account can write the target file. Market data is not necessary.
+**Attacker.** A party that controls the SSH account on the research host or prod host that the control host connects to. The default account is root. This is a compromised host or a compromised service account with the rights of that account.
+
+**Preconditions.** An operator on the control host runs the fit script in its default mode, without `--local-market-data-root` and without `--skip-availability-check`. This script is the only caller of `copy_remote_manifests_to_local_catalog`. The control host uses Python 3.10 to 3.13. The quickstart recommends Python 3.12 (docs/quickstart.md:40). The attacker controls the content of `manifests.tar.gz` on the remote host before the copy step.
 
 **Attack path.**
 
-1. The spec sets `output_path` to a target file, for example a shell start file or `~/.ssh/authorized_keys`. `resolve_output_path` returns this path without a check (crates/signal_sampling/src/cli.rs:20-21).
-2. The spec gives a sampler `id` or a lookahead `id` that contains line breaks and the attacker text. `validate_samplers` and `validate_lookaheads` refuse only duplicate IDs (crates/config/src/validation.rs:703-710, 281-291). `SamplerNode::from_config` copies the ID (crates/signal_sampling/src/samplers.rs:25-28).
-3. `main` makes the parent directories and truncates the target file (crates/signal_sampling/src/main.rs:37, 47).
-4. `SignalSamplingProcess::new` puts the IDs into `columns` (crates/signal_sampling/src/process.rs:409, 416).
-5. A `ClockSampler` in the spec causes clock callbacks. The replay stream keeps a load error for later (crates/market_data/src/replay/mod.rs:504). `run_replay` then emits the clocks (crates/engine/src/event_loop.rs:242). Thus the callbacks occur without market data.
-6. `on_clock_tick` calls `write_ready_rows` (crates/signal_sampling/src/process.rs:36-39). `write_csv_header_to` writes each column name as raw bytes (crates/signal_sampling/src/output.rs:60-68).
-7. The buffered writer flushes when `main` returns. The target file contains the attacker lines. With `--trace-json`, `fs::write` writes the trace to the same spec path (crates/signal_sampling/src/main.rs:43).
+1. The operator runs the fit script. `select_data_available_fit_window` calls `copy_remote_manifests_to_local_catalog` (fit script line 384).
+2. The control host tells the remote host to make `manifests.tar.gz` (availability.py:212-217) and copies the archive with scp (availability.py:218-221).
+3. The attacker supplies an archive with two members. The first member is a symbolic link with a relative target outside the destination. The second member is a regular file below the name of the link.
+4. `_extract_manifest_archive` resolves each member name before the extraction (availability.py:313-316). The link is not on disk at that time, so the two names resolve below the destination and the check passes.
+5. `archive.extractall(destination)` has no `filter` argument (availability.py:317). Python before 3.14 makes the link and then writes the second member through the link.
+6. The file goes to a location that the attacker selects, for example a Python module of the checkout, a shell start file, or the `authorized_keys` file of the operator. The default output directory is below the checkout (fit script line 479), so a relative link target reaches the source tree.
 
-**Impact.** The attacker replaces the content of a file of the operator. The attacker controls complete lines in that file. A line in a shell start file runs commands on the control host or the research host at the next shell start. A line in `authorized_keys` gives SSH access. The old content of the file is lost.
+**Impact.** The attacker writes files with attacker content and with the rights of the operator on the control host. This gives code execution on the control host at the next use of the changed file. The control host holds the SSH access to each host and the control repo. Thus a compromise of one remote host, which can be a research host with no strategies, becomes a compromise of the installation.
 
 **Evidence.**
 
-- `crates/signal_sampling/src/cli.rs:20-21`: `` `if let Some(output_path) = &config.output_path { return Ok(PathBuf::from(output_path)); }` crates/signal_sampling/src/main.rs:47: `let file = File::create(&output_path)` crates/signal_sampling/src/process.rs:409: `columns.extend(samplers.iter().map(|sampler| sampler.id.clone()));` crates/signal_sampling/src/process.rs:416: `columns.extend(lookaheads.iter().map(|lookahead| lookahead.id.clone()));` crates/signal_sampling/src/output.rs:65: `writer.write_all(column.as_bytes())?;` crates/config/src/validation.rs:703-704: `if let Some(id) = &sampler.id && !sampler_ids.insert(id.clone())` (this is the only check of a sampler ID) crates/config/src/lib.rs:1065: `pub id: Option<String>,` crates/market_data/src/replay/mod.rs:504: `self.error = Some(error);` crates/engine/src/event_loop.rs:242: `self.emit_clocks_before(self.end_ns, false, handler)?;` ``
+- `src/algo_trading/market_data/availability.py:314`: `target = (destination / member.name).resolve()` The check resolves the member name before the extraction. It does not examine the member type or the link target.
+- `src/algo_trading/market_data/availability.py:317`: `archive.extractall(destination)` The call has no `filter` argument. Python before 3.14 uses the fully trusted behavior.
+- `src/algo_trading/market_data/availability.py:219`: `_remote_scp_from_argv(remote_config, remote_archive_path, local_archive_path),` The archive comes from the remote host through scp.
+- `src/algo_trading/market_data/availability.py:222`: `_extract_manifest_archive(local_archive_path, local_catalog_root)` The remote archive goes to the extractor with no other check.
+- `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py:384`: `catalog_root = copy_remote_manifests_to_local_catalog(` The only caller. The script reaches this line when the operator gives neither `--skip-availability-check` (line 363) nor `--local-market-data-root` (line 373).
+- `src/algo_trading/signal_sampling/historical_research.py:253`: `user=_optional_str(host_config.get("ssh_user", "root")),` The default remote account is root. The party that controls this account controls the archive.
 
-**Existing mitigations.** `validate_sampling_name` permits only one directory name below SIGNAL_SAMPLING_ROOT for the `name` form (crates/signal_sampling/src/cli.rs:38-48). The --output-path argument has priority over the spec path (crates/signal_sampling/src/cli.rs:17-19). Signal IDs have a character allow-list (crates/config/src/validation.rs:1975-1987). The Python helpers make sampler IDs and lookahead IDs from a digest (src/algo_trading/signal_sampling/_spec.py:44-53). No control applies to `output_path`, to sampler IDs, or to lookahead IDs in a JSON spec.
+**Existing mitigations.** The check at availability.py:313-316 refuses absolute member names and names with `..` parts. SSH host key verification and the default `BatchMode=yes` argument stop an attacker on the network path, so the attacker needs the real remote host. Python 3.14 and later use the `data` filter by default and refuse this archive. The other archive reader extracts only fixed member names with `extractfile` (src/algo_trading/signal_sampling/historical_research.py:1196-1202). The attack needs an operator action: one research script calls the function.
 
-**Recommendation.** Resolve the spec `output_path` below an output root. Refuse an absolute path and `..` components unless the operator gives --output-path. Apply the component ID rule to sampler IDs and lookahead IDs. Quote the header fields as RFC 4180 specifies. Create the output with `create_new`, or write a temporary file and rename it.
+**Recommendation.** In `_extract_manifest_archive`, do not call `extractall` on the full archive. Read each expected relative path (the `rel_paths` list of `copy_remote_manifests_to_local_catalog`) with `archive.extractfile(name)` and write it to a path that the control host computes, as `_extract_archive_file` does in src/algo_trading/signal_sampling/historical_research.py:1196. As a minimum, refuse each member that is not a regular file or a directory in the check loop, and call `archive.extractall(destination, filter="data")`. The `filter` argument does not exist in Python 3.10 before 3.10.12 and in Python 3.11 before 3.11.4, so the member type check is necessary on those versions.
 
-**Verification.** 3 of 3 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: Step 5 of the attack path says that the callbacks occur without market data. I did not confirm that. `load_continuous_packet_stream` can read the last window first and can stop the run there (crates/market_data/src/replay/mod.rs:855-869). In that case the target file is truncated and stays empty. The claim is not necessary: an operator who runs signal sampling usually has market data, and then run.rs:143 writes the header at the end of the run. A `ClockSampler` is not necessary. With `--trace-json`, the content is JSON, so the attacker does not control complete lines there. Correction from a verifier: Minor additions, no change to the claim. State that the first line of the written file starts with `timestamp,` and that the attacker controls complete lines from the second line. State that the path must be absolute or relative to the working directory, because `~` is not expanded. State that the documentation examples give `--output-path`, which blocks the spec path. State that the header reaches the file on the error path because the `BufWriter` flushes when it goes out of scope (crates/signal_sampling/src/run.rs:122 returns the error before the last write).
+**Verification.** Two verifiers examined the weakness and both confirmed it at medium with no change to the attack path. Each ran the function with Python 3.12.3 and saw the file outside the destination. The writer of this entry repeated the test with a standalone snippet on Python 3.12.3 and got the same result, and `filter="data"` refused the archive. One verifier added the Python version limits of the `filter` argument. A second path, in which a user who can write the remote output directory replaces the archive between the two steps, is not confirmed because the mode of that directory was not checked.
 
 <a id="dat-04"></a>
 ### DAT-04 · Medium · The upload job copies each local path that a segment index row names to an object key that the row also names
@@ -182,36 +195,43 @@ The upload job reads `local_path` and `object_key` from each segment index row a
 **Verification.** Five verifiers examined the weakness across two of the four reports, and all five confirmed the code path and each quoted line. Four assigned medium and one kept high; the entry uses medium because each route needs an account in the service group or a compromised service account on a host. They corrected three points: a default research host does not hold the segment index URL, the hash flag does block the simple variants when it is set, and fund movement depends on the key type. No verifier ran rclone, so the directory variant relies on the rclone documentation.
 
 <a id="dat-05"></a>
-### DAT-05 · Medium · The database URL templates use sslmode=require, and the psql loader does not require server authentication
+### DAT-05 · Medium · The database URL templates use sslmode=require, and the psql helper does not require server authentication
 
 - Severity: Medium. Status: Verified. Category: configuration-default.
-- Components: Postgres connection defaults in the docs, the env file template, and the psql wrapper (segment index and market stats jobs)
-- Locations: `.env.example:6`, `docs/quickstart.md:112`, `docs/quickstart.md:115`, `docs/quickstart.md:116`, `docs/operations/dashboard.md:22`, `src/algo_trading/deployment/services.py:638`, `src/algo_trading/deployment/services.py:640`, `src/algo_trading/market_data/psql.py:29`
+- Components: Generated env file template (src/algo_trading/deployment/services.py); .env.example and docs/quickstart.md; psql helper (src/algo_trading/market_data/psql.py); Database upload plan (src/algo_trading/market_data/sync.py)
+- Locations: `src/algo_trading/deployment/services.py:638`, `src/algo_trading/deployment/services.py:640`, `.env.example:6`, `docs/quickstart.md:115`, `docs/quickstart.md:116`, `src/algo_trading/market_data/psql.py:55`, `src/algo_trading/market_data/psql.py:29`, `src/algo_trading/market_data/sync.py:416`
 
-**Attacker.** An attacker on the network path between a host and the managed Postgres database.
+Each Postgres URL template in the repository ends with `sslmode=require`. The psql helper copies the URL options to libpq variables and sets no minimum. With this mode, libpq encrypts the connection but does not verify the server certificate or the host name, so an attacker on the network path can act as the database server. The attacker gets the database password or a live session, and then controls the segment index and the market stats.
 
-**Preconditions.** The operator copies the documented URL form. The host has no root certificate file for libpq. The attacker can intercept the connection from `psql` on a prod host, a research host, or a control host.
+**Attacker.** An attacker on the network path between a host (prod host, research host, or control host) and the managed Postgres database. An attacker who controls name resolution for the database host has the same position.
+
+**Preconditions.** The operator uses a URL in the form of the templates: `sslmode=require`, no `sslrootcert`, and no `channel_binding=require`. The connection URL of the provider can contain stricter options, and the repository cannot show which options a given installation uses. The attacker can intercept the connection that `psql` opens from a host.
 
 **Attack path.**
 
-1. The docs and the env file template give Postgres URLs with `sslmode=require` (.env.example:6, docs/quickstart.md:112-116, src/algo_trading/deployment/services.py:638-640).
-2. `libpq_env_from_database_url` copies the value to `PGSSLMODE` for `psql` (src/algo_trading/market_data/psql.py:29, 55-58). The code does not require a stronger mode.
-3. With `require`, libpq encrypts the connection but does not verify the server certificate or the host name.
-4. The attacker answers the TLS handshake with any certificate.
-5. The attacker requests cleartext password authentication. libpq sends the password, because the URL does not set `channel_binding=require`.
-6. The attacker connects to the real database with the password.
+1. The operator copies the URL form from the generated env file template, `.env.example`, or the quickstart into the env file of a host.
+2. A job that uses the database (the segment upload job or the market stats job) starts `psql`. `libpq_env_from_database_url` copies `sslmode=require` to `PGSSLMODE` and the password to `PGPASSWORD`. The function does not refuse a weak mode.
+3. The attacker intercepts the connection and completes the TLS handshake with an arbitrary certificate. libpq does not verify the certificate or the host name in this mode. This is libpq behavior from the PostgreSQL documentation, not repository code.
+4. The attacker requests cleartext password authentication, and libpq sends the password because no `channel_binding=require` setting is in effect. As an alternative, the attacker relays the login to the real server and keeps the session.
+5. The attacker connects to the real database and reads and changes the rows of the segment index and the market stats.
+6. The attacker writes false index rows. The upload job reads `local_path` and `object_key` from index rows and gives them to `rclone copyto` with no check that the local path is below the market data root. Thus the attacker selects which local file replaces which archived object.
 
-**Impact.** The attacker gets the database password. The attacker reads and changes the segment index and the market stats. The upload job takes `local_path` and `object_key` from index rows (src/algo_trading/market_data/sync.py:609-610) and gives them to `rclone copyto` (sync.py:494). Thus false rows also control which host files the job copies to object storage.
+**Impact.** The attacker gets the database credential. The quickstart tells the operator to use the same URL for all services, so one capture is sufficient. The attacker changes the segment index and the market stats that the Data Dashboard shows and that research fetch reads. Through false index rows, the attacker makes the upload job replace an archived object with a different local file, which is an integrity effect on the archive. The copy goes to the object storage of the operator and needs a row with the exact file size, so the attacker cannot read the copied file without a second access. The database holds no key material.
 
 **Evidence.**
 
-- `.env.example:6`: `` `MARKET_STATS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require` docs/quickstart.md:115: `MARKET_DATA_SEGMENTS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require` src/algo_trading/deployment/services.py:638: `f"# {DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV}=postgresql://user:password@host/db?sslmode=require",` src/algo_trading/market_data/psql.py:29: `"sslmode": "PGSSLMODE",` src/algo_trading/market_data/sync.py:609: `local_path=row["local_path"],` The PostgreSQL documentation gives no protection against an active attacker for `sslmode=require`. Only `verify-ca` and `verify-full` verify the certificate. ``
+- `src/algo_trading/deployment/services.py:638`: `f"# {DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV}=postgresql://user:password@host/db?sslmode=require",` The generated env file template gives the weak mode for the segment index URL. Line 640 gives the same form for the market stats URL. The values are placeholders.
+- `.env.example:6`: `MARKET_STATS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require` The checked-in env file example gives the same form with placeholder values.
+- `docs/quickstart.md:115`: `MARKET_DATA_SEGMENTS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require` The quickstart gives the same form. Line 114 tells the operator to use the same database URL for the services.
+- `src/algo_trading/market_data/psql.py:29`: `"sslmode": "PGSSLMODE",` The helper maps the URL option to the libpq variable. The map at lines 18-32 has no `require_auth` key, so the helper drops that option without a message.
+- `src/algo_trading/market_data/psql.py:58`: `env[env_name] = value` The loop at lines 55-58 copies each known option with no check of its value and sets no default.
+- `src/algo_trading/market_data/sync.py:416`: `local_path = Path(row.local_path)` The upload plan takes the local path from an index row. Lines 417-423 check only that the file exists and that its size is equal to `byte_size`. Line 433 takes the remote path from `row.object_key`.
 
-**Existing mitigations.** The connection has encryption against a passive reader. The Data Dashboard driver uses HTTPS with certificate checks. The wrapper passes `channel_binding` and `sslrootcert` when the URL contains them (psql.py:20, psql.py:30). No default sets them.
+**Existing mitigations.** The connection has encryption against a passive reader. The helper passes `sslrootcert` and `channel_binding` to libpq when the URL contains them (src/algo_trading/market_data/psql.py:20 and :30), so a strict URL works without a code change. The helper keeps the password out of the argument list (psql.py:49). The Data Dashboard uses the HTTPS driver (data-dashboard/lib/hourly-stats-core.js:86), so `sslmode` has no effect there. The `DATABASE_URL` examples at docs/quickstart.md:112 and docs/operations/dashboard.md:22 are thus weak examples only because the quickstart tells the operator to use the same URL for the psql jobs. The upload plan skips a row when the file size is different from `byte_size` (src/algo_trading/market_data/sync.py:420-423).
 
-**Recommendation.** Change each documented URL and the env file template to `sslmode=verify-full` with `sslrootcert=system`, and add `channel_binding=require`. Make the psql wrapper refuse a URL with a weaker mode for a host that is not local.
+**Recommendation.** Change the templates at src/algo_trading/deployment/services.py:638 and :640, .env.example:6, and docs/quickstart.md:115-116 to `sslmode=verify-full` with `sslrootcert=system` and `channel_binding=require`. Tell the operator that `sslrootcert=system` needs libpq 16 or later, and that an older client needs the path of a CA file. In `libpq_env_from_database_url`, refuse a URL for a host that is not local when `sslmode` is absent or weaker than `verify-full`. Add `require_auth` (variable `PGREQUIREAUTH`) to `LIBPQ_QUERY_ENV`, and stop with an error when the URL has an unknown option. In `build_database_upload_plan`, refuse a `local_path` that is not below the market data root.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 6 reviewers reported it independently. Correction from a verifier: Locations: docs/quickstart.md:112 and docs/operations/dashboard.md:22 are the `DATABASE_URL` of the Data Dashboard. The Data Dashboard uses the HTTPS driver (data-dashboard/lib/hourly-stats-core.js:85-86, `neon(databaseUrl, { fullResults: true })`), so `sslmode` has no effect there. These two lines are on the libpq path only because docs/quickstart.md:114 tells the operator to `use the SAME database URL` for the services. Impact: add that the file copy needs a size match (sync.py:420-423), which the attacker gets with one row for each size, and that the attacker then needs read access to object storage to get the copied file. Add sync.py:416-433 as a location, because the missing path check is there. Recommendation: also make `build_database_upload_plan` refuse a `local_path` that is not below the market data root. Correction from a verifier: Locations: docs/quickstart.md:112 and docs/operations/dashboard.md:22 are `DATABASE_URL` for the Data Dashboard. The dashboard driver uses HTTPS and ignores `sslmode`. These two lines are weak examples only because the quickstart tells the operator to use the same URL for the `psql` jobs. Impact: remove the implied data leak through `rclone copyto`. The job runs as the service user (src/algo_trading/deployment/services.py:521 area, `User={config.user}`) and copies the file to the bucket of the operator. The attacker needs read access to object storage to get the file. The row must also give the exact file size (sync.py:420-422). The real effect of false rows is an integrity effect: the attacker selects `object_key`, so the job can replace an archived object with a different local file (sync.py:433). Precondition: add that the operator must use a URL without `channel_binding=require`. The provider URL can contain it, and the wrapper passes it (psql.py:20). Recommendation: keep it. Add a note that `sslrootcert=system` needs libpq 16 or later.
+**Verification.** Two verifiers examined the weakness and both confirmed it at medium with changes. They corrected the impact (the file copy through `rclone copyto` is an integrity effect, not a data leak, and it needs an exact size match), the role of the two Data Dashboard URL examples, and the precondition about `channel_binding`. The libpq behavior for `sslmode=require` comes from the PostgreSQL documentation and was not tested against a server.
 
 <a id="dat-06"></a>
 ### DAT-06 · Medium · A fetch writes each segment to the path that a manifest or a segment index row gives, with no containment in the market data root
@@ -244,7 +264,7 @@ The upload job reads `local_path` and `object_key` from each segment index row a
 
 **Recommendation.** Refuse a manifest path that is absolute or that contains `..`. Resolve the local path and make sure that it is below market_data_root. Accept only the known market directory layouts and the segment name pattern. Run fetches as the service user, not as root. Give research hosts read-only object storage credentials.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Verification is not complete. 5 reviewers reported it independently.
+**Verification.** 4 of 4 verifier checks confirm the weakness. Verification is not complete. 5 reviewers reported it independently.
 
 <a id="dat-07"></a>
 ### DAT-07 · Low · Catalog directory names come from segment index rows and segment headers with no validation
@@ -347,7 +367,47 @@ Three row values have no upper or lower limit in on-chain replay. A receive time
 **Verification.** One verifier examined the weakness and confirmed all code facts at severity low, with no corrections. The verifier added that the hash manifest comes from the same object storage, so the added effect of this weakness for a party with write access there is small.
 
 <a id="dat-12"></a>
-### DAT-12 · Low · The remote simulation job directory uses start_ns and end_ns from the spec without validation
+### DAT-12 · Low · Signal sampling writes text cells into the sample table without quotes
+
+- Severity: Low. Status: Verified. Category: injection.
+- Components: crates/signal_sampling CSV output (sample table); crates/signals `BlockchainAttr` Signal; crates/market_data on-chain recorders and replay (KURU2, Crystal, UNIV3, UNIV4)
+- Locations: `crates/signal_sampling/src/formatting.rs:170`, `crates/signal_sampling/src/output.rs:82`, `crates/signal_sampling/src/output.rs:86`, `crates/signals/src/signals/blockchain_attr.rs:89`, `crates/market_data/src/evm_rpc.rs:392`, `crates/market_data/src/kuru2/events.rs:98`, `crates/market_data/src/kuru2/store.rs:259`
+
+`write_signal_value` appends a `SignalValue::Text` value to the sample table row without quotes or an escape. A `BlockchainAttr` Signal with the transaction hash attribute returns the hash text that the segment stores, and the recorders for KURU2, Crystal, UNIV3, and UNIV4 keep the RPC text without a hexadecimal check. A comma or a line break in that text moves columns or adds rows, and a first character `=` makes a formula cell. The attacker must control the recorded data, which already permits changed prices and trades, thus the added effect is limited.
+
+**Impact.** The sample table can contain forged rows and moved columns, and model fitting and market statistics read sample tables. A spreadsheet program can evaluate an injected formula cell on the workstation of the person who opens the table.
+
+**Evidence.**
+
+- `crates/signal_sampling/src/formatting.rs:170`: `SignalValue::Text(value) => out.push_str(value),` The text goes into the row with no quotes and no escape. `write_csv_line_to` writes the row bytes at crates/signal_sampling/src/output.rs:82 and 86.
+- `crates/market_data/src/kuru2/events.rs:98`: `transaction_hash: log.transaction_hash.to_ascii_lowercase(),` The recorder only changes the RPC text to lower case. Replay copies the stored text (crates/market_data/src/kuru2/store.rs:259) and `BlockchainAttr` returns it as text (crates/signals/src/signals/blockchain_attr.rs:89).
+
+**Recommendation.** In `write_signal_value` (crates/signal_sampling/src/formatting.rs:164), quote `SignalValue::Text` cells as RFC 4180 specifies and put a single quote before a first character `=`, `+`, `-`, or `@`. In the recorder parsers (for example crates/market_data/src/kuru2/events.rs:98) and in replay (for example crates/market_data/src/kuru2/store.rs:259), accept a transaction hash only if it is `0x` and 64 hexadecimal digits.
+
+**Verification.** One verifier examined the weakness and confirmed all code facts and severity low, with no corrections. The verifier added that the output cells and the lookahead cells both use the same writer and that KURU and Perpl are not affected.
+
+<a id="dat-13"></a>
+### DAT-13 · Low · The post-trade CSV writer does not neutralize spreadsheet formulas in text cells
+
+- Severity: Low. Status: Verified. Category: injection.
+- Components: crates/post_trade CSV writer (post-trade output of the strategy process and of strategy simulation); crates/venues EVM transport (transaction hash text from the RPC node)
+- Locations: `crates/post_trade/src/csv_writer.rs:159`, `crates/post_trade/src/csv.rs:757`, `crates/post_trade/src/csv.rs:758`, `crates/post_trade/src/csv.rs:804`, `crates/post_trade/src/csv.rs:575`, `crates/venues/src/evm/transport.rs:660`, `crates/venues/src/evm/transport.rs:688`, `crates/venues/src/crystal/venue/reconcile.rs:205`
+
+`write_csv_field` adds quotes only for a comma, a quote, or a line break. It does not change a text field that starts with `=`, `+`, `-`, or `@`. The EVM transport keeps the `transactionHash` text of the RPC node without a format check, and the Crystal passive fill path writes that text into the fill ID and transaction hash cells. An Actor ID from a strategy file also goes to this writer without a character rule. A spreadsheet program can then evaluate the cell as a formula on the operator workstation.
+
+**Impact.** A formula cell can send sheet data (prices, sizes, positions) to an attacker URL or show a hostile link. The effect is on the operator workstation and needs an operator action. An RPC node in this position can already supply false fills, which is a larger effect.
+
+**Evidence.**
+
+- `crates/post_trade/src/csv_writer.rs:162`: `.any(|byte| matches!(byte, b',' | b'"' | b'\n' | b'\r'))` The only condition that changes a field. There is no rule for a first character `=`, `+`, `-`, or `@`.
+- `crates/venues/src/evm/transport.rs:660`: `let tx = string(log, "transactionHash")?.to_owned();` The transport keeps the RPC text. `string` (transport.rs:881) only checks that the value is JSON text. The text goes to the fill ID at crates/venues/src/crystal/venue/reconcile.rs:205 and to the CSV at crates/post_trade/src/csv.rs:757.
+
+**Recommendation.** In `write_csv_field` (crates/post_trade/src/csv_writer.rs:159), put a single quote before a text field that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return. Do not change numeric fields. In crates/venues/src/evm/transport.rs (lines 660 and 688), accept a `transactionHash` only if it is `0x` and 64 hexadecimal digits. In `validate_actors` (crates/config/src/validation.rs:353), apply `is_valid_component_id` to each Actor ID.
+
+**Verification.** One verifier examined the weakness and confirmed the writer and source facts with severity low. The verifier removed the Crystal `Accepted` event and the Crystal venue order ID as sinks, because the pending key is a locally computed hash, and limited the live attacker to the RPC node or the path to it.
+
+<a id="dat-14"></a>
+### DAT-14 · Low · The remote simulation job directory uses start_ns and end_ns from the spec without validation
 
 - Severity: Low. Status: Verified. Category: path-traversal.
 - Components: RemoteHistoricalResearchClient.run_simulation and run_simulation_batch (src/algo_trading/signal_sampling/historical_research.py); _remote_simulation_job_id; _scp_to_argv
@@ -366,25 +426,8 @@ The remote simulation job ID contains start_ns and end_ns from a JSON object spe
 
 **Verification.** One verifier examined the weakness and confirmed the missing filter, the directory selection, and the scp path without a quote. The verifier limited the write to strategy.json and simulation.json, because the prefetch or the simulator refuses the string time before other files are written, and added that no code path in the repository passes an untrusted JSON object to the remote client.
 
-<a id="dat-13"></a>
-### DAT-13 · Low · The segment decoder sets no limit on the decompressed size of a block or on the file size
-
-- Severity: Low. Status: Verified. Category: denial-of-service.
-- Components: crates/market_data/src/avro_decode.rs (segment decode for replay and for on-chain recorder resume)
-- Locations: `crates/market_data/src/avro_decode.rs:53`, `crates/market_data/src/avro_decode.rs:121`, `crates/market_data/src/avro_decode.rs:151`, `crates/market_data/src/replay/segments.rs:95`
-
-**Impact.** A file of a few megabytes uses all memory of the host. The kernel stops the replay process, or the host swaps. On a research host or a control host the job fails. On a prod host that also runs research jobs, the job competes for memory with recorders and strategy processes (docs/operations/host-roles.md:175-181). No memory limit applies to these jobs. The same decoder reads book snapshot files when an on-chain recorder starts (crates/market_data/src/kuru2/store.rs:336-338, crates/market_data/src/clmm/venue.rs:124-127, crates/market_data/src/perpl/recover.rs:131). A crafted file in that tree thus stops the recorder start.
-
-**Evidence.**
-
-- `crates/market_data/src/avro_decode.rs:53-54`: `` `let bytes = std::fs::read(path).with_context(|| format!("failed to open {}", path.display()))?;` crates/market_data/src/avro_decode.rs:146: `block.extend_from_slice(take(input, len)?);` crates/market_data/src/avro_decode.rs:151: `self.codec.decompress(block)?;` crates/market_data/src/replay/segments.rs:95-96: `read_rows(path, |row: T| { rows.push(convert(row)?);` Dependency source (not in the repository), apache-avro 0.18.0 `Codec::decompress`: the zstd branch is `std::io::copy(&mut decoder, &mut decoded)` into `Vec::new()`. The deflate branch is `miniz_oxide::inflate::decompress_to_vec(stream)`. Cargo.lock:278-279 pins version 0.18.0. ``
-
-**Recommendation.** Decompress through a reader that stops at a hard limit. Recorders write blocks of 1 MB (crates/market_data/src/avro_files.rs:255), so a limit of some tens of megabytes for each block is sufficient. Refuse a file that is larger than a set size before `fs::read`. Refuse a file that is not a regular file. Run replay jobs with a memory limit (`MemoryMax` or `ulimit -v`).
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Severity: low, not medium. The precondition (the victim replays a file from the attacker) is strong, and the impact is a failed job or memory pressure. Impact text: change "uses all memory of the host" to "can use all memory until the kernel stops the replay process". The effect on a strategy process applies only to a prod host that also runs research jobs. Recorder resume: say that this path needs write access to the market data tree of the recording host. Evidence: the claim about apache-avro 0.18.0 `Codec::decompress` is not verifiable from the repository. Mark it as dependency behavior. Locations are correct, but the `std::fs::read` call is on avro_decode.rs:54. The recommendation is correct. Correction from a verifier: Severity: low, not medium. Impact: state that the usual result is a failed replay job, because the kernel stops the largest process. State that an effect on recorders or strategies needs a prod host that also runs research jobs. State that the recorder start path needs a crafted file in the snapshot tree of the recorder plus a recorder restart. Attacker: state that a party with write access to object storage can already delete or change segments, thus the new impact is host memory use only. Locations are correct. Minor: crates/market_data/src/clmm/venue.rs:124-125 and crates/market_data/src/kuru2/store.rs:336-337 are the exact lines. The recommendation is correct.
-
-<a id="dat-14"></a>
-### DAT-14 · Low · UNIV3 replay uses the pool address from a segment header as a directory name with no format check
+<a id="dat-15"></a>
+### DAT-15 · Low · UNIV3 replay uses the pool address from a segment header as a directory name with no format check
 
 - Severity: Low. Status: Verified. Category: path-traversal.
 - Components: crates/market_data/src/univ3/mod.rs (Univ3Market::from_definition); crates/market_data/src/clmm/venue.rs (partition_root); crates/market_data/src/clmm/replay.rs (market)
@@ -403,8 +446,8 @@ The remote simulation job ID contains start_ns and end_ns from a JSON object spe
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low, with no correction. The verifier said that info is also a defensible value. A second reviewer reported the same weakness with no verdict.
 
-<a id="dat-15"></a>
-### DAT-15 · Low · A recursive writer schema in a segment causes unlimited recursion in the decoder and a stack overflow that aborts the process
+<a id="dat-16"></a>
+### DAT-16 · Low · A recursive writer schema in a segment causes unlimited recursion in the decoder and a stack overflow that aborts the process
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/avro_decode.rs (`Compiler::compile`, `Decoder`, `Fields`); crates/market_data/src/replay/mod.rs (replay reader threads)
@@ -423,8 +466,8 @@ The remote simulation job ID contains start_ns and end_ns from a JSON object spe
 
 **Verification.** One verifier examined the weakness and confirmed each code fact at severity low. The verifier corrected that compression is not necessary, said that refusal of a recursive reference is the smaller change, and did not read every recorder schema file to confirm that none is recursive.
 
-<a id="dat-16"></a>
-### DAT-16 · Low · Example notebooks read the SSH host config from a sibling directory outside the checkout
+<a id="dat-17"></a>
+### DAT-17 · Low · Example notebooks read the SSH host config from a sibling directory outside the checkout
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: examples/build_strategy.ipynb (find_deploy_dir); examples/run_sims.ipynb (find_deploy_dir); src/algo_trading/signal_sampling/historical_research.py (RemoteHistoricalResearchConfig.from_deployment_files)
@@ -443,8 +486,8 @@ The remote simulation job ID contains start_ns and end_ns from a JSON object spe
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with medium confidence. The verifier added the precondition that no legitimate deploy files exist in an earlier candidate, added the scp locations, and corrected the disclosure: the client sends the job spec files with scp.
 
-<a id="dat-17"></a>
-### DAT-17 · Low · Segment recovery and compaction write through fixed temporary names and follow symbolic links
+<a id="dat-18"></a>
+### DAT-18 · Low · Segment recovery and compaction write through fixed temporary names and follow symbolic links
 
 - Severity: Low. Status: Verified. Category: path-traversal.
 - Components: crates/market_data/src/avro_files.rs (rewrite_readable_rows); crates/market_data/src/rotating_writer.rs (recover_unfinalized_files); crates/market_data/src/segment_compaction.rs; crates/market_data/src/onchain/files.rs; crates/market_data_backfill/src/bin/finalize_market_data_files.rs
@@ -463,8 +506,8 @@ The remote simulation job ID contains start_ns and end_ns from a JSON object spe
 
 **Verification.** One verifier examined the weakness and confirmed the open pattern, the two call paths, the directory walk, and the severity low, with no correction. The verifier did not confirm the type of the Avro metadata value from the library source, and did not confirm the example of a usable key line in an `authorized_keys` file; the overwrite and truncate of the link target do not depend on these two parts.
 
-<a id="dat-18"></a>
-### DAT-18 · Low · The market lookup reads segment headers with `apache_avro::Reader`, which reserves memory from an entry count in the file
+<a id="dat-19"></a>
+### DAT-19 · Low · The market lookup reads segment headers with `apache_avro::Reader`, which reserves memory from an entry count in the file
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/replay/recorded_markets.rs (`header_definition`, `newest_header_under`, `header_naming`); apache-avro 0.18 dependency
@@ -483,8 +526,8 @@ The remote simulation job ID contains start_ns and end_ns from a JSON object spe
 
 **Verification.** One verifier examined the weakness, read the apache-avro 0.18.0 source, and confirmed the code facts and the magnitude of the reservation at severity low. The verifier made one precision: the affected instruments are those whose market directory sorts after the directory with the file, and those that the stream does not hold.
 
-<a id="dat-19"></a>
-### DAT-19 · Low · The remote research config has a fixed default bucket
+<a id="dat-20"></a>
+### DAT-20 · Low · The remote research config has a fixed default bucket
 
 - Severity: Low. Status: Verified. Category: configuration-default.
 - Components: RemoteHistoricalResearchConfig and from_deployment_files (src/algo_trading/signal_sampling/historical_research.py); --remote help text in src/algo_trading/market_stats
@@ -503,8 +546,8 @@ RemoteHistoricalResearchConfig has a fixed default rclone remote and bucket name
 
 **Verification.** One verifier examined the weakness and confirmed the two defaults, the optional config key, and the silent fallback. The verifier added two help text locations, rated the disclosure part as information only, required that the two defaults be removed, and did not confirm a link to a different file-write weakness, so this entry counts only the third-party market data.
 
-<a id="dat-20"></a>
-### DAT-20 · Low · The segment decoder does not compare an array item count with the remaining input, so items of zero bytes give a loop that does not end in practical time
+<a id="dat-21"></a>
+### DAT-21 · Low · The segment decoder does not compare an array item count with the remaining input, so items of zero bytes give a loop that does not end in practical time
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/avro_decode.rs (`block_len`, `Blocks::has_next`, `Decoder::deserialize_any`)
@@ -523,59 +566,28 @@ The decoder takes the writer schema from the segment header and has no allow lis
 
 **Verification.** One verifier examined the weakness and confirmed each code fact from the source at severity low. The verifier added that the recorder case needs write access to the archive of the recording host, and that the result is not confirmed by a run because the rules forbid cargo.
 
-<a id="dat-21"></a>
-### DAT-21 · Low · Signal sampling writes text cells into the sample table without quotes
-
-- Severity: Low (as reported). Status: Not verified. Category: injection.
-- Components: signal_sampling CSV output (crates/signal_sampling)
-- Locations: `crates/signal_sampling/src/formatting.rs:170`, `crates/signal_sampling/src/output.rs:82`, `crates/signal_sampling/src/output.rs:86`, `crates/signals/src/signals/blockchain_attr.rs:89`, `crates/market_data/src/evm_rpc.rs:392`, `crates/market_data/src/kuru2/events.rs:98`
-
-**Impact.** The sample table can contain forged rows and moved columns. Model fitting and market stats read sample tables. A spreadsheet program can evaluate an injected formula. The attacker must control the recorded data, which also lets the attacker change prices. Thus the added effect is limited.
-
-**Evidence.**
-
-- `crates/signal_sampling/src/formatting.rs:170`: `` `SignalValue::Text(value) => out.push_str(value),` crates/signal_sampling/src/output.rs:82: `writer.write_all(self.signal_cells.as_bytes())?;` crates/signals/src/signals/blockchain_attr.rs:89-91: `BlockchainAttrKind::TransactionHash => feed.transaction_hash().map(|value| SignalValue::Text(value.to_owned())),` crates/market_data/src/evm_rpc.rs:392: `pub transaction_hash: String,` crates/market_data/src/kuru2/events.rs:98: `transaction_hash: log.transaction_hash.to_ascii_lowercase(),` docs/core-workflow/signal-sampling.md:175 lists `BlockchainAttr` with the transaction hash as a common output signal. ``
-
-**Recommendation.** Quote text cells as RFC 4180 specifies and neutralize formula characters. Accept a transaction hash only as hexadecimal text in the recorder and in replay.
-
-**Verification.** No verifier examined this report.
-
 <a id="dat-22"></a>
-### DAT-22 · Low · The simulator section of a simulation spec ignores unknown keys, so a misspelled latency key gives zero latency
+### DAT-22 · Low · The segment decoder sets no limit on the decompressed size of a block or on the file size
 
-- Severity: Low (as reported). Status: Not verified. Category: input-validation.
-- Components: Simulation spec parser (crates/runtime/src/bin/strategy_simulation/spec.rs)
-- Locations: `crates/runtime/src/bin/strategy_simulation/spec.rs:393`, `crates/runtime/src/bin/strategy_simulation/spec.rs:396`, `crates/runtime/src/bin/strategy_simulation/run.rs:610`
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: crates/market_data/src/avro_decode.rs (segment decode for replay and for on-chain recorder resume); crates/market_data/src/replay/segments.rs
+- Locations: `crates/market_data/src/avro_decode.rs:151`, `crates/market_data/src/avro_decode.rs:54`, `crates/market_data/src/avro_decode.rs:121`, `crates/market_data/src/avro_decode.rs:146`, `crates/market_data/src/replay/segments.rs:95`, `crates/market_data/src/kuru2/store.rs:337`
 
-**Impact.** The strategy simulation is optimistic: orders rest and cancel with no delay. The docs call zero latency an optimistic event-ordering smoke test (docs/concepts/execution-and-simulator-semantics.md:115). A loss or a drawdown that the live strategy can have does not show in the result. An operator can set risk limits or approve a strategy from a wrong result.
+`read_rows_while` loads a full segment into memory and `Header::next_block` decompresses each block with the codec that the file header names, with no limit on the file size or on the decompressed size. A small crafted segment with a `zstandard` or `deflate` block that expands to many gigabytes can use memory until the kernel stops the replay process. The usual result is a failed replay job; an effect on recorders or strategies needs a prod host that also runs research jobs, and the recorder resume path needs write access to the market data tree of the recording host.
+
+**Impact.** A replay job fails because the kernel stops the process with the largest memory use. On a prod host that also runs research jobs, the job competes for memory with recorders and strategy processes until the kernel stops it. A crafted book snapshot file in the tree of an on-chain recorder stops the recorder start after a restart. No funds, keys, or trading inputs are at risk.
 
 **Evidence.**
 
-- `crates/runtime/src/bin/strategy_simulation/spec.rs:393-397`: `` `#[derive(Clone, Debug, Deserialize)]` `pub(crate) struct SimulatorSpec {` ... `#[serde(default)]` `pub(crate) submit_latency_to_md_ms: u64,` spec.rs:411-413: `#[derive(Clone, Debug, Default, Deserialize)]` `#[serde(deny_unknown_fields)]` `pub(crate) struct OutputSpec {` (for comparison) crates/runtime/src/bin/strategy_simulation/run.rs:610-613: `OrderBookExchangeSimulatorConfig::new(simulator.submit_latency_to_md_ms, simulator.cancel_latency_to_md_ms,)` ``
+- `crates/market_data/src/avro_decode.rs:151`: `self.codec.decompress(block)?;` The block is decompressed with the codec from the file header. No output limit applies. The unlimited output buffer is behavior of the apache-avro 0.18.0 dependency (Cargo.lock:278-279), which the repository does not contain.
+- `crates/market_data/src/avro_decode.rs:54`: `std::fs::read(path).with_context(|| format!("failed to open {}", path.display()))?;` The decoder loads the full file with no size check before the read.
 
-**Recommendation.** Add `#[serde(deny_unknown_fields)]` to `SimulatorSpec`. Add a test as for the other spec structures. Consider the effective latencies as a part of the summary.
+**Recommendation.** In `Header::next_block` (crates/market_data/src/avro_decode.rs), decompress through a reader that stops at a hard limit of some tens of megabytes for each block; recorders write blocks of `AVRO_BLOCK_SIZE` (1 MB, crates/market_data/src/avro_files.rs:255). In `read_rows_while`, refuse a file that is not a regular file or that is larger than a set size before `std::fs::read`. Run replay jobs with a memory limit (`MemoryMax` or `ulimit -v`).
 
-**Verification.** No verifier examined this report.
+**Verification.** Two verifiers examined the weakness and both confirmed the code path: the unlimited file read, the codec from the file header, and the unlimited decompression. Both lowered the severity from medium to low because each attacker position is strong and the usual impact is a failed replay job; one verifier could not read the dependency source, thus the unlimited output of `Codec::decompress` is dependency behavior that the repository does not show.
 
 <a id="dat-23"></a>
-### DAT-23 · Low · The post-trade CSV writer does not neutralize spreadsheet formulas in text cells
-
-- Severity: Low (as reported). Status: Not verified. Category: injection.
-- Components: CSV writer for post-trade output (crates/post_trade), used by the strategy process and by strategy simulation
-- Locations: `crates/post_trade/src/csv_writer.rs:159`, `crates/post_trade/src/csv.rs:757`, `crates/post_trade/src/csv.rs:758`, `crates/post_trade/src/csv.rs:796`, `crates/post_trade/src/csv.rs:802`, `crates/post_trade/src/csv.rs:575`, `crates/venues/src/evm/transport.rs:660`, `crates/venues/src/evm/transport.rs:688`
-
-**Impact.** A formula can send data from the sheet (prices, sizes, positions) to an attacker URL, or show a hostile link. Some programs can start a command after the operator accepts a prompt. The effect is on the operator workstation.
-
-**Evidence.**
-
-- `crates/post_trade/src/csv_writer.rs:160-164`: `` `if !field.bytes().any(|byte| matches!(byte, b',' | b'"' | b'\n' | b'\r')) { return file.write_all(field.as_bytes()); }` crates/post_trade/src/csv.rs:757-758: `row.field_str(&record.fill_id)?;` `row.field_option_str(record.transaction_hash.as_deref())?;` crates/post_trade/src/csv.rs:802: `row.field_option_str(venue_order_id)?;` crates/venues/src/evm/transport.rs:660: `let tx = string(log, "transactionHash")?.to_owned();` crates/venues/src/crystal/venue/reconcile.rs:205: `fill_id: format!("{}:{index}", receipt.transaction_hash),` crates/venues/src/crystal/venue/reconcile.rs:211: `transaction_hash: Some(receipt.transaction_hash.clone()),` ``
-
-**Recommendation.** In `write_csv_field`, put a single quote before a text field that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return. Do not change numeric fields. Accept a transaction hash only if it is `0x` and 64 hexadecimal digits. Apply the component ID rule to Actor IDs.
-
-**Verification.** No verifier examined this report.
-
-<a id="dat-24"></a>
-### DAT-24 · Info · A crafted segment header stops the catalog and segment index tools with an error that no code catches
+### DAT-23 · Info · A crafted segment header stops the catalog and segment index tools with an error that no code catches
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: src/algo_trading/market_data/avro_header.py; src/algo_trading/market_data/catalog.py; src/algo_trading/market_data/metadata_db.py
@@ -593,6 +605,26 @@ The header reader reads a metadata key or value with the length from the file be
 **Recommendation.** In `_read_bytes` in src/algo_trading/market_data/avro_header.py, refuse a negative length and a length above a fixed limit before the read, and set a limit for the metadata entry count. In `header_instrument` in src/algo_trading/market_data/catalog.py, also catch MemoryError, OverflowError, and RecursionError, and treat the file as a file with no market definition.
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info with a standalone Python check. The verifier added that a length of 2\*\*63 or more raises OverflowError, that the spool case stops the complete batch, and that the local scan sink is at metadata_db.py:424.
+
+<a id="dat-24"></a>
+### DAT-24 · Info · A signal sampling spec can use memory and disk space with no limit
+
+- Severity: Info. Status: Verified. Category: denial-of-service.
+- Components: signal_sampling row buffer (crates/signal_sampling/src/output.rs, crates/signal_sampling/src/process.rs); signal_sampling samplers and lookaheads (crates/signal_sampling/src/samplers.rs, crates/signal_sampling/src/lookaheads.rs); signal_sampling trace mode (crates/signal_sampling/src/trace.rs)
+- Locations: `crates/signal_sampling/src/output.rs:39`, `crates/signal_sampling/src/process.rs:975`, `crates/signal_sampling/src/samplers.rs:278`, `crates/signal_sampling/src/lookaheads.rs:345`, `crates/signal_sampling/src/util.rs:42`, `crates/signal_sampling/src/trace.rs:198`, `crates/signal_sampling/src/trace.rs:200`, `crates/signal_sampling/src/trace.rs:236`
+
+`signal_sampling` has no limit for rows, pending rows, trace frames, or output bytes. One row with a lookahead that cannot resolve, for example a `TradeCountLookahead` with a very large `length`, holds all later rows in memory until the run ends, and a `ClockSampler` with `interval_ms` 1 on a long time range makes a row for each millisecond. The trace mode loads all packets, keeps a frame for each update, and builds the full JSON text in memory. The person who runs the tool supplies the spec and no privilege boundary is crossed, thus this is an observation with no direct attack.
+
+**Impact.** The run can use all memory or fill the output disk of the host where it runs. Other work on that host can stop. The tool is a local research process, and the Signal Viewer builds its trace one time from a spec that it writes itself.
+
+**Evidence.**
+
+- `crates/signal_sampling/src/output.rs:39`: `if !finished && row.pending_lookaheads != 0 {` `write_ready_csv` stops at the first row with a pending lookahead (line 40 is `break;`). All later rows stay in `self.rows`, which crates/signal_sampling/src/process.rs:975 fills with no limit on the row count.
+- `crates/signal_sampling/src/trace.rs:236`: `serde_json::to_string_pretty(&output).context("failed to serialize signal trace")` The trace mode loads the full packet stream (line 198), collects all frames in a `Vec` (line 200), and builds the full JSON text in memory.
+
+**Recommendation.** Add optional limits to the signal sampling spec or the command line: a maximum row count, a maximum count of pending rows in the buffer that `write_ready_csv` drains, a maximum count of trace frames in `run_json`, and a maximum count of output bytes. Stop the run with an error when it gets to a limit. Write the trace JSON to the output as a stream and not as one string.
+
+**Verification.** One verifier examined the weakness and confirmed all code facts and the severity info with no corrections. The verifier found no limit for rows, frames, or output bytes in crates/signal_sampling/src and confirmed that the docs state the behavior.
 
 <a id="dat-25"></a>
 ### DAT-25 · Info · A simulation case name that starts with a hyphen becomes a tar option on the research host
@@ -695,18 +727,21 @@ The replay readers copy Avro `double` prices and sizes into book updates with no
 **Verification.** One verifier examined the weakness and confirmed it at severity info with no correction. The verifier added that the rename can change the owner and mode of a target that a different user owned.
 
 <a id="dat-30"></a>
-### DAT-30 · Info · A signal sampling spec can use memory and disk space with no limit
+### DAT-30 · Info · The simulator section of a simulation spec ignores unknown keys, so a misspelled latency key gives zero latency
 
-- Severity: Info (as reported). Status: Not verified. Category: denial-of-service.
-- Components: signal_sampling row buffer, samplers, and trace mode (crates/signal_sampling)
-- Locations: `crates/signal_sampling/src/output.rs:39`, `crates/signal_sampling/src/samplers.rs:273`, `crates/signal_sampling/src/util.rs:42`, `crates/signal_sampling/src/trace.rs:198`, `crates/signal_sampling/src/trace.rs:236`
+- Severity: Info. Status: Verified. Category: input-validation.
+- Components: Simulation spec parser (crates/runtime/src/bin/strategy_simulation/spec.rs); strategy_simulation runner (crates/runtime/src/bin/strategy_simulation/run.rs)
+- Locations: `crates/runtime/src/bin/strategy_simulation/spec.rs:394`, `crates/runtime/src/bin/strategy_simulation/spec.rs:397`, `crates/runtime/src/bin/strategy_simulation/run.rs:610`
 
-**Impact.** The run uses all memory, or fills the output disk of the research host or the control host. Other work on that host stops.
+`SimulatorSpec` does not have the `#[serde(deny_unknown_fields)]` attribute that the other spec structures have, and each latency field has `#[serde(default)]`. A misspelled key in a `simulator` or `simulators` entry, for example `submit_latency_ms`, is ignored without a message, and the strategy simulation runs with zero latency. The result is optimistic, and an operator can make a decision about a Strategy from a wrong result. This is a correctness defect of the parser with no direct attack.
+
+**Impact.** The strategy simulation lets orders rest and cancel with no delay. The docs call zero latency an optimistic event-ordering smoke test (docs/concepts/execution-and-simulator-semantics.md:115). The defect does not touch live trading, keys, or a production host.
 
 **Evidence.**
 
-- `crates/signal_sampling/src/output.rs:39-40`: `` `if !finished && row.pending_lookaheads != 0 { break; }` crates/signal_sampling/src/trace.rs:198: `let packets = self.replay.load_packet_stream()?;` crates/signal_sampling/src/trace.rs:236: `serde_json::to_string_pretty(&output).context("failed to serialize signal trace")` docs/core-workflow/profiling.md:17-18: `an unresolved lookahead can hold rows in memory, so memory is not hard-bounded.` ``
+- `crates/runtime/src/bin/strategy_simulation/spec.rs:394`: `pub(crate) struct SimulatorSpec {` The derive at line 393 is `#[derive(Clone, Debug, Deserialize)]` with no `deny_unknown_fields`. The attribute is at lines 19, 59, 98, and 412 of the same file only. The latency fields at lines 396-403 have `#[serde(default)]`.
+- `crates/runtime/src/bin/strategy_simulation/run.rs:610`: `OrderBookExchangeSimulatorConfig::new(` `simulator_from_spec` gives the default values of `submit_latency_to_md_ms` and `cancel_latency_to_md_ms` (lines 611-612) to the exchange simulator.
 
-**Recommendation.** Add optional limits for rows, pending rows, trace frames, and output bytes. Stop with an error when the run gets to a limit.
+**Recommendation.** Add `#[serde(deny_unknown_fields)]` to `SimulatorSpec` in crates/runtime/src/bin/strategy_simulation/spec.rs. Add a test that a misspelled key in a `simulator` entry and in a `simulators` entry is refused, as the tests for the other spec structures do. Print the effective latencies of each simulator in the run summary.
 
-**Verification.** No verifier examined this report.
+**Verification.** One verifier examined the weakness and confirmed all code facts, the locations, and the recommendation. The verifier changed the severity from low to info, because no attacker gets more than an explicit latency of 0 gives, and classified the defect as parser correctness and not as a weakness with an attack path.

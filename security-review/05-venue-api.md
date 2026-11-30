@@ -5,8 +5,8 @@ This file has the findings with the prefix `VEN` of the security review of commi
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
 | [VEN-01](#ven-01) | Medium | Verified | HelloTrade fills settled from the order history get a fee 10,000 times too large |
-| [VEN-02](#ven-02) | Medium | Verified | Lighter connection renewal drops messages, and a fill in the renewal window is not counted |
-| [VEN-03](#ven-03) | Medium | Verified | Resting orders outlive a stopped or disconnected Strategy process for up to 28 or 30 days |
+| [VEN-02](#ven-02) | Medium | Verified | Resting orders stay on Lighter and HelloTrade after a fatal stop when the closing cancel-all fails, for a maximum of 28 or 30 days |
+| [VEN-03](#ven-03) | Medium | Verified | The Lighter connection renewal drops messages, and a fill in the renewal window is not counted |
 | [VEN-04](#ven-04) | Medium | Verified | A Lighter fill against the liquidation order of another account stops the venue |
 | [VEN-05](#ven-05) | Low | Verified | After a lost Hyperliquid connection, resting orders stay on the book for more than 1 minute before a cancel attempt, and without limit when REST also fails |
 | [VEN-06](#ven-06) | Low | Verified | Hyperliquid fills that the adapter counted are not reported when a later entry of the same message is fatal |
@@ -15,141 +15,174 @@ This file has the findings with the prefix `VEN` of the security review of commi
 | [VEN-09](#ven-09) | Low | Verified | The Lighter position readers take a missing or unusual sign value as a long position |
 | [VEN-10](#ven-10) | Low | Verified | `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy |
 | [VEN-11](#ven-11) | Low | Verified | HelloTrade adapter ignores an Executed report for an order that it no longer tracks |
-| [VEN-12](#ven-12) | Low | Verified | Hyperliquid signed actions have no expiry, and signed orders on other venues stay valid longer than necessary |
+| [VEN-12](#ven-12) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
 | [VEN-13](#ven-13) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
 | [VEN-14](#ven-14) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
 | [VEN-15](#ven-15) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
 | [VEN-16](#ven-16) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
-| [VEN-17](#ven-17) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
-| [VEN-18](#ven-18) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
+| [VEN-17](#ven-17) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
+| [VEN-18](#ven-18) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
+| [VEN-19](#ven-19) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
 
 <a id="ven-01"></a>
 ### VEN-01 · Medium · HelloTrade fills settled from the order history get a fee 10,000 times too large
 
-- Severity: Medium. Status: Verified. Category: memory-numeric-safety.
-- Components: HelloTrade recovery settlement (crates/venues/src/hellotrade/orders/settle.rs)
-- Locations: `crates/venues/src/hellotrade/orders/settle.rs:107`, `crates/venues/src/hellotrade/orders/settle.rs:92`, `crates/venues/src/hellotrade/orders/settle.rs:94`, `crates/venues/src/hellotrade/orders.rs:675`, `crates/execution/src/fees.rs:25`, `crates/strategy/src/state.rs:269`
+- Severity: Medium. Status: Verified. Category: other.
+- Components: HelloTrade recovery settlement (crates/venues/src/hellotrade/orders/settle.rs); Strategy PnL and drawdown limits (crates/strategy/src/state.rs)
+- Locations: `crates/venues/src/hellotrade/orders/settle.rs:107`, `crates/venues/src/hellotrade/orders/settle.rs:92`, `crates/venues/src/hellotrade/orders/settle.rs:94`, `crates/venues/src/hellotrade/orders.rs:675`, `crates/execution/src/fees.rs:25`, `crates/strategy/src/state.rs:269`, `crates/strategy/src/state.rs:190`, `crates/venues/src/fees.rs:63`
 
-**Attacker.** An attacker on the network path who resets the trading websocket connection. A normal connection loss has the same effect.
+HelloTradeOrders::settle builds a missed fill in recovery and computes its fee as price times quantity times the fee value in basis points, with no division by 10,000. The normal fill path uses FeeBps::fee_quote, which divides by 10,000. With the default taker fee of 2 bps, the fee of a settled fill is 2 times its notional value, and the strategy subtracts this fee from its quote PnL. The false loss can trip the drawdown limits.
 
-**Preconditions.** The connection ends while an order is open, and the order fills before the reports return. The fee rate for that order is not zero. The default taker fee is 2 bps, so each order that is not post-only qualifies. A post-only order qualifies only when maker_fee_bps is not zero.
+**Attacker.** No attacker is necessary: a normal loss of the trading connection has the effect. An attacker on the network path who resets the connection can also cause it, but that attacker can already stop the venue, thus the defect adds no new capability.
+
+**Preconditions.** The trading connection ends while an order is open, and the order fills before the reports return. The fee value for that order is not zero. A default Quoter rests orders that are not post-only (post_only defaults to false, crates/config/src/actor_config.rs:210-211), and the HelloTrade capability entry does not require post-only, thus the default taker fee of 2 bps applies to its resting quotes. A post-only order is affected only when maker_fee_bps is not zero.
 
 **Attack path.**
 
 1. The trading connection ends. Session::recover starts (crates/venues/src/hellotrade/live/recovery.rs:164).
-2. Session::settle reads the order record and calls HelloTradeOrders::settle (recovery.rs:241-257).
-3. settle builds the missed fill with fee_quote = price \* quantity \* rate (crates/venues/src/hellotrade/orders/settle.rs:107). The rate is self.fees.maker or self.fees.taker, which are in bps (settle.rs:91-95).
-4. The normal path divides by 10,000: fees.fee_quote(liquidity, price \* quantity) (crates/venues/src/hellotrade/orders.rs:675; crates/execution/src/fees.rs:25).
-5. The strategy subtracts fee_quote from its quote PnL (crates/strategy/src/state.rs:269-272).
+2. Session::settle reads the order record and calls HelloTradeOrders::settle (recovery.rs:242-253).
+3. settle selects self.fees.maker or self.fees.taker, which are in basis points (crates/venues/src/hellotrade/orders/settle.rs:91-95).
+4. settle emits the missed fill with fee_quote = price \* quantity \* rate, with no division (settle.rs:107). The normal path divides by 10,000 (crates/venues/src/hellotrade/orders.rs:675, crates/execution/src/fees.rs:25).
+5. The strategy engine gives the Filled event to apply_fill, which subtracts fee_quote from the quote PnL (crates/strategy/src/state.rs:269-272).
+6. The drawdown check reads that PnL and can set the mode to Stopped or ReducePosition (state.rs:190-202).
 
-**Impact.** With the default taker fee, the fee of the settled fill is 2 times its notional value. The correct fee is 0.0002 times its notional value. The quote PnL shows a false loss, and the drawdown limits can reduce or stop the strategy. With a negative maker_fee_bps (a rebate), the PnL shows a false gain. That gain can hide a real loss from the drawdown limits. Post-trade records keep the wrong fee.
+**Impact.** With the default taker fee, the fee of the settled fill is 2 times its notional value. The correct fee is 0.0002 times its notional value. The quote PnL shows a false loss, and the drawdown limits can reduce or stop the strategy. With a negative maker_fee_bps (a rebate) on a post-only order, the PnL shows a false gain that raises the high-water mark and removes a drawdown that exists at that time. Later losses still count from the new high-water mark. Post-trade records keep the wrong fee. The position stays correct, because settle adds the missed quantity.
 
 **Evidence.**
 
-- `crates/venues/src/hellotrade/orders/settle.rs:91-95`: `` `let (liquidity, rate) = if order.post_only {` `(FillLiquidity::Passive, self.fees.maker)` `} else {` `(FillLiquidity::Unknown, self.fees.taker)` crates/venues/src/hellotrade/orders/settle.rs:107: `fee_quote: price * quantity * rate,` crates/venues/src/hellotrade/orders.rs:675 (normal path): `fee_quote: fees.fee_quote(liquidity, price * quantity),` crates/execution/src/fees.rs:25: `notional * bps / 10_000.0` crates/strategy/src/state.rs:269: `self.quote_pnl -= fill.price * fill.quantity + fill.fee_quote;` crates/venues/src/hellotrade/tests.rs:620 (the settlement test uses a post-only order and a zero maker fee, so it does not show the error): `&& *fee_quote == 0.0` ``
+- `crates/venues/src/hellotrade/orders/settle.rs:107`: `fee_quote: price * quantity * rate,` The settled fee uses the bps value as a fraction. No division by 10,000 occurs.
+- `crates/venues/src/hellotrade/orders/settle.rs:94`: `(FillLiquidity::Unknown, self.fees.taker)` The rate is the raw taker value in basis points for an order that is not post-only.
+- `crates/venues/src/hellotrade/orders.rs:675`: `fee_quote: fees.fee_quote(liquidity, price * quantity),` The normal fill path uses the FeeBps helper.
+- `crates/execution/src/fees.rs:25`: `notional * bps / 10_000.0` The helper divides by 10,000.
+- `crates/strategy/src/state.rs:269`: `self.quote_pnl -= fill.price * fill.quantity + fill.fee_quote;` The strategy subtracts the fee from the quote PnL that the drawdown limits read.
+- `crates/venues/src/hellotrade/tests.rs:620`: `&& *fee_quote == 0.0` The settlement test uses a post-only order with a zero maker fee, thus it does not show the error.
 
-**Existing mitigations.** The default maker fee is 0 bps (crates/venues/src/fees.rs:63). A post-only Quoter with default fees thus gets the correct value of zero. Config validation limits the fee magnitude.
+**Existing mitigations.** The default maker fee is 0 bps (crates/venues/src/fees.rs:63), thus a post-only Quoter with default fees gets the correct value of zero. Config validation limits the fee magnitude to below 100 bps (crates/config/src/validation.rs:1146-1155), but it does not correct the unit. The position accounting is not affected.
 
-**Recommendation.** Compute the fee in settle with self.fees.fee_quote(liquidity, price \* quantity). Add a settlement test with a non-zero maker fee and a settlement test with an order that is not post-only.
+**Recommendation.** In HelloTradeOrders::settle in crates/venues/src/hellotrade/orders/settle.rs, compute the fee with self.fees.fee_quote(liquidity, price \* quantity) and remove the rate variable. In crates/venues/src/hellotrade/tests.rs, add a settlement test with a maker fee that is not zero and a settlement test with an order that is not post-only.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: 1. Precondition: a default Quoter on HelloTrade rests orders that are not post-only (crates/config/src/validation.rs:451; crates/core/src/venue_capabilities.rs:180-185). The error thus applies to resting quotes with the default config, not only to IOC orders. A post-only Quoter with the default 0 bps maker fee gets the correct value. 2. Attacker: an attacker on the network path can already stop the venue, because a blocked reconnect is fatal. The bug adds no new capability for that attacker. The main case is a normal connection loss. The category is accounting integrity, not memory or numeric safety. 3. Rebate case: a negative maker_fee_bps gives a false gain that raises the high-water mark (crates/strategy/src/state.rs:185-188). It removes a drawdown that exists at that time. Later losses still count from the new high-water mark. 4. Add the location crates/strategy/src/state.rs:190 for the drawdown check that reads the wrong PnL.
+**Verification.** Two verifiers examined the weakness and confirmed the unit error, the path to the strategy PnL, and the medium severity. One verifier corrected the precondition (resting quotes of a default Quoter are affected, not only IOC orders), the attacker (the main case is a normal connection loss), the category (accounting integrity, not numeric safety), and the rebate case (the false gain raises the high-water mark).
 
 <a id="ven-02"></a>
-### VEN-02 · Medium · Lighter connection renewal drops messages, and a fill in the renewal window is not counted
-
-- Severity: Medium. Status: Verified. Category: other.
-- Components: Lighter order entry session (crates/venues/src/lighter/live.rs)
-- Locations: `crates/venues/src/lighter/live.rs:342`, `crates/venues/src/lighter/live.rs:485`, `crates/venues/src/lighter/live.rs:487`, `crates/venues/src/lighter/live.rs:550`, `crates/venues/src/lighter/orders/updates.rs:35`, `crates/venues/src/lighter/orders/updates.rs:234`, `crates/venues/src/lighter/live/recovery.rs:166`
-
-**Attacker.** No special position is necessary. A market participant who trades against a resting order of the strategy during the renewal window causes the effect. The effect also occurs by chance.
-
-**Preconditions.** The websocket connection is 6 hours old (CONNECTION_LIFETIME). An order of the strategy fills or ends while renew_connection opens the second connection. The window is the time of one TLS connect and one subscription handshake. The limit of the window is 15 seconds.
-
-**Attack path.**
-
-1. Session::trade calls renew_connection in the heartbeat branch when the connection is 6 hours old (crates/venues/src/lighter/live.rs:342-343).
-2. renew_connection awaits open_session (live.rs:485). The task does not read the old socket during this time.
-3. open_session reads frames from the new socket until the venue acknowledges account_orders and account_all_trades. It discards each frame, including update frames (live.rs:550-565).
-4. renew_connection puts the new socket in place and drops the old socket with its unread frames (live.rs:487-488).
-5. A fill in this window is in a dropped frame, in a discarded handshake frame, or only in the subscription snapshot. on_message applies only update trade messages (crates/venues/src/lighter/orders/updates.rs:35). Thus the snapshot does not help.
-6. The adapter does not change its position and does not emit Filled. If the order update arrives later, try_finish waits for trades that do not come (updates.rs:234-236). No error occurs.
-
-**Impact.** The position of the strategy and the position on the venue become different. No event shows the difference. The strategy applies its position limits and its skew to a wrong position. The order stays open in the adapter state. Only recovery compares the position with the account (crates/venues/src/lighter/live/recovery.rs:166-180). Thus the difference stays until the next recovery or restart. Transaction outcomes and order updates in the window are lost in the same way.
-
-**Evidence.**
-
-- `crates/venues/src/lighter/live.rs:27`: `` (the stated design): `//! messages on both meanwhile are applied once (trades by ID, updates` crates/venues/src/lighter/live.rs:485: `match open_session(&self.websocket_url, &self.rest, market, &token).await {` crates/venues/src/lighter/live.rs:487-488: `let old = std::mem::replace(&mut self.socket, socket);` then `drop(old);` crates/venues/src/lighter/live.rs:553 and 562 (the handshake reads a frame and uses only its type): `let message = next_json(&mut socket, VENUE).await?;` ... `pending.retain(|pending| *pending != channel);` crates/venues/src/lighter/orders/updates.rs:35: `if kind.starts_with("update/") {` crates/venues/src/lighter/orders/updates.rs:234-236: `if order.filled < ending.venue_filled {` `return Ok(());` ``
-
-**Existing mitigations.** A failed renewal starts recovery, which settles through REST and checks the position. A later recovery reads the trade history back to the oldest open order and can count the fill late. No control detects the loss during normal operation. The venue page lists the renewal as not checked live (docs/venues/order-entry/lighter.md:276-277).
-
-**Recommendation.** Keep the old connection open and read it together with the new connection for a short overlap. Apply the frames from the two connections. The trade IDs in seen_trades and the idempotent order updates remove the duplicates. Do not discard update frames in the handshake. Add a time limit for an order that waits for its trades, and start recovery when the limit passes.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: 1. The time limit of the window is not 15 seconds. connect has its own limit of 15 seconds (crates/venues/src/live_session.rs:25 and 205), and the subscription handshake has a second limit of 15 seconds (crates/venues/src/lighter/live.rs:65 and 551). The maximum is thus approximately 30 seconds. The usual window is one TLS connect and one subscription exchange. 2. A market participant cannot see the renewal time accurately. The renewal starts at the first 20-second heartbeat after 6 hours from the last open or recovery (live.rs:70, 77, 342). An attacker must trade against the quotes during the full interval, and the attacker gets no direct profit. The event occurs mostly by chance. 3. Add these effects: a fully filled order stays open in the adapter, a later cancel gets no answer (crates/venues/src/lighter/orders/updates.rs:87), and the strategy can stop its quotes on that side. A lost account_tx outcome leaves a placement without an answer. 4. Add the locations crates/venues/src/lighter/live.rs:27 and docs/venues/order-entry/lighter.md:150, because the documentation states an overlap that the code does not do. Correction from a verifier: 1. The limit of the window is 30 seconds, not 15 seconds. `connect` has CONNECT_TIMEOUT of 15 seconds (crates/venues/src/live_session.rs:25, 205) and the subscription handshake has HANDSHAKE_TIMEOUT of 15 seconds (crates/venues/src/lighter/live.rs:65, 551). 2. A market participant cannot see or select the renewal time (6 hours after the last open or recovery, live.rs:489 and recovery.rs:75). The effect thus occurs by chance for that attacker. An attacker on the network path can delay the new connection and make the window longer, up to the 30 second limit. 3. Add to the impact: after a full fill in the window, a later cancel of that order gets no answer (updates.rs:87), so the order stays open in the adapter and the cancel stays in state Sent. 4. Location crates/venues/src/lighter/live.rs:550 is the start of the handshake loop; the discarded read is at live.rs:553.
-
-<a id="ven-03"></a>
-### VEN-03 · Medium · Resting orders outlive a stopped or disconnected Strategy process for up to 28 or 30 days
+### VEN-02 · Medium · Resting orders stay on Lighter and HelloTrade after a fatal stop when the closing cancel-all fails, for a maximum of 28 or 30 days
 
 - Severity: Medium. Status: Verified. Category: risk-control-bypass.
-- Components: Lighter and HelloTrade fatal and shutdown paths
-- Locations: `crates/venues/src/lighter/orders.rs:56`, `crates/venues/src/lighter/orders.rs:588`, `crates/venues/src/lighter/live.rs:503`, `crates/venues/src/lighter/live.rs:516`, `crates/venues/src/lighter/tx.rs:110`, `crates/venues/src/hellotrade/orders.rs:38`, `crates/venues/src/hellotrade/live.rs:205`, `crates/venues/src/hellotrade/live.rs:218`
+- Components: Lighter order entry (crates/venues/src/lighter); HelloTrade order entry (crates/venues/src/hellotrade); Shared recovery limits (crates/venues/src/live_session.rs); Strategy systemd unit (Restart=no)
+- Locations: `crates/venues/src/lighter/live.rs:501`, `crates/venues/src/lighter/live.rs:296`, `crates/venues/src/hellotrade/live.rs:218`, `crates/venues/src/hellotrade/live.rs:205`, `crates/venues/src/lighter/orders.rs:56`, `crates/venues/src/hellotrade/orders.rs:38`, `crates/venues/src/live_session.rs:121`, `crates/venues/src/lighter/tx.rs:110`
 
-**Attacker.** An attacker who stops the network traffic between the prod host and the venue, on the network path or with a flood against the host. The attacker then trades as a market participant. A process kill, a power loss, or a venue rate limit gives the same condition without an attacker.
+The Lighter and HelloTrade adapters give each resting order a fixed lifetime of 28 days and 30 days, and no config field changes these values. When recovery cannot reconnect in 60 seconds, the session ends with a fatal, makes one closing cancel-all attempt, and then only prints a message to stderr. Strategy units use Restart=no, so no process cancels the orders until an operator acts. The orders stay on the book, and a market participant can fill them at prices that are no longer correct.
 
-**Preconditions.** The strategy has resting orders. The closing cancel-all does not reach the venue, or the venue refuses it. No operator cancels the orders by hand.
+**Attacker.** An attacker on the network path between the prod host and the venue, or an attacker who floods the host, who then trades as a market participant. A process kill, a power loss, or a venue outage gives the same condition without an attacker.
+
+**Preconditions.** The strategy has resting orders on Lighter or HelloTrade. The connection loss continues through the detection time (silence limit of 60 seconds on Lighter, 30 seconds on HelloTrade), the 60-second reconnect window, and the one closing attempt. Or the venue refuses the closing cancel-all. No operator cancels the orders by hand or starts the strategy again.
 
 **Attack path.**
 
-1. The attacker stops the traffic for more than 60 seconds.
-2. Recovery cannot reconnect in RecoveryLimits::reconnect (60 s), and the session ends with a fatal (crates/venues/src/live_session.rs:121).
-3. The fatal path makes one cancel-all attempt. On Lighter, cancel_everything reads the nonce and sends one transaction (crates/venues/src/lighter/live.rs:501-512). On HelloTrade, the code tries the socket and then one new session (crates/venues/src/hellotrade/live.rs:212-224).
-4. The attempt fails. The code prints 'check the account by hand' and does not try again (lighter/live.rs:515-517; hellotrade/live.rs:219-222). On a HelloTrade shutdown, the code discards the result without a message (hellotrade/live.rs:205).
-5. Strategy units use Restart=no (docs/operations/users-and-permissions.md:89), so no new process runs the startup cancel.
-6. The orders stay on the venue until they expire: 28 days on Lighter, 30 days on HelloTrade.
-7. The attacker trades against the stale orders when the market price moves through them.
+1. The attacker stops the traffic between the prod host and the venue.
+2. The adapter detects the loss by a failed send or ping, or by the silence limit (crates/venues/src/lighter/live.rs:73, crates/venues/src/hellotrade/live.rs:57).
+3. Recovery tries to open a session and send a cancel-all, with backoff, for the 60 seconds of RecoveryLimits::reconnect (crates/venues/src/live_session.rs:121). Each attempt fails.
+4. The reconnect error becomes a fatal: 'Lighter could not reconnect' (crates/venues/src/lighter/live/recovery.rs:93) or 'HelloTrade could not reconnect' (crates/venues/src/hellotrade/live/recovery.rs:222).
+5. The fatal branch makes one more cancel-all attempt. Lighter calls cancel_everything one time (crates/venues/src/lighter/live.rs:296). HelloTrade tries the socket if it is connected, then one new session (crates/venues/src/hellotrade/live.rs:212-218).
+6. The attempt fails. The code prints 'check the account by hand' to stderr and makes no more attempts (crates/venues/src/lighter/live.rs:516, crates/venues/src/hellotrade/live.rs:221).
+7. The strategy unit has Restart=no (docs/operations/users-and-permissions.md:89), so the startup cancel of a new run does not occur until an operator starts the strategy.
+8. The orders stay on the venue until an operator acts or until they expire: 28 days on Lighter (crates/venues/src/lighter/orders.rs:588), 30 days on HelloTrade (crates/venues/src/hellotrade/orders.rs:242).
+9. The attacker, or any market participant, fills the stale orders when the market price moves through them.
 
-**Impact.** The strategy has open risk that no process manages. A market participant can fill the stale orders at prices that are no longer correct. The size of the resting orders limits the loss, but the exposure can continue for weeks. A venue rate limit can cause the same failure, because the code does not retry a refused cancel-all.
+**Impact.** The account has open orders, and then a perp position, that no process manages. A market participant fills the stale quotes at prices that are no longer correct. The size of the resting orders bounds the direct loss, but the market risk of the position that results continues. The exposure continues until an operator cancels the orders or starts a new run, with an upper limit of 28 days (Lighter) or 30 days (HelloTrade). The repository documents no alert for a stopped strategy with orders on the book. Two related cases exist. On Lighter, a refused closing cancel-all (for example an HTTP 429, crates/venues/src/lighter/live/rest.rs:99) gets no retry (crates/venues/src/lighter/live.rs:508). On HelloTrade, a shutdown during recovery makes one attempt on the current socket and discards the result without a message (crates/venues/src/hellotrade/live.rs:205), so the operator gets no indication that orders remain. A rate limit does not cause the fatal. It only defeats the one closing attempt when a fatal occurs for a different reason.
 
 **Evidence.**
 
-- `crates/venues/src/lighter/orders.rs:55-56`: `` `/// How long a resting order lives: the official SDK's default, 28 days.` `const ORDER_LIFETIME_MS: i64 = 28 * 24 * 60 * 60 * 1_000;` crates/venues/src/lighter/live.rs:515-517: `eprintln!(` `"Lighter could not cancel resting orders ({error}); check the account by hand"` crates/venues/src/lighter/tx.rs:109-110 (the cancel-all is always immediate): `// TimeInForce: immediate; Time: none.` `Self::CancelAllOrders { .. } => vec![0, 0],` crates/venues/src/hellotrade/orders.rs:35-38: `The venue's minimums are 7 days for resting orders` ... `const RESTING_DEADLINE_SECS: u64 = 30 * 86_400;` crates/venues/src/hellotrade/live.rs:205: `let _ = self.cancel_all_on_socket().await;` crates/venues/src/hellotrade/live.rs:218-222: `if let Err(error) = self.cancel_all_on_new_session().await {` ... `check the account by hand"` crates/venues/src/live_session.rs:121: `reconnect: Duration::from_secs(60),` ``
+- `crates/venues/src/lighter/orders.rs:56`: `const ORDER_LIFETIME_MS: i64 = 28 * 24 * 60 * 60 * 1_000;` Each Lighter order that is not IOC gets this expiry at line 588. No config field changes it.
+- `crates/venues/src/hellotrade/orders.rs:38`: `const RESTING_DEADLINE_SECS: u64 = 30 * 86_400;` Each HelloTrade GTC limit order gets this deadline at line 242. The comment at lines 35-37 gives a venue minimum of 7 days.
+- `crates/venues/src/live_session.rs:121`: `reconnect: Duration::from_secs(60),` The reconnect window. After it, the adapters change the last error into a fatal.
+- `crates/venues/src/lighter/live.rs:516`: `"Lighter could not cancel resting orders ({error}); check the account by hand"` The only action after a failed closing cancel-all on Lighter. No retry and no telemetry follow.
+- `crates/venues/src/hellotrade/live.rs:205`: `let _ = self.cancel_all_on_socket().await;` The HelloTrade shutdown branch discards the result of its last cancel-all attempt without a message.
+- `docs/operations/users-and-permissions.md:89`: `Restart=no` The documented strategy unit does not restart, so the startup cancel runs only after an operator starts the strategy.
 
-**Existing mitigations.** Recovery sends a cancel-all on each successful reconnect. The next startup cancels the resting orders and refuses to start when orders remain (crates/venues/src/resting_at_startup.rs:67-100). The fatal error goes to the strategy and to stderr.
+**Existing mitigations.** Recovery sends a cancel-all on each reconnect attempt in the 60-second window (crates/venues/src/lighter/live/recovery.rs:99-113, crates/venues/src/hellotrade/live/recovery.rs:228-233). The next startup cancels resting orders and refuses to start when orders remain (crates/venues/src/resting_at_startup.rs:67-100). The fatal error goes to the strategy and to stderr. docs/operations/live-strategies.md:294-295 tells operators that a run can leave orders on the book. The size of the resting orders bounds the direct loss.
 
-**Recommendation.** Retry the closing cancel-all with backoff for a limited time, and report a failed cancel in telemetry. Set the order lifetime to the shortest value that the venue and the strategy permit. Use a venue dead man's switch where one is available. The Lighter CancelAllOrders transaction has TimeInForce and Time fields, which the adapter always sets to 0. Describe the exposure and the manual cancel procedure in the two venue pages.
+**Recommendation.** In cancel_everything (crates/venues/src/lighter/live.rs:501) and in the HelloTrade fatal and shutdown branches (crates/venues/src/hellotrade/live.rs:204-224), retry the closing cancel-all with backoff for a limited time, for example with retry_until from crates/venues/src/live_session.rs. Make the HelloTrade shutdown branch try cancel_all_on_new_session and print the failure. Publish a failed closing cancel as a telemetry state that the Live Viewer shows, not only as a stderr line. Use a venue dead man's switch or scheduled cancel where the venue has one: the Lighter CancelAllOrders transaction has TimeInForce and Time fields that crates/venues/src/lighter/tx.rs:110 always sets to 0, but the repository does not show that Lighter accepts a scheduled value, so confirm this with the venue documentation first. Decrease ORDER_LIFETIME_MS and RESTING_DEADLINE_SECS to the shortest values that the venue and the strategy permit; the HelloTrade minimum is 7 days, so this change alone gives a small benefit there. The one-attempt closing cancel is a pattern in the venue adapters, so apply the retry in the shared design. In docs/venues/order-entry/lighter.md and docs/venues/order-entry/hellotrade.md, state the order lifetime, the fact that the closing cancel can fail, and the manual cancel procedure. Correct the 'No reconnect' statement at docs/venues/order-entry/hellotrade.md:135, because the code recovers a lost connection.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: 1. Impact duration: 28 or 30 days is the upper limit. The real exposure lasts until an operator sees the stopped strategy and cancels by hand or starts a new run. The repository documents no alert for this state, so the time is not bounded by a control, but weeks needs an operator who does not look. 2. Rate limit statement: a venue rate limit does not cause the fatal. It is a second fault. On Lighter, a refused closing cancel-all (`SendReply::Refused`, crates/venues/src/lighter/live.rs:508) gets no retry. On HelloTrade, an error reply makes the socket attempt fail, and then the code makes one attempt on a new session. 3. HelloTrade shutdown (crates/venues/src/hellotrade/live.rs:205): this call is a second attempt. The graceful shutdown already sends one `cancelAll`. The silent discard applies only when orders are still open after the shutdown grace. 4. Recommendation limit: the comment at crates/venues/src/hellotrade/orders.rs:35-37 says the venue minimum deadline for resting orders is 7 days. A shorter lifetime thus reduces the HelloTrade exposure from 30 days to 7 days at best. A retry of the closing cancel and a dead man's switch give more value. The repository does not show the Lighter minimum order expiry, and it does not show that Lighter accepts a scheduled CancelAllOrders. The tx.rs comment only shows that the two fields exist. 5. Scope: the one-attempt closing cancel is a general pattern in the venue adapters, and docs/venues/order-entry/README.md:41 shows that a direct KURU2 strategy leaves orders resting until the next start. The finding is correct for Lighter and HelloTrade, but the fix applies to the shared design. 6. Documentation drift: docs/venues/order-entry/hellotrade.md:135 says `No reconnect`, but crates/venues/src/hellotrade/live.rs:194-198 and crates/venues/src/hellotrade/live/recovery.rs:183 do a reconnect with the 60 s limit. The attack path in the finding agrees with the code, not with this page. 7. Location: the HelloTrade message text `check the account by hand` is at crates/venues/src/hellotrade/live.rs:221. Line 218 is the `if let Err(error) = self.cancel_all_on_new_session().await` line. The other locations are correct. Correction from a verifier: 1. Attack path step 3: the closing cancel-all is not the only attempt. In the 60-second reconnect window, each retry opens a session and sends a cancel-all (crates/venues/src/lighter/live/recovery.rs:99-113; crates/venues/src/hellotrade/live/recovery.rs:228-233). The closing attempt is one more attempt after that window. The weakness is that no attempt occurs after the fatal. 2. Attack path step 1: the traffic stop must be longer than 60 seconds. The adapter first must detect the loss: a failed send or ping, or the silence limit of 60 seconds on Lighter (crates/venues/src/lighter/live.rs:73) and 30 seconds on HelloTrade (crates/venues/src/hellotrade/live.rs:57). The 60-second reconnect window starts after detection. 3. Impact: 28 days and 30 days are the upper limits. The exposure ends when an operator cancels the orders or starts the strategy again. State the time as 'until an operator acts, with a maximum of 28 or 30 days'. 4. Add one case for HelloTrade: a shutdown that occurs during recovery returns `SessionEnd::Shutdown` (crates/venues/src/hellotrade/live/recovery.rs:193). The shutdown branch then makes one attempt on the current socket, discards the result, and does not try a new session (crates/venues/src/hellotrade/live.rs:204-206). An operator who stops the strategy during an outage gets no message that orders remain. 5. The rate-limit statement needs a qualification: a rate limit does not cause the fatal. It causes the closing cancel-all to fail when a fatal occurs for a different reason. 6. Add to the recommendation: docs/venues/order-entry/hellotrade.md:136 says `No reconnect`, but the code recovers a lost connection (crates/venues/src/hellotrade/live.rs:196-200). Correct this page when you add the exposure and the manual cancel procedure.
+**Verification.** Two verifiers examined the weakness and both confirmed it with changes at severity medium. They corrected these points: the closing cancel-all is one more attempt after the retries in the 60-second reconnect window, 28 and 30 days are upper limits and the exposure ends when an operator acts, a rate limit defeats the closing attempt but does not cause the fatal, and a shorter HelloTrade lifetime cannot go below 7 days. The writer of this entry read each cited line again and found the quotes exact.
+
+<a id="ven-03"></a>
+### VEN-03 · Medium · The Lighter connection renewal drops messages, and a fill in the renewal window is not counted
+
+- Severity: Medium. Status: Verified. Category: other.
+- Components: Lighter order entry session (crates/venues/src/lighter/live.rs); Lighter order state (crates/venues/src/lighter/orders/updates.rs)
+- Locations: `crates/venues/src/lighter/live.rs:485`, `crates/venues/src/lighter/live.rs:487`, `crates/venues/src/lighter/live.rs:553`, `crates/venues/src/lighter/live.rs:342`, `crates/venues/src/lighter/orders/updates.rs:35`, `crates/venues/src/lighter/orders/updates.rs:234`, `crates/venues/src/lighter/orders/updates.rs:87`, `docs/venues/order-entry/lighter.md:150`
+
+The Lighter session replaces its websocket connection every 6 hours. During the replacement, the session does not read the old connection, discards the frames of the subscription handshake on the new connection, and then drops the old connection with its unread frames. A fill, an order update, or a transaction outcome in this window is lost, and no recovery runs after a successful renewal. The position of the adapter then differs from the position on the venue, and no event shows the difference.
+
+**Attacker.** No attacker position is necessary. The effect occurs by chance when an order of the strategy fills or ends in the renewal window. A market participant cannot see or select the renewal time. An attacker on the network path can delay the new connection and make the window longer, up to the two 15-second limits.
+
+**Preconditions.** The connection is 6 hours old (CONNECTION_LIFETIME), counted from the last open or recovery. An order of the strategy fills or ends while renew_connection opens the second connection. The usual window is one TLS connect and one subscription exchange. The maximum window is approximately 30 seconds: 15 seconds for the connect (crates/venues/src/live_session.rs:25) and 15 seconds for the subscription handshake (crates/venues/src/lighter/live.rs:65).
+
+**Attack path.**
+
+1. The heartbeat branch of Session::trade calls renew_connection when the connection is 6 hours old (crates/venues/src/lighter/live.rs:342-343).
+2. renew_connection awaits open_session (live.rs:485). The select loop does not run during this await, thus no code reads the old socket.
+3. open_session reads frames from the new socket until the account_orders and account_all_trades channels answer. It uses only the type of each frame and discards the content, also for an update frame (live.rs:553-562).
+4. renew_connection puts the new socket in place and drops the old socket with its unread frames (live.rs:487-488).
+5. A fill in the window is in a dropped frame, in a discarded handshake frame, or only in the subscription snapshot. on_message applies trades only from update frames (crates/venues/src/lighter/orders/updates.rs:35), thus the snapshot does not count the fill.
+6. apply_trade is the only code that changes the position and emits Filled. It does not run for the lost trade. If the order update arrives later, try_finish waits for trades that do not come (updates.rs:234-236). No error occurs and no time limit ends the wait.
+
+**Impact.** The position of the adapter and the position on the venue become different, and no event shows the difference. The strategy applies its position limits and its skew to a wrong position. A fully filled order stays open in the adapter. A later cancel of that order gets no answer, because the code ignores the order-gone error for a cancel (crates/venues/src/lighter/orders/updates.rs:87). A lost account_tx outcome leaves a placement without an answer. The difference stays until the next recovery or restart, because only recovery compares the position with the account (crates/venues/src/lighter/live/recovery.rs:166-180). No funds move to an attacker.
+
+**Evidence.**
+
+- `crates/venues/src/lighter/live.rs:27`: `//! messages on both meanwhile are applied once (trades by ID, updates` The module text states an overlap of the two connections. The code does not read the two connections together.
+- `crates/venues/src/lighter/live.rs:485`: `match open_session(&self.websocket_url, &self.rest, market, &token).await {` The renewal awaits the new session. The old socket is not read during this time.
+- `crates/venues/src/lighter/live.rs:487`: `let old = std::mem::replace(&mut self.socket, socket);` The new socket replaces the old socket. The next line drops the old socket with its unread frames.
+- `crates/venues/src/lighter/live.rs:562`: `pending.retain(|pending| *pending != channel);` The handshake uses only the channel name of each frame. It applies no frame to the order state.
+- `crates/venues/src/lighter/orders/updates.rs:35`: `if kind.starts_with("update/") {` Trades from the subscription snapshot are not applied.
+- `crates/venues/src/lighter/orders/updates.rs:234`: `if order.filled < ending.venue_filled {` An order that ends with fewer counted trades than the venue amount waits with no event and no time limit.
+
+**Existing mitigations.** A failed renewal starts recovery, which settles the open orders through REST and checks the position against the account. A later recovery reads the trade history and can count the fill late. No control detects the loss during normal operation. The venue page lists the 6-hourly connection renewal as not checked live (docs/venues/order-entry/lighter.md:276-277).
+
+**Recommendation.** In renew_connection in crates/venues/src/lighter/live.rs, keep the old socket open and read it together with the new socket for a short overlap. Apply the frames from the two connections through on_message: seen_trades removes duplicate trades, and the order updates are idempotent. In open_session, return the update frames of the handshake to the caller and do not discard them. As a simpler alternative, run Session::settle after each renewal, to read the trade history and compare the position with the account. Add a time limit for an order that waits in try_finish for its trades, and start recovery when the limit passes. Correct the module text at live.rs:25-28 and docs/venues/order-entry/lighter.md:150-152 if the design stays without an overlap.
+
+**Verification.** Two verifiers examined the weakness and confirmed the code path and the medium severity. They corrected the window limit from 15 seconds to approximately 30 seconds, stated that a market participant cannot select the renewal time, and added the cancel that gets no answer and the documentation that states an overlap.
 
 <a id="ven-04"></a>
 ### VEN-04 · Medium · A Lighter fill against the liquidation order of another account stops the venue
 
 - Severity: Medium. Status: Verified. Category: denial-of-service.
-- Components: Lighter fill attribution (crates/venues/src/lighter/orders/updates.rs)
-- Locations: `crates/venues/src/lighter/orders/updates.rs:299`, `crates/venues/src/lighter/orders/updates.rs:42`, `crates/venues/src/lighter/live.rs:411`, `crates/venues/src/lighter/live.rs:292`, `crates/venues/src/lighter/orders.rs:29`
+- Components: Lighter fill attribution (crates/venues/src/lighter/orders/updates.rs); Lighter order entry session (crates/venues/src/lighter/live.rs)
+- Locations: `crates/venues/src/lighter/orders/updates.rs:300`, `crates/venues/src/lighter/orders/updates.rs:42`, `crates/venues/src/lighter/live.rs:414`, `crates/venues/src/lighter/live.rs:292`, `crates/venues/src/lighter/orders/settle.rs:91`, `crates/venues/src/lighter/orders.rs:30`, `crates/venues/src/lighter/order_entry_tests.rs:869`, `docs/venues/order-entry/lighter.md:272`
 
-**Attacker.** A market participant. The attacker controls a second Lighter account, or waits for the liquidation of any account.
+apply_trade returns a fatal error for each trade record that names the account and has a type that is not trade. The check runs before the read of the client order index and does not look at the maker or taker role. If Lighter reports a maker fill of a resting order against the liquidation order of another account with the type liquidation, the venue stops and the strategy stays stopped until an operator starts it again. The repository does not confirm this venue payload live.
 
-**Preconditions.** The strategy has a resting order on the market. Lighter reports the fill of that order against a liquidation order with type liquidation on account_all_trades. The repository does not confirm this payload live. The market data code shows that Lighter liquidation trades take liquidity from the book.
+**Attacker.** A market participant who controls a second Lighter account and lets it reach liquidation. The liquidation of any account by normal market movement has the same effect with no attacker.
+
+**Preconditions.** The strategy has a resting order at or near the best price, because a liquidation order fills the best-priced resting orders and the attacker cannot select the maker. Lighter sends the maker a record on account_all_trades with a type that is not trade. This payload is not proven in the repository: the venue page lists the account_all_trades payloads as not checked live (docs/venues/order-entry/lighter.md:272-273). The market data code supports it, because the recorder reads liquidation trades from the same trade message as normal trades (crates/market_data/src/lighter.rs:379).
 
 **Attack path.**
 
 1. The Quoter rests an order at or near the best price.
-2. The attacker opens a small position with high leverage on a second account and lets it reach liquidation.
-3. Lighter matches the liquidation order with the resting order. The trade record names the strategy account as bid or ask and has type liquidation.
+2. The attacker opens a small position with high leverage on a second account and lets it reach liquidation. A liquidation of another account by market movement has the same effect.
+3. Lighter matches the liquidation order with the resting order. The trade record names the strategy account as bid or ask and has the type liquidation.
 4. on_message passes the record to apply_trade (crates/venues/src/lighter/orders/updates.rs:37-43).
-5. apply_trade returns a fatal error for each type that is not trade. It does this before it reads the client order index (updates.rs:299-302).
-6. on_frame makes the error a SessionEnd::Fatal (crates/venues/src/lighter/live.rs:411-417). Session::run reports the fatal, sends one cancel-all, and refuses each later request (live.rs:292-301).
+5. apply_trade returns a fatal error for each type that is not trade, before it reads the client order index (updates.rs:299-302).
+6. on_frame makes the error a SessionEnd::Fatal (crates/venues/src/lighter/live.rs:411-417). Session::run stops the venue, sends one cancel-all, and refuses each later request (live.rs:292-301).
+7. Recovery does not avoid the stop, because apply_trades applies the trade history through the same apply_trade (crates/venues/src/lighter/orders/settle.rs:91).
 
-**Impact.** The strategy stops until an operator starts it again, because strategy units use Restart=no (docs/operations/users-and-permissions.md:89). The adapter does not count the fill and emits no Filled event for it. Filled events of earlier trades in the same message are also lost, because on_message returns the error. A competitor can repeat the action at the cost of one small liquidation. Liquidation cascades stop the strategy in the periods of highest volatility.
+**Impact.** The strategy stops and its position has no management until an operator starts it again, because the documented strategy unit uses Restart=no (docs/operations/users-and-permissions.md:89). A competitor can repeat the action at the cost of one small liquidation. Liquidation cascades stop the strategy in the periods of highest volatility. The Filled events of earlier trades in the same message are lost for the post-trade records of that run, while the adapter keeps their position changes. The next start reads the position from the account, thus the position error does not continue.
 
 **Evidence.**
 
-- `crates/venues/src/lighter/orders/updates.rs:299-301`: `` `let kind = trade["type"].as_str().unwrap_or("trade");` `if kind != "trade" {` `return Err(fatal(format!("Lighter {kind} of the account: {trade}")));` crates/venues/src/lighter/orders.rs:29-31 (the code reads each other type as an event of this account): `A trade for an index this run did not issue is fatal, and so is one liquidating or deleveraging the account.` docs/venues/market-data/lighter.md:12-14: `Trades lead the book ... Liquidations arrive in the same trade message` crates/market_data/src/lighter.rs:379: `for trade in message.trades.into_iter().chain(message.liquidation_trades) {` crates/market_data/src/replay/level_archive_tests.rs:128-137: a Lighter trade with tradeType liquidation is a book trade (`assert!(book_trade)`). crates/venues/src/lighter/order_entry_tests.rs:868-873: a liquidation record for an open order of this run is fatal. docs/venues/order-entry/lighter.md:272-273: the account_all_trades payloads are not checked live. ``
+- `crates/venues/src/lighter/orders/updates.rs:300`: `if kind != "trade" {` The check runs for each record that names the account, before the read of the client order index and with no maker or taker test.
+- `crates/venues/src/lighter/orders/updates.rs:301`: `return Err(fatal(format!("Lighter {kind} of the account: {trade}")));` The record causes a fatal error.
+- `crates/venues/src/lighter/orders/updates.rs:42`: `self.apply_trade(trade, &mut events)?;` on_message returns the error, thus the events of earlier trades in the same message are lost.
+- `crates/venues/src/lighter/orders.rs:30`: `//! this run did not issue is fatal, and so is one liquidating or` The module text shows the assumption that each such record liquidates or deleverages this account.
+- `crates/venues/src/lighter/order_entry_tests.rs:869`: `liquidation["type"] = json!("liquidation");` The test builds a maker record for an open order of this run, sets the type liquidation, and expects the error.
+- `crates/market_data/src/lighter.rs:379`: `for trade in message.trades.into_iter().chain(message.liquidation_trades) {` The recorder reads liquidation trades together with normal trades, which supports that a liquidation order takes resting liquidity.
 
-**Existing mitigations.** The stop is fail-safe: the venue sends a cancel-all for the market. A restart reads the position from the account.
+**Existing mitigations.** The stop is fail-safe: the session sends one cancel-all for the market, and a restart reads the position from the account. The attacker cannot select the maker of the liquidation trade.
 
-**Recommendation.** Treat a record with a type that is not trade as a liquidation of this account only when the account is the taker of the record, or when the record names no open client order index of this run. Count a maker fill of a tracked order as a normal fill. Confirm the account_all_trades payload for a liquidation trade on the venue before the release.
+**Recommendation.** In apply_trade in crates/venues/src/lighter/orders/updates.rs, move the type check after the read of the client order index and the is_maker_ask field. Treat a record with a type that is not trade as fatal only when the account is the taker of the record, or when the record names no open client order index of this run. Count a maker fill of a tracked order as a normal fill. Change the test at crates/venues/src/lighter/order_entry_tests.rs:868-873 to cover the two cases. Confirm the account_all_trades payload for a maker fill against a liquidation order on the venue before the release, and record the result in docs/venues/order-entry/lighter.md.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: No change to the severity. Two notes on the attack path. 1. The attacker cannot select the maker. The liquidation order fills the best-priced resting orders, so the attack works only when the Quoter rests at or near the best price. Normal liquidations of other accounts cause the same stop with no attacker. 2. The statement that the adapter does not count the fill has a limited effect: the strategy stops, and the next start reads the position from the account. The lost Filled events affect only the post-trade records of that run. Correction from a verifier: 1. State the dependency as a precondition that is not proven in the repository: the finding is real only if Lighter sends the maker a trade record with a type that is not trade. The code and its test make this record fatal, so the weakness is in the code if the venue sends it. Confidence is medium for this reason. 2. The same fatal occurs in recovery, because Session::settle applies the trade history through the same apply_trade (crates/venues/src/lighter/live/recovery.rs:144-147). 3. The attacker must make the liquidation order match the resting order of the strategy. This is practical only when that order is at the best price. A liquidation of any account by normal market movement has the same effect. 4. The quote for crates/venues/src/lighter/orders.rs covers lines 29-31. 5. The adapter position does not include the liquidation fill, but the adapter keeps the position changes of earlier trades in the same message while their Filled events are lost (updates.rs:346 runs before the error returns). The bot stops, and a restart reads the position from the account.
+**Verification.** Two verifiers examined the weakness and confirmed the code path and the medium severity. They corrected the entry on three points: the venue payload is a precondition that the repository does not prove, the same fatal error occurs in recovery, and the lost Filled events affect only the post-trade records of that run. The confidence is medium because the payload is not checked live.
 
 <a id="ven-05"></a>
 ### VEN-05 · Low · After a lost Hyperliquid connection, resting orders stay on the book for more than 1 minute before a cancel attempt, and without limit when REST also fails
@@ -292,21 +325,24 @@ The function on_report drops, with no event, an Executed report for a trader ord
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low. The verifier corrected the impact: a repeated matchId and an overfill affect only the adapter counters, because the order manager stops both. The verifier also added that the recovery cancel-all makes the lost-order path narrow, and that no periodic position check exists.
 
 <a id="ven-12"></a>
-### VEN-12 · Low · Hyperliquid signed actions have no expiry, and signed orders on other venues stay valid longer than necessary
+### VEN-12 · Low · Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management
 
 - Severity: Low. Status: Verified. Category: cryptography-signing.
-- Components: Hyperliquid signing (signing.rs) and recovery after a reconnect (live/recovery.rs, orders/settle.rs, orders.rs)
-- Locations: `crates/venues/src/hyperliquid/signing.rs:78`, `crates/venues/src/hyperliquid/signing.rs:120`, `crates/venues/src/hyperliquid/live/recovery.rs:147`, `crates/venues/src/hyperliquid/orders/settle.rs:127`, `crates/venues/src/hyperliquid/orders.rs:654`, `crates/venues/src/hyperliquid/orders.rs:795`, `crates/venues/src/hellotrade/orders.rs:38`, `crates/venues/src/hellotrade/orders.rs:272`
+- Components: Hyperliquid signing (crates/venues/src/hyperliquid/signing.rs); Hyperliquid recovery after a reconnect (crates/venues/src/hyperliquid/live/recovery.rs, crates/venues/src/hyperliquid/orders/settle.rs); Hyperliquid order state (crates/venues/src/hyperliquid/orders.rs)
+- Locations: `crates/venues/src/hyperliquid/signing.rs:120`, `crates/venues/src/hyperliquid/signing.rs:78`, `crates/venues/src/hyperliquid/orders.rs:484`, `crates/venues/src/hyperliquid/orders.rs:511`, `crates/venues/src/hyperliquid/live/recovery.rs:147`, `crates/venues/src/hyperliquid/orders/settle.rs:127`, `crates/venues/src/hyperliquid/orders.rs:654`, `crates/venues/src/hyperliquid/orders.rs:795`
 
-**Impact.** One or more orders rest at old prices without management. A participant can fill them when the price moves against the account. An IOC order that lands late trades immediately at its limit. The loss is limited by the size of the held orders. The strategy stops after the fill.
+`HyperliquidSigner::sign` signs each websocket post and each REST action with no `expiresAfter` value, so only the nonce window of the venue limits how late an action can land. After a lost connection, recovery polls `orderStatus` for 30 s, and `HyperliquidOrders::lose` then removes an unacknowledged placement and reports `Rejected(NotSent)`. If the venue gets that placement later, the order rests at an old price, `on_order_update` ignores its cloid, and no cancel goes out until a fill of the unknown order causes a fatal error.
+
+**Impact.** One or more orders that the strategy signed rest at old prices without management, and a participant can fill them when the price moves against the account. An IOC order that lands late trades immediately at its limit. The loss is limited to the size of the held orders, and the venue adapter stops after the first fill.
 
 **Evidence.**
 
-- `crates/venues/src/hyperliquid/signing.rs:78`: `` `("expiresAfter", Wire::Nil),` crates/venues/src/hyperliquid/signing.rs:120: `let signature = self.sign_with_nonce(&action, nonce, None)?;` crates/venues/src/hyperliquid/signing.rs:14-15: `exchange keeps each signer's 100 highest and refuses one it has seen or one at or below the smallest of them`. crates/venues/src/hyperliquid/live/recovery.rs:18-20: `One sent but never acknowledged may or may not have arrived; if orderStatus never knows its cloid, it is rejected`. crates/venues/src/hyperliquid/live/recovery.rs:147: `match self.orders.lose(cloid, now_timestamp_ns()) {` crates/venues/src/hyperliquid/orders/settle.rs:127: `reason: RejectReason::NotSent("Hyperliquid never received the order".to_owned()),` crates/venues/src/hyperliquid/orders.rs:654-657: `if !self.orders.contains_key(&cloid) { // Another run's order, or one of ours that has ended. return Ok(()); }` crates/venues/src/hyperliquid/orders.rs:795-797: `return Err(fatal(format!("Hyperliquid filled an order this strategy did not place: {fill}")));` ``
+- `crates/venues/src/hyperliquid/signing.rs:120`: `let signature = self.sign_with_nonce(&action, nonce, None)?;` `sign` is the only production caller of `sign_with_nonce`, and it passes no expiry. The payload at signing.rs:78 sends `expiresAfter` as nil.
+- `crates/venues/src/hyperliquid/orders/settle.rs:127`: `reason: RejectReason::NotSent("Hyperliquid never received the order".to_owned()),` `lose` removes the order at the settle deadline and reports it as not sent. No list of these cloids stays in the order state.
 
-**Recommendation.** Set `expiresAfter` on order and modify actions to a few seconds after the signing time. `action_hash` already supports the field (signing.rs:158). Keep the cloids that `lose` writes off. When an order update or an `orderStatus` reply shows one of them as open, cancel it and stop. Read `orderStatus` for these cloids again some time after recovery.
+**Recommendation.** In `HyperliquidSigner::sign` (crates/venues/src/hyperliquid/signing.rs:118), pass an expiry of a few seconds after the signing time to `sign_with_nonce` for order and modify actions, and send the same value in `SignedAction::payload` as `expiresAfter`. `action_hash` already supports the field. In `HyperliquidOrders::lose`, keep the cloids that recovery writes off. When `on_order_update` or a later `orderStatus` reply shows one of them as open, cancel it and stop the venue. Poll `orderStatus` for these cloids again some time after recovery.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: 1. Step 7 is not always immediate. If a different placement has no venue order ID at that time, `apply_fill` parks the fill (crates/venues/src/hyperliquid/orders.rs:791-793). `check_parked_fills` then returns the fatal error on a later message (orders.rs:545, orders.rs:856-861). The result is the same. 2. The 60 s close, the nonce window of 100, and the acceptance of a late action are venue behaviors. The repository states them only in comments (live.rs:57, signing.rs:12-14). The code cannot prove them. 3. The attack path must add one step: the attacker must also drop the packets from the venue to the strategy on the old connection. If not, the host of the strategy answers them with a reset and the venue closes the old connection before the release. 4. Add crates/venues/src/hyperliquid/orders.rs:511 to the locations. REST actions also have no expiry.
+**Verification.** Two verifiers examined the weakness and confirmed each quote and location, one at severity low and one at severity info for the general statement. One verifier added three corrections: the attacker must also drop the packets from the venue to the strategy on the old connection, the fatal error after the fill can come one message later when `apply_fill` parks the fill (crates/venues/src/hyperliquid/orders.rs:791), and REST actions at orders.rs:511 also have no expiry. The venue behaviors (late acceptance, 60 s close, nonce window) are not provable from the code.
 
 <a id="ven-13"></a>
 ### VEN-13 · Low · Hyperliquid startup does not confirm that the signing key trades the configured account
@@ -389,7 +425,27 @@ The worker sends order events to the main thread on a channel with no limit, and
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low. The verifier corrected the example: a repeated fill makes events only on HelloTrade, not on Hyperliquid or Lighter, and the on-chain adapters were not examined in full. The claim that events can arrive faster than the main thread applies them is plausible but not shown.
 
 <a id="ven-17"></a>
-### VEN-17 · Info · The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade
+### VEN-17 · Info · HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs
+
+- Severity: Info. Status: Verified. Category: cryptography-signing.
+- Components: HelloTrade order signing (crates/venues/src/hellotrade/orders.rs); Lighter transaction signing (crates/venues/src/lighter/orders.rs)
+- Locations: `crates/venues/src/hellotrade/orders.rs:38`, `crates/venues/src/hellotrade/orders.rs:272`, `crates/venues/src/hellotrade/orders.rs:39`, `crates/venues/src/lighter/orders.rs:54`, `crates/venues/src/lighter/orders.rs:542`, `crates/venues/src/lighter/orders.rs:514`
+
+A HelloTrade resting order signs a deadline of 30 days, although the code comment gives 7 days as the venue minimum, and IOC orders and cancels sign 2 hours against a minimum of 1 hour. A Lighter transaction signs an expiry of 10 minutes less one second, which is the default of the official SDK. A party that holds or delays a signed order can cause its execution at a stale price while the signature is valid and the nonce is not used, but no direct attack follows from the code.
+
+**Impact.** A stale order can execute against the strategy. The limit is the order size and the price move. The result depends on venue rules for cancelled and refused orders.
+
+**Evidence.**
+
+- `crates/venues/src/hellotrade/orders.rs:38`: `const RESTING_DEADLINE_SECS: u64 = 30 * 86_400;` The comment at lines 35 to 37 gives venue minimums of 7 days for resting orders and 1 hour for immediate orders, cancels, and leverage updates. Line 272 signs `now / 1_000_000_000 + deadline_secs`.
+- `crates/venues/src/lighter/orders.rs:54`: `const TX_LIFETIME_MS: i64 = 10 * 60 * 1_000 - 1_000;` Lines 514 and 542 sign `now_ms + TX_LIFETIME_MS` as the transaction expiry.
+
+**Recommendation.** In crates/venues/src/hellotrade/orders.rs, set `RESTING_DEADLINE_SECS` to the venue minimum of 7 days, and set `IMMEDIATE_DEADLINE_SECS` and `CANCEL_DEADLINE_SECS` to the venue minimum of 1 hour. In crates/venues/src/lighter/orders.rs, decrease `TX_LIFETIME_MS` to the shortest value that the sequencer accepts for order transactions.
+
+**Verification.** One verifier examined these deadlines and confirmed each constant and each signing line at severity info. The verifier found no direct attack and noted that the HelloTrade 30-day value is the life of the resting order, so the transit window that matters here is the Lighter 10 minutes.
+
+<a id="ven-18"></a>
+### VEN-18 · Info · The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: docs/venues/order-entry/hellotrade.md; HelloTrade order entry adapter (crates/venues/src/hellotrade)
@@ -408,8 +464,8 @@ The HelloTrade page says that a lost or silent connection is fatal and that ther
 
 **Verification.** One verifier examined the weakness and confirmed the two differences between the page and the code at severity info. The verifier did not confirm that code 4035 stops the strategy sooner than code 4029, so this entry does not make that claim.
 
-<a id="ven-18"></a>
-### VEN-18 · Info · The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status
+<a id="ven-19"></a>
+### VEN-19 · Info · The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status
 
 - Severity: Info. Status: Verified. Category: trust-in-external-data.
 - Components: Hyperliquid order entry: startup metadata (Rest::listing); Hyperliquid order entry: fill handling (apply_fill); Hyperliquid order entry: reply handling (on_post)

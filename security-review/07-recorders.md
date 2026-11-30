@@ -4,179 +4,132 @@ This file has the findings with the prefix `REC` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [REC-01](#rec-01) | High | Verified | On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid with no independent check |
-| [REC-02](#rec-02) | High | Not verified | A Crystal fill that comes before its placement log leaves a phantom order in the published book |
-| [REC-03](#rec-03) | High | Not verified | The Databento live session uses TCP with no encryption and no gateway authentication |
-| [REC-04](#rec-04) | Medium | Verified | A dust swap makes the UNIV3 and UNIV4 recorder publish a trade at a price that the attacker selects |
-| [REC-05](#rec-05) | Medium | Verified | Binance and Bybit minute book images stamp a frozen book with the current time and release the stale-feed hold |
-| [REC-06](#rec-06) | Medium | Verified | The feed age check for off-chain venues uses only the recorder receive time, so a delayed venue stream stays valid |
+| [REC-01](#rec-01) | High | Verified | On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data |
+| [REC-02](#rec-02) | Medium | Verified | A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check |
+| [REC-03](#rec-03) | Medium | Verified | Binance and Bybit minute book images stamp a frozen book with the current time and release the stale-feed hold |
+| [REC-04](#rec-04) | Medium | Verified | The Databento live session has no encryption and no integrity protection, and the Databento recorder does not authenticate the gateway |
+| [REC-05](#rec-05) | Medium | Verified | The feed age check for off-chain venues uses only the recorder receive time, so a delayed venue stream stays valid |
+| [REC-06](#rec-06) | Medium | Verified | A dust swap makes the UNIV3 and UNIV4 recorder publish a trade at a price that the attacker selects |
 | [REC-07](#rec-07) | Medium | Verified | Dust liquidity positions make the UNIV3 and UNIV4 recorder read and store every initialized tick, on the recording task |
 | [REC-08](#rec-08) | Medium | Verified | The Bybit recorder publishes block trades and RPI trades as order-book trades, and the Engine clears each level that the trade price crosses |
-| [REC-09](#rec-09) | Medium | Verified | The on-chain recorder core keeps each row of the open window in memory, and an on-chain participant sets the row count |
-| [REC-10](#rec-10) | Medium | Not verified | A Perpl clearing or position-close log in a taker request makes the recorder remove a different maker order that is filled in part |
-| [REC-11](#rec-11) | Medium | Not verified | A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check |
-| [REC-12](#rec-12) | Medium | Not verified | The Crystal book walk runs on the recording task, and resting orders set its duration |
-| [REC-13](#rec-13) | Medium | Not verified | One log that a venue cannot decode stops the on-chain recorder for all markets, and each restart reads the log again |
-| [REC-14](#rec-14) | Low | Verified | A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay |
-| [REC-15](#rec-15) | Low | Verified | A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid |
-| [REC-16](#rec-16) | Low | Verified | A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check |
+| [REC-09](#rec-09) | Medium | Verified | The Crystal normalizer drops a fill that comes before its placement entry and then publishes the order at its full initial size |
+| [REC-10](#rec-10) | Medium | Verified | The Crystal verification walk runs on the recording task with no time limit, and the number of resting orders sets its duration |
+| [REC-11](#rec-11) | Medium | Verified | The on-chain recorder core keeps each row of the open window in memory, and an on-chain participant sets the row count |
+| [REC-12](#rec-12) | Medium | Not verified | A Perpl clearing or position-close log in a taker request makes the recorder remove a different maker order that is filled in part |
+| [REC-13](#rec-13) | Low | Verified | A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay |
+| [REC-14](#rec-14) | Low | Verified | A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid |
+| [REC-15](#rec-15) | Low | Verified | A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check |
+| [REC-16](#rec-16) | Low | Verified | A native ID from the recorded instruments file becomes a market directory name without a path check |
 | [REC-17](#rec-17) | Low | Verified | A silent monadNewHeads websocket stops on-chain recording with no error and no restart |
-| [REC-18](#rec-18) | Low | Verified | KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill |
-| [REC-19](#rec-19) | Low | Verified | RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory |
-| [REC-20](#rec-20) | Low | Verified | Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings |
-| [REC-21](#rec-21) | Low | Verified | Recorders do not check venue sequence numbers, so a lost book message leaves a wrong book valid |
+| [REC-18](#rec-18) | Low | Verified | Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot |
+| [REC-19](#rec-19) | Low | Verified | KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill |
+| [REC-20](#rec-20) | Low | Verified | RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory |
+| [REC-21](#rec-21) | Low | Verified | Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings |
 | [REC-22](#rec-22) | Low | Verified | The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book |
 | [REC-23](#rec-23) | Low | Verified | The Perpl recorder does not compare its live book with the chain |
 | [REC-24](#rec-24) | Low | Verified | The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp |
 | [REC-25](#rec-25) | Low | Verified | The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit |
 | [REC-26](#rec-26) | Low | Verified | Venue text goes into error logs without a size limit and without an escape |
 | [REC-27](#rec-27) | Low | Verified | Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit |
-| [REC-28](#rec-28) | Low | Verified | A native ID from the recorded instruments file becomes a directory name without a path check |
-| [REC-29](#rec-29) | Low | Verified | After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker |
-| [REC-30](#rec-30) | Low | Verified | Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres |
-| [REC-31](#rec-31) | Low | Verified | KURU2 recorder publishes more size than the venue shows for orders with minSizeAfterBlock, and a failed book check only writes a log line |
+| [REC-28](#rec-28) | Low | Verified | After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker |
+| [REC-29](#rec-29) | Low | Verified | Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres |
+| [REC-30](#rec-30) | Low | Verified | KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line |
+| [REC-31](#rec-31) | Low | Verified | One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again |
 | [REC-32](#rec-32) | Low | Verified | Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit |
 | [REC-33](#rec-33) | Low | Verified | Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names |
 | [REC-34](#rec-34) | Low | Verified | The Binance snapshot fetcher has no request budget and does not obey Retry-After |
-| [REC-35](#rec-35) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
-| [REC-36](#rec-36) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
-| [REC-37](#rec-37) | Low | Verified | UNIV3 and UNIV4 recorder panics when a swap moves a pool to the minimum tick, then fails again at each restart |
-| [REC-38](#rec-38) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
-| [REC-39](#rec-39) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
-| [REC-40](#rec-40) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
+| [REC-35](#rec-35) | Low | Verified | The Databento backfill sends the API key to a URL from the environment and does not require HTTPS |
+| [REC-36](#rec-36) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
+| [REC-37](#rec-37) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
+| [REC-38](#rec-38) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
+| [REC-39](#rec-39) | Low | Verified | The Perpl recorder keeps each unconfigured market ID in a set with no limit and writes one log line for each new ID |
+| [REC-40](#rec-40) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
+| [REC-41](#rec-41) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
+| [REC-42](#rec-42) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
 
 <a id="rec-01"></a>
-### REC-01 · High · On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid with no independent check
+### REC-01 · High · On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
-- Components: KURU2, UNIV3, and UNIV4 recorders (crates/market_data/src/kuru2, crates/market_data/src/clmm) with the shared on-chain engine
-- Locations: `crates/market_data/src/onchain/source.rs:143`, `crates/market_data/src/onchain/engine.rs:643`, `crates/market_data/src/kuru2/venue.rs:226`, `crates/market_data/src/kuru2/book.rs:327`, `crates/market_data/src/clmm/venue.rs:369`, `crates/market_data/src/clmm/venue.rs:378`, `crates/market_data/src/kuru2/archive.rs:115`, `crates/market_data/src/onchain/resolve.rs:134`
+- Components: Shared on-chain recorder core (crates/market_data/src/onchain); KURU2, Crystal, Perpl, UNIV3, and UNIV4 recorders; KURU2 maker fill path of the strategy process (crates/runtime/src/lib.rs, crates/execution/src/transitions.rs)
+- Locations: `crates/market_data/src/onchain/source.rs:143`, `crates/market_data/src/onchain/engine.rs:643`, `crates/market_data/src/kuru2/book.rs:327`, `crates/runtime/src/lib.rs:156`, `crates/execution/src/transitions.rs:163`, `crates/market_data/src/kuru2/archive.rs:115`, `crates/market_data/src/kuru2/venue.rs:269`, `crates/market_data/src/clmm/venue.rs:378`
 
-**Attacker.** A malicious or compromised RPC provider. An attacker on the network path, if the operator sets an http or ws URL. A wrong ClickHouse mirror, for the backfill that makes the first KURU2 book snapshot.
+Each on-chain recorder reads logs, block headers, finality, and contract state from one RPC endpoint and compares them with no second source. The recorder publishes the result on the live stream and writes it to segments. A strategy on KURU2 takes its maker fills from this live stream and matches them by instrument and venue order ID only, so the RPC endpoint can forge or remove fills and can change the position and the PnL of the strategy. The default endpoint is a public shared endpoint.
 
-**Preconditions.** The attacker controls the responses of the endpoint in RPC_URL (or KURU2_RPC_HTTP_URL). The default endpoint is the public endpoint https://rpc.monad.xyz. A strategy trades KURU2 and reads its maker fills from the KURU2 live stream. The documentation gives this as the design (docs/venues/order-entry/kuru2.md:82).
+**Attacker.** A malicious or compromised RPC provider or RPC node. An attacker on the network path has the same ability only when the operator sets an http or ws URL.
+
+**Preconditions.** The attacker controls the replies of the endpoint in `RPC_URL` (or `KURU2_RPC_HTTP_URL`) of the recorder. With no variable set, the recorder uses the public endpoint. A strategy trades KURU2 and reads its maker fills from the KURU2 live stream, which the documentation gives as the design and which config validation makes mandatory.
 
 **Attack path.**
 
-1. The KURU2 recorder calls RpcLogSource::logs (crates/market_data/src/onchain/source.rs:134). It sends eth_getLogs and accepts the result.
-2. The RPC returns a TradesPacked log. The log has the address of a recorded market. The record has the order ID of a resting order of the strategy.
-3. Engine::apply takes the block hash and the timestamp from the log itself (block_ref_from_logs, engine.rs:643 and engine.rs:785).
-4. Kuru2Venue::apply_block (kuru2/venue.rs:196) matches only log.address, decodes the log, and calls Kuru2Book::apply.
-5. Kuru2Book::apply_trade (kuru2/book.rs:321) makes a Kuru2TradeOrderUpdate. The order ID and the maker account ID come from the record. The engine publishes the update on the live stream.
-6. The strategy process matches the update to its order by instrument and venue order ID (crates/runtime/src/lib.rs:149) and records a fill.
-7. The same RPC supplies the pool state that PoolVenue::seed and PoolVenue::verify accept (clmm/venue.rs:286 and :369), the market definitions (scales and decimals), and the getL2Book check.
+1. `RpcLogSource::logs` sends `eth_getLogs` and keeps each returned log. It only drops removed logs and sorts the list (crates/market_data/src/onchain/source.rs:143, :154-155).
+2. The endpoint adds a `TradesPacked` log to the reply. The log has the address of a recorded market. The record has the order ID of a resting order of the strategy, the side of that order, and a fill size not more than the remaining quantity. All these values are public chain data.
+3. `Engine::apply` takes the block hash and the timestamp from the first log of the block and does not compare the block number with the requested range (crates/market_data/src/onchain/engine.rs:638-646, :785-793).
+4. `Kuru2Venue::apply_block` compares only the log address with the recorded markets and applies each record (crates/market_data/src/kuru2/venue.rs:205-215, :226).
+5. `apply_trade` makes a fill update when the record is not passive and the book of the recorder holds the order ID (crates/market_data/src/kuru2/book.rs:280-296). The order ID and the maker account ID come from the record (crates/market_data/src/kuru2/book.rs:327-328). The endpoint also supplies the record that rests an order, so this condition does not stop the attacker.
+6. The engine publishes the update on the live stream (crates/market_data/src/onchain/engine.rs:657-675).
+7. The strategy process matches the update to its order by instrument and venue order ID only (crates/runtime/src/lib.rs:154-158). `apply_fill` checks the side and that the quantity is not more than the remaining quantity, and does not compare the price with the order price (crates/execution/src/transitions.rs:129, :157-168).
+8. The strategy engine changes the position and the PnL (crates/strategy/src/engine.rs:766). The strategy then quotes from a false position.
 
-**Impact.** The attacker forges or removes maker fills. The position of the strategy becomes wrong. The attacker forges the book and the trades of KURU2, UNIV3, and UNIV4. A strategy then quotes on false data. Fund loss is possible. The archive keeps the false data, and a KURU2 restart seeds its book from that archive.
+**Impact.** The endpoint forges or removes maker fills. The position limits, the skew, and the drawdown rules of the strategy then use a false position and a false PnL, and a market participant can trade against the quotes that result. The attacker cannot sign and cannot withdraw: the loss is a trading loss that the account balance and the order caps bound, but the attacker can repeat it until a restart reads the account. The endpoint also controls the book and the trades of KURU2, Crystal, Perpl, UNIV3, and UNIV4 on the live stream and in the immutable segments, and a KURU2 restart seeds its book from that archive. A forged fill with the wrong side or too much quantity stops the strategy process. The proposed channel reads receipts from the same endpoint and its bloom check uses bloom values that the endpoint supplies, so it adds no protection.
 
 **Evidence.**
 
-- `crates/market_data/src/onchain/source.rs:143`: `` `let request = || self.rpc.rpc::<Vec<RpcLog>>("eth_getLogs", json!([&filter]));` crates/market_data/src/onchain/engine.rs:643 `let block = match block_ref_from_logs(number, &logs) {` crates/market_data/src/kuru2/book.rs:327-328 `order_id: record.order_id,` `maker_account_id: record.user_id,` crates/market_data/src/clmm/venue.rs:378 `book.reset(chain)?;` (the state from the RPC replaces the state from events) crates/market_data/src/kuru2/archive.rs:115 `.unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned()),` crates/runtime/src/lib.rs:156-157 `&order.instrument == update.instrument()` `&& order.venue_order_id.as_ref() == Some(venue_order_id)` ``
+- `crates/market_data/src/onchain/source.rs:143`: `let request = || self.rpc.rpc::<Vec<RpcLog>>("eth_getLogs", json!([&filter]));` The recorder accepts the reply. Lines 154-155 only drop removed logs and sort.
+- `crates/market_data/src/onchain/engine.rs:643`: `let block = match block_ref_from_logs(number, &logs) {` The block hash and the timestamp come from the log itself. The fallback is a header from the same endpoint.
+- `crates/market_data/src/kuru2/book.rs:327`: `order_id: record.order_id,` The fill update copies the order ID from the record. Line 328 copies the maker account ID.
+- `crates/runtime/src/lib.rs:157`: `&& order.venue_order_id.as_ref() == Some(venue_order_id)` The strategy process matches a maker fill by instrument and venue order ID only.
+- `crates/market_data/src/kuru2/archive.rs:115`: `.unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned()),` The default endpoint is public and shared. crates/market_data/src/onchain/resolve.rs:134, crates/market_data/src/perpl/config.rs:28, and crates/market_data/src/crystal/archive.rs:25 have the same default.
+- `docs/venues/order-entry/kuru2.md:82`: `` - **Maker fills** come from the `KURU2` live stream, with the maker fee. That `` The documentation gives this as the design. crates/config/src/validation.rs:1593-1603 makes the KURU2 instrument mandatory in `feeds`.
 
-**Existing mitigations.** The default URLs use TLS. ensure_rpc_chain checks the chain ID (clmm/run.rs:27), but the same RPC gives the answer. Each venue matches the log address or pool ID to the recorded instruments. The proposed channel compares receipt blooms with the header bloom (onchain/proposed_logs.rs:91-100), for completeness only and from the same RPC. The recorder records finalized blocks only. This review found no second data source in the recorder path.
+**Existing mitigations.** The default URLs use https and wss. Each venue matches the log address or the pool to its recorded instruments. The UNIV3 and UNIV4 recorders check the chain ID, but the same endpoint answers (crates/market_data/src/clmm/run.rs:27). The KURU2 `getL2Book` check compares 10 levels through the same endpoint and only writes a log line (crates/market_data/src/kuru2/venue.rs:260-282). The Crystal, UNIV3, and UNIV4 checks replace the local state with the state from the same endpoint. The strategy process reads the account position only at startup (crates/runtime/src/venue_position.rs:3). A removed fill has one partial detector: an order that stays in `PendingFill` for 60 seconds after a cancel reject starts a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:487-499). A forged fill has no detector. The strategy process already trusts its own `RPC_URL` for receipts; the added exposure is the public default and one recorder that supplies fills to each strategy on the host.
 
-**Recommendation.** Use two independent endpoints. One of them can be an own node. Compare the logs of each finalized block before publication. Refuse http and ws URLs unless an explicit setting permits them. Do not use a public shared endpoint as the default for a recorder that supplies fills. In the strategy process, reconcile KURU2 fills and position with on-chain account state through a different endpoint. Compare ClickHouse backfill data with an RPC sample before a snapshot from it becomes the seed.
+**Recommendation.** Make a control in the strategy process the primary control: at a regular interval, compare the position with the base balance of the account through an endpoint that the recorder does not use, and stop the strategy on a difference. The wallet telemetry thread already reads the balances each 30 seconds (crates/runtime/src/wallet_telemetry.rs:147). In the KURU2 maker fill path (`kuru2_fill_order` and `apply_fill`), compare the fill price with the order price and stop on a difference. In `RpcLogSource::logs` and `Engine::apply`, reject a batch when a log is outside the requested range, has a block number that does not parse (`group_by_block` puts it in block 0), or has a block hash that differs from the header. Add an optional second, independent endpoint, compare finalized block hashes and log sets after publication, and hold the Feed invalid on a difference. Make a KURU2 `getL2Book` difference and a CLMM state difference hold the Feed invalid or stop the recorder. Remove the public default for a recorder that supplies fills, or change docs/quickstart.md:122-125 and docs/operations/deployment.md:159-161 to tell operators to use an endpoint that they trust. Refuse an http or ws URL in `EvmRpcClient::new` unless an explicit setting permits it.
 
-**Verification.** 3 of 3 verifier checks confirm the weakness. 3 reviewers reported it independently. Correction from a verifier: 1. Attack path, step 5. Add a condition. The recorder emits a fill update only when its book holds the order ID and the record is not passive (crates/market_data/src/kuru2/book.rs:280-296). For an unknown order, it emits a public trade only, and the strategy records no fill. The RPC also supplies the `BookUpdatesPacked` record that rests the order. Thus the condition does not stop the attacker. `apply_trade` starts at book.rs:268. Line 321 is the constructor call. 2. Attack path, step 6. Add the acceptance rules. The forged record must have the side of the order and a quantity not more than the remaining quantity (crates/execution/src/transitions.rs:157-168). A record that fails these rules returns an error, and the strategy process stops. That is a denial of service. No code compares the fill price or the fee with the order. The attacker thus also controls the PnL that the drawdown rules use (`drawdown_reduce`, `drawdown_shutdown`). 3. Existing mitigations. The sentence "The recorder records finalized blocks only" is correct only for segments and for the `default` channel. The same recorder publishes the proposed channel from proposed blocks (crates/market_data/src/onchain/run.rs:182-187). A strategy with `onchain_blocks: proposed` takes its KURU2 maker fills from that channel (crates/config/src/lib.rs:100-103; crates/runtime/src/bin/algo_mm_bot.rs:2101-2104). A resync does not retract the trades of an abandoned proposal. The trades of the finalized blocks that the resync replaces do not reach the channel (crates/market_data/src/onchain/speculative.rs:27-28 and :336-343; docs/reference/market-data-spec/onchain-engine.md:189-193). Maker fills can thus be wrong on that channel also with an honest RPC. 4. Impact. Make the limits clear. The attacker cannot sign or withdraw. The loss is a trading loss. The strategy trades on a false position, a false PnL, or a false book. The account balance and the optional order caps limit the loss. A removed fill has one partial detector. When a receipt refuses a cancel as `order already filled` and no fill arrives in 60 s, the strategy process starts a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:487-499). That receipt comes from the `RPC_URL` of the strategy process (crates/venues/src/kuru/mod.rs:1516-1518). A forged fill has no detector. The position stays wrong until the next start reads the account. 5. Recommendation. Make the control in the strategy process the primary control. Compare the position with the AccountCore base balance at a regular interval. Go to `Stopped` mode on a difference. Use an endpoint that the recorder does not use. The balance read already exists each 30 s (crates/runtime/src/wallet_telemetry.rs:108-147), but no code compares it with the position. This control also covers the receipts path of the strategy process and the NATS hop. It adds no latency to the live stream. A comparison of two endpoints before publication adds latency to each block of the `default` channel. Do that comparison after publication, and hold the Feed invalid on a difference. Also reject a market data fill whose price differs from the price of the order. Keep the other recommendations of the finding. 6. Component. `RpcLogSource` and the engine are shared code. The same trust applies to the other on-chain recorders that use the engine (docs/reference/market-data-spec/onchain-engine.md:3-5). Correction from a verifier: 1. Attack path, step 5. Add a condition. The recorder makes a fill update only for a record that is not passive and for an order ID that its book holds (crates/market_data/src/kuru2/book.rs:280-296). For an unknown order, it publishes a trade only, and the strategy records no fill. The condition does not stop the attacker, because the RPC also supplies the `BookUpdatesPacked` record that rests an order. `apply_trade` starts at book.rs:268. Line 321 is the constructor call. 2. Attack path, step 6. Add the acceptance rules: same side as the order, and quantity not more than the remaining quantity (crates/execution/src/transitions.rs:157-168). A record that fails a rule returns an error, and the strategy process stops (crates/runtime/src/bin/algo_mm_bot/live.rs:177-186). This is a denial-of-service variant. No code compares the fill price with the order price (transitions.rs:129). Thus the attacker also sets the PnL of the forged fill. 3. Existing mitigations. The sentence "The recorder records finalized blocks only" is correct only for segments and for the `default` channel. The proposed channel publishes proposed blocks from `eth_getBlockReceipts` of the same RPC (crates/market_data/src/onchain/run.rs:183-187 and :258, crates/market_data/src/onchain/proposed_logs.rs:58-61). The bloom check uses the bloom values that the RPC sends. It does not calculate a bloom from the logs (proposed_logs.rs:91-100). A strategy uses this channel only with `onchain_blocks: proposed` (crates/config/src/lib.rs:95-104, crates/runtime/src/bin/algo_mm_bot.rs:2101-2104). A resync does not retract a trade (crates/market_data/src/onchain/speculative.rs:27-28). 4. Impact. State the limits. The attacker cannot sign and cannot withdraw. The loss is a trading loss. The strategy trades on a false position, a false PnL, or a false book. One forged fill is not more than the remaining quantity of one order, but the attacker can do it again for each new order. The account balance and the order caps limit the loss. The position stays wrong until a restart reads the account (crates/runtime/src/venue_position.rs:47-50). A removed fill has the one partial detector at crates/runtime/src/bin/algo_mm_bot/live.rs:487-499. A forged fill has no detector. 5. Severity by attacker. RPC provider: high. Network path: medium, because the operator must set an http or ws URL. ClickHouse mirror: medium, because the operator must set `CLICKHOUSE_URL` and `END_BLOCK` (crates/market_data/src/kuru2/archive.rs:132-143). 6. Locations. Add crates/market_data/src/kuru2/book.rs:287, crates/execution/src/transitions.rs:129, crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:243-264, crates/market_data/src/onchain/proposed_logs.rs:91-100, and crates/market_data/src/evm_rpc.rs:46-56. 7. Recommendation. Keep the recommendation of the finding. Add three controls. In the strategy process, compare the position with the base balance of the account at a regular interval, through an endpoint that the recorder does not use, and stop on a difference. Compare the price of a market data fill with the price of the order, and stop on a difference. Make a `getL2Book` difference or a CLMM state difference hold the Feed invalid, not only print a message. Change docs/quickstart.md:122-125 and docs/operations/deployment.md:159-161 to tell operators to use an endpoint that they trust for a recorder that supplies fills. Correction from a verifier: 1. Attacker variants have different severities. The malicious or compromised RPC provider variant is high. The network path variant needs an operator who sets an http or ws URL, which is not the default; this variant is medium. The ClickHouse variant needs `CLICKHOUSE_URL` and `END_BLOCK` together (crates/market_data/src/kuru2/archive.rs:132-141), which is an operator opt-in for a bounded backfill; this variant is medium or low. 2. State the impact as indirect. The forged fill changes the position of the strategy and frees an order slot. The position limits then act on a false position. Fund loss needs a second step: a market participant trades against the quotes that result. The order caps and the Quoter limits bound each step, but the attacker can repeat the step until a restart. 3. Add context about the trust boundary. The strategy process already trusts its own `RPC_URL` for receipts, taker fills, order acknowledgements, and the startup account read (docs/venues/order-entry/kuru2.md:192, crates/venues/src/evm/fees.rs:31-36). The strategy process has no default for `RPC_URL`. The new exposure from the recorder is the default public shared endpoint, and one recorder that supplies fills and book data to every strategy on the host. 4. Correct one mitigation. The text "The recorder records finalized blocks only" is not complete: the shared engine also has a proposed channel (crates/market_data/src/onchain/proposed_logs.rs:91-100). The same RPC supplies that channel. 5. Add to the recommendation: make the KURU2 `getL2Book` difference and the CLMM state difference hold the feed invalid or stop the recorder, not only print a message. Add a periodic comparison of the strategy position with the account balance during a run, not only at startup. Change docs/quickstart.md:124 and docs/operations/deployment.md:159-161 to tell operators to use an endpoint that they trust for a recorder that supplies fills.
+**Verification.** Three verifiers examined the weakness and all confirmed high for the RPC provider variant with the default configuration; they rate the network path variant medium, because it needs an http or ws URL. They corrected the attack path (the fill update needs a known order ID and a record that is not passive, and the fill must have the side of the order and a permitted quantity), the mitigations (the proposed channel is not limited to finalized blocks), and the impact (a trading loss, not a withdrawal). Two other reports of the same weakness have no verdict; the writer of this entry used from them only the statements that the code at crates/market_data/src/onchain/engine.rs:638-642 and :777 and the default endpoint lines support.
 
 <a id="rec-02"></a>
-### REC-02 · High · A Crystal fill that comes before its placement log leaves a phantom order in the published book
-
-- Severity: High (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: Crystal recorder: per-order normalizer (live stream, book snapshots, archive, replay)
-- Locations: `crates/market_data/src/crystal/normalize.rs:346`, `crates/market_data/src/crystal/normalize.rs:268`, `crates/market_data/src/crystal/venue.rs:257`, `crates/market_data/src/crystal/event_book.rs:73`, `crates/market_data/src/crystal/order_events_tests.rs:59`
-
-**Attacker.** A market participant on Crystal. The attacker controls the maker side and the taker side of one transaction.
-
-**Preconditions.** 1. The router emits the Fill of a new order before the buffered OrdersUpdated entry that places this order. The repository documents this log order (crates/market_data/src/crystal/event_book.rs:73), and its synthetic fixture contains it (tests/fixtures/crystal_event_book.json, block offset 110). I did not read the contract source. This condition is not confirmed on mainnet. 2. A self-trade is possible. The recorded mainnet transaction in tests/fixtures/crystal_monusdc_2026-09-20_061250_062250.json has the same owner topic on the Fill (maker) and on the Trade (taker).
-
-**Attack path.**
-
-1. In one router call, the attacker places limit order X at a price inside the spread. In the same call, the attacker fills X fully with a taker order.
-2. The transaction has the Fill log for X first. The OrdersUpdated entry that places X follows. The entry holds the initial size.
-3. CrystalVenue::apply_block (crates/market_data/src/crystal/venue.rs:257) applies the events in log order.
-4. CrystalBookState::normalize_event gets the Fill. X is not in the book. The function publishes a trade only and returns (crates/market_data/src/crystal/normalize.rs:346-355).
-5. normalize_event gets the Place entry. insert adds X with the initial size (normalize.rs:268). The recorder publishes an OrderPlaced update.
-6. X does not exist on the chain. X stays in the recorder book, in the minute book snapshots, in the archive, and in each consumer Feed.
-
-**Impact.** The live stream shows an order that does not exist. The attacker selects the side, the price, and the size. The cost is the fee of a self-trade and gas. A strategy that prices from the Crystal book gets a forged best price and a forged depth. The attacker can then trade against the moved quotes. The phantom stays until a trade or a new resting order crosses it, or until the consumer seeds again. Replay and strategy simulation show the same phantom. When X is filled in part only, the book shows the filled part as extra size until the next event for X.
-
-**Evidence.**
-
-- `crates/market_data/src/crystal/event_book.rs:73`: `` `/// OrdersUpdated is buffered and may follow fills of newly placed orders.` crates/market_data/src/crystal/normalize.rs:346-347 `let tracked = self.orders.contains_key(&key);` `if !tracked {` crates/market_data/src/crystal/normalize.rs:350 `updates.push(MarketDataUpdate::trade_update(` and normalize.rs:354 `return;` crates/market_data/src/crystal/normalize.rs:268 `self.insert(side, price_raw, order_id, size_raw);` crates/market_data/src/crystal/order_events_tests.rs:59-60 `// same way EventBook does: an order can be filled in the same block it` `// is placed, so intermediate log-order balances may go negative.` docs/reference/market-data-spec/onchain-engine.md:204-205 `No consumer is re-seeded for the` `repair itself` Check that I did: the script /tmp/claude-1000/-home-ubuntu-algo-trading/70059263-c4d0-423b-9b6d-9fee4b9400db/scratchpad/secreview/perpl-crystal-recorders/crystal_level.py applies the rules of normalize.rs to the fixture. After block offset 110, the level oracle holds 3000000000000000000 at raw price 22000000. The per-order rules hold 5000000000000000000. ``
-
-**Existing mitigations.** The stale-order rule removes the phantom when a trade or a new resting order crosses it (crates/market_data/src/crystal/normalize.rs:248). CrystalVenue::verify replaces the recorder book with a chain walk at each window boundary (crates/market_data/src/crystal/venue.rs:306-317). This repair changes the recorder book and the subsequent book snapshots only. A seeded consumer ignores book snapshots (docs/architecture/feed-validity.md:15).
-
-**Recommendation.** Make the normalizer correct for this log order. Keep the fills of untracked orders for the current transaction. When the placement entry arrives, insert the remaining size, or insert nothing when the remaining size is zero. Add a normalizer test from fixture block offset 110. Start a new publisher session when verify finds a difference, so that consumers seed again. Confirm the log order against the contract source.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Verification is not complete.
-
-<a id="rec-03"></a>
-### REC-03 · High · The Databento live session uses TCP with no encryption and no gateway authentication
-
-- Severity: High (as reported). Status: Not verified. Category: network-transport.
-- Components: Databento recorder (crates/market_data/src/databento.rs)
-- Locations: `crates/market_data/src/databento.rs:150`, `crates/market_data/src/databento.rs:230`, `crates/market_data/src/databento.rs:526`, `crates/market_data/src/databento.rs:558`, `crates/market_data/src/databento/config.rs:139`, `Cargo.toml:53`, `Cargo.lock:674`, `docs/venues/market-data/databento.md:138`
-
-**Attacker.** An attacker on the network path between the Databento recorder and the Databento live gateway. An attacker who can change the DNS answer for the gateway name has the same position.
-
-**Preconditions.** A host runs `databento_recorder`. A strategy reads a `DB.*` instrument from the live stream. The attacker can intercept or redirect the TCP connection to gateway port 13000.
-
-**Attack path.**
-
-1. `App::run_loop` builds the client with `LiveClient::builder().key_from_env().dataset(...).build()` (crates/market_data/src/databento.rs:150-156).
-2. The workspace enables only the `live` feature of the `databento` crate (Cargo.toml:53). The lock file shows no TLS library in the dependencies of that crate (Cargo.lock:674-687). The published crate source opens a plain TCP connection to `<dataset>.lsg.databento.com:13000`.
-3. The attacker answers as the gateway and sends a challenge. The client sends `auth=<SHA-256 of challenge and key>-<last five key characters>` in clear text. The client does not authenticate the gateway.
-4. The attacker reads the clear-text subscription. The attacker sends a symbol mapping for each raw symbol. `SymbolCheck::on_record` accepts each mapping (crates/market_data/src/databento/config.rs:139-144).
-5. The attacker sends forged `Mbp1Msg`, `Cmbp1Msg`, or `TradeMsg` records. `App::run_loop` gives each record to `handle_mbp1`, `handle_cmbp1`, or `handle_trade` (databento.rs:230-235).
-6. `MarketRuntime::live_updates_for_event` makes a `BookSnapshot` from the forged levels (databento.rs:519-526). `publish_live_event` publishes the envelope (databento.rs:558-573). The writer archives the row.
-7. A strategy process applies the envelope as a valid book of the `DB.*` instrument.
-
-**Impact.** The attacker controls the best bid, the best ask, the trades, and the timestamps of each Databento instrument on the live stream and in the archive. A strategy that prices from such an instrument sends orders at prices that the attacker selects. This can cause direct fund loss. The attacker can also relay the challenge of the real gateway and then control an authenticated session of the account. The last five characters of the API key are visible on the network.
-
-**Evidence.**
-
-- `crates/market_data/src/databento.rs:150-154`: `` `let mut client = LiveClient::builder()` / `.key_from_env()` / `.dataset(self.config.dataset.as_str())` / `.build()`. Cargo.toml:53 `databento = { version = "0.61", default-features = false, features = ["live"] }`. Cargo.lock:678-687 gives the dependencies of `databento` 0.61.0: `bon`, `dbn`, `hex`, `sha2 0.11.0`, `thiserror 2.0.18`, `time`, `tokio`, `tracing`. No TLS library is in this list. crates/market_data/src/databento.rs:230-231 `if let Some(mbp1) = record.get::<Mbp1Msg>() {` / `self.handle_mbp1(&symbol_map, mbp1)?;`. crates/market_data/src/databento.rs:526 `vec![LiveMarketDataUpdate::BookSnapshot { bids, asks }]`. Outside the repository, the published crate source (0.61.0) has `TcpStream::connect(protocol::determine_gateway(&dataset))` in src/live/client.rs and `auth={encoded_response}-{bucket_id}|dataset={dataset}|...` in src/live/protocol.rs. I read a local copy of that source. I did not check the copy against the lock file checksum. ``
-
-**Existing mitigations.** The feed validity checks (stale, crossed, gapped) apply to `DB.*` feeds. They do not detect a forged price that does not cross the book. The API key itself does not go on the wire. I found no control for the transport. docs/venues/market-data/databento.md does not tell the operator about this limit.
-
-**Recommendation.** Do not let a strategy price from a `DB.*` feed until the path to the gateway is protected. Run the Databento recorder only through a private link or an encrypted tunnel that ends at a trusted point near the gateway. Write this limit in docs/venues/market-data/databento.md. As a second control, add a price plausibility check for `DB.*` feeds.
-
-**Verification.** 3 of 3 verifier checks confirm the weakness. Verification is not complete. 3 reviewers reported it independently.
-
-<a id="rec-04"></a>
-### REC-04 · Medium · A dust swap makes the UNIV3 and UNIV4 recorder publish a trade at a price that the attacker selects
+### REC-02 · Medium · A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check
 
 - Severity: Medium. Status: Verified. Category: trust-in-external-data.
-- Components: crates/market_data/src/clmm/book.rs (PoolBook::trade)
-- Locations: `crates/market_data/src/clmm/book.rs:107`, `crates/market_data/src/clmm/book.rs:169`, `crates/market_data/src/clmm/book.rs:175`
+- Components: ClickHouseLogSource (crates/market_data/src/onchain/source.rs); ClickHouseClient (crates/market_data/src/clickhouse.rs); KURU2, Crystal, and Perpl recorders in a bounded backfill
+- Locations: `crates/market_data/src/onchain/source.rs:349`, `crates/market_data/src/onchain/source.rs:363`, `crates/market_data/src/clickhouse.rs:252`, `crates/market_data/src/kuru2/venue.rs:261`, `crates/market_data/src/kuru2/archive.rs:136`, `crates/market_data/src/kuru2/venue.rs:193`, `crates/market_data/src/onchain/run.rs:165`, `crates/market_data/src/clickhouse.rs:19`
 
-**Attacker.** A market participant. Any account can swap on a recorded pool.
+A bounded backfill with `CLICKHOUSE_URL` reads logs and block headers from a ClickHouse mirror and records them as chain data. No code compares a mirror block hash or a log set with the RPC, although the same struct holds an RPC source. The result goes into the archive, and a later follow run of the KURU2 recorder seeds its live book from the newest archived book snapshot.
 
-**Preconditions.** The attacker pays gas and one raw unit of the quote token. A consumer uses the trade price of a UNIV3 or UNIV4 instrument, for example a signal that holds the last trade price or a price impulse that has no size weight.
+**Attacker.** A malicious or compromised data vendor that operates the ClickHouse mirror. An attacker on the network path has the same ability only when `CLICKHOUSE_URL` uses http.
+
+**Preconditions.** An operator sets `CLICKHOUSE_URL` and `END_BLOCK` and runs a bounded backfill of KURU2, Crystal, or Perpl. The operator then promotes the segments into the archive. The setting is off by default, but the KURU2 start message recommends this type of backfill for a new archive.
 
 **Attack path.**
 
-1. The attacker swaps for an exact output of a very small base amount, for example 1 raw unit of currency0. The pool rounds the input up to 1 raw unit of currency1.
-2. The Swap event has amount0 = 1 and amount1 = -1 (UNIV4 signs).
-3. PoolBook::apply calls PoolBook::trade (clmm/book.rs:107).
-4. PoolBook::trade divides each raw amount by its decimal scale and publishes quote / base (clmm/book.rs:173-175). For decimals 18 and 6 the price is 10^12. The pool price is about 0.02.
-5. PoolVenue::apply_block returns the trade. The engine archives it and publishes it on the live stream.
-6. With a larger dust output the attacker sets any price above the pool price. A dust sale that returns 1 raw quote unit gives about half of the pool price.
+1. `run_from_env` selects `ClickHouseLogSource` when `CLICKHOUSE_URL` and `END_BLOCK` are set (crates/market_data/src/kuru2/archive.rs:135-143, crates/market_data/src/crystal/archive.rs:60-68, crates/market_data/src/perpl/mod.rs:250-257).
+2. The mirror returns false or incomplete rows. `ClickHouseLogSource::logs` returns the rows as logs (crates/market_data/src/onchain/source.rs:347-349). Each row becomes an `RpcLog` with the block hash and the block timestamp of the row (crates/market_data/src/clickhouse.rs:243-257).
+3. `ClickHouseLogSource::block` returns the mirror header first and asks the RPC only when the mirror has no row (crates/market_data/src/onchain/source.rs:362-370). For a block with logs, the engine takes the header from the first log (crates/market_data/src/onchain/engine.rs:643, :785-793).
+4. The only RPC check in a bounded run is that `END_BLOCK` is not above the finalized head (crates/market_data/src/onchain/run.rs:163-167).
+5. The KURU2 `verify` returns immediately for a block older than 10 minutes, so a backfill gets no comparison with the chain (crates/market_data/src/kuru2/venue.rs:30, :261-263).
+6. The operator promotes the segments into the archive.
+7. A later follow run of the KURU2 recorder seeds its book from the newest archived book snapshot (crates/market_data/src/kuru2/venue.rs:191-193) and publishes the false book on the live stream.
 
-**Impact.** Signals that read the trade price of these instruments get a value that the attacker selects. A strategy that uses such a signal can quote at a wrong price. Replay, signal sampling, and market stats read the same false trade from the archive. The drawn book does not change.
+**Impact.** The archive holds false or incomplete updates, and signal sampling, strategy simulation, and model fits use them. For KURU2, the live recorder starts from a false book. The follow-mode check compares only 10 levels and only writes a log line, so false orders stay on the live stream, also near the best prices. For Crystal, a false block hash stops the backfill, but true hashes with false or missing logs pass; the walk repairs the book at each window boundary, and the false updates stay in the event rows.
 
 **Evidence.**
 
-- `crates/market_data/src/clmm/book.rs:169`: `` `if amount0 == 0 || amount1 == 0 {` crates/market_data/src/clmm/book.rs:173-175 `let base = amount0.unsigned_abs() as f64 / self.base_scale();` `let quote = amount1.unsigned_abs() as f64 / self.quote_scale();` `Some(TradeUpdate::new(timestamp_ns, side, quote / base, base))` docs/venues/market-data/univ4.md:196-197 expects an error of only "a few percent". ``
+- `crates/market_data/src/onchain/source.rs:349`: `.logs_by_address(address, &topics, from, to)` The mirror rows are the logs of the backfill. Lines 357-359 only drop removed logs and sort.
+- `crates/market_data/src/onchain/source.rs:363`: `if let Some(block) = self.headers.borrow().get(&number) {` The mirror header has priority. The RPC answers only at line 370, when the mirror has no row.
+- `crates/market_data/src/clickhouse.rs:252`: `block_hash: Some(self.block_hash),` The block hash of each log comes from the mirror row. No code compares it with the RPC.
+- `crates/market_data/src/kuru2/venue.rs:261`: `if now_ns() - at.timestamp_ns > VERIFY_MAX_AGE_NS {` The KURU2 chain comparison does not run for a block older than 10 minutes (line 30).
+- `crates/market_data/src/kuru2/archive.rs:81`: `markets' deployment. Start at or before block {deployment} (a ClickHouse-backed \` The start message recommends a backfill from the mirror for a new KURU2 archive.
+- `crates/market_data/src/onchain/source.rs:247`: `/// Logs from a ClickHouse mirror of the chain, with block headers still from` The comment says that headers come from JSON-RPC. The code reads them from the mirror first. crates/market_data/src/onchain/run.rs:131-132 has the same statement.
 
-**Existing mitigations.** A swap with a zero amount on one side prints no trade. The trade size is the true dust size, thus signals with a size weight change very little. The documentation mentions dust rounding.
+**Existing mitigations.** `END_BLOCK` must be at or below the finalized head of the RPC. The ClickHouse source refuses a filter with no address (crates/market_data/src/onchain/source.rs:316-320). The Crystal `verify` pins each `eth_call` of the walk to the block hash with `requireCanonical` (crates/market_data/src/crystal/seed.rs:61) and replaces a wrong book. Perpl has a separate command that compares archived book snapshots with the contract (crates/market_data_recorder/src/bin/perpl_recorder.rs:13). The backfill instructions say to stage and verify before the promotion (docs/operations/data-backfill/README.md:13-14), but no tool compares a KURU2 result with the chain. The `.env.example` file holds only a placeholder for `CLICKHOUSE_URL`.
 
-**Recommendation.** Limit the printed price to the range between the pool price before the swap and the pool price after the swap, adjusted for the fee. As an alternative, calculate the price from these two pool prices. Do not publish a trade when the base amount or the quote amount is below a minimum number of raw units.
+**Recommendation.** In `ClickHouseLogSource` (crates/market_data/src/onchain/source.rs), compare the mirror block hash with the header hash from the `blocks` RPC source at least one time for each batch, and stop the backfill on a difference. For a sample of blocks, compare the log count of the mirror with `eth_getLogs`. For KURU2, run the `getL2Book` comparison at the end of a backfill when the RPC keeps the state, and make a difference an error before the promotion. In `ClickHouseClient::new` (crates/market_data/src/clickhouse.rs:17), refuse a URL that is not https unless the host is loopback. Correct the comments at crates/market_data/src/onchain/source.rs:247-249 and crates/market_data/src/onchain/run.rs:131-132.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Step 2: the exact raw amounts come from the pool contract, which is not in this repository. The pool rounds the input up and also rounds the fee up, so the quote amount for a 1-unit output is probably 2 raw units, not 1. The result is the same class of price (about 1e12 times the token-unit ratio). Add crates/market_data/src/clmm/venue.rs:320-333 (the trade goes to the archive row and to the live updates) and crates/signals/src/signals/trade_attr_impulse.rs:65 (the consumer with no size weight) to the locations. State that the impact needs a strategy config that reads an unweighted trade price (TradeAttrImpulse `price`, or `min_price` / `max_price`) of a UNIV3 or UNIV4 instrument. State that no UNIV instrument can be traded or simulated, so the effect goes only through signals. The severity stays medium because of this precondition. Correction from a verifier: 1. Attack path step 2: the pool also rounds the fee up, thus the quote amount is probably 2 raw units and not 1. The printed price is then 2 x 10^12. The conclusion does not change. 2. Existing mitigations: a size weight does not protect the first sample. After a start or after an invalidation, VolumeClockedEMA in its default form emits the dust price in full (crates/signals/src/signals/volume_clocked_ema.rs:123), and the value then decays only with traded volume. WeightedEMA emits the dust price until the next trade of normal size. 3. Impact: say that a trade on these venues does not change the Feed book, because trade evidence applies only to order-by-order venues (crates/engine/src/market_data_engine.rs:873). Say that no config in the repository reads a UNIV trade price, and that the documented source for the pool price is BookField near_price (docs/venues/market-data/univ4.md:167). 4. Recommendation: also correct docs/venues/market-data/univ4.md:196, because the error has no upper limit.
+**Verification.** Two verifiers examined the weakness and both confirmed it with severity medium. They corrected the impact for KURU2 (the follow-mode check only writes a log line, so false orders near the best prices also stay), added the limit for Crystal (a false hash stops the backfill), added that the headers of blocks with logs come from the mirror rows, and rated the http part as low.
 
-<a id="rec-05"></a>
-### REC-05 · Medium · Binance and Bybit minute book images stamp a frozen book with the current time and release the stale-feed hold
+<a id="rec-03"></a>
+### REC-03 · Medium · Binance and Bybit minute book images stamp a frozen book with the current time and release the stale-feed hold
 
 - Severity: Medium. Status: Verified. Category: risk-control-bypass.
 - Components: Binance recorder (diff stream); Bybit recorder; Shared recorder websocket; Strategy feed silence check and feed age check (algo_mm_bot)
@@ -215,8 +168,48 @@ The Binance recorder (diff stream) and the Bybit recorder publish a book image e
 
 **Verification.** Two verifiers examined the weakness and confirmed each step in the code at medium with high confidence. They added that the first interval on the frozen book is longer than 30 s, and that the live trading path uses the same two checks. One verifier gave 90 s for the first interval and the other gave 60 s. This entry uses approximately 60 s, which the silence timer code supports.
 
-<a id="rec-06"></a>
-### REC-06 · Medium · The feed age check for off-chain venues uses only the recorder receive time, so a delayed venue stream stays valid
+<a id="rec-04"></a>
+### REC-04 · Medium · The Databento live session has no encryption and no integrity protection, and the Databento recorder does not authenticate the gateway
+
+- Severity: Medium. Status: Verified. Category: network-transport.
+- Components: Databento recorder (crates/market_data/src/databento.rs); `databento` crate 0.61 live client; Strategy processes that read a `DB.*` instrument from the live stream
+- Locations: `crates/market_data/src/databento.rs:150`, `Cargo.toml:53`, `Cargo.lock:678`, `crates/market_data/src/databento.rs:230`, `crates/market_data/src/databento.rs:526`, `crates/market_data/src/databento.rs:593`, `crates/market_data/src/databento/config.rs:144`, `crates/market_data/src/instrument_metadata.rs:46`
+
+The Databento recorder builds the vendor live client with an API key and a dataset only. The vendor live protocol is plain TCP, and the client does not authenticate the gateway. An attacker on the network path can thus forge each record, and the recorder publishes the forged book, trades, and timestamps on the live stream and writes them to the archive. The feed validity checks do not detect a forged price that does not cross the book.
+
+**Attacker.** An attacker on the network path between the recorder host and the Databento live gateway. An attacker who controls the DNS answer for the gateway name gets the same position for each new session.
+
+**Preconditions.** A host runs `databento_recorder`. The attacker can intercept or redirect the TCP connection to the gateway. For fund loss, a live strategy must also have a `DB.*` instrument in a valuation. The repository contains no strategy config of this type, and the glossary says that Databento is not a venue that the owners trade on.
+
+**Attack path.**
+
+1. `App::run_loop` builds the client with `LiveClient::builder().key_from_env().dataset(...).build()` and sets no gateway address and no transport option (crates/market_data/src/databento.rs:150-156).
+2. The workspace enables only the `live` feature of the `databento` crate (Cargo.toml:53). The lock file lists no TLS library in the dependencies of that crate (Cargo.lock:678-687). The verifiers read the published crate source: the client opens a plain TCP connection to the dataset gateway on port 13000.
+3. The attacker answers as the gateway, or relays the challenge of the real gateway. The client sends its challenge response in clear text and accepts the reply. No step proves the identity of the gateway.
+4. The attacker sends one symbol mapping for each raw symbol. `SymbolCheck::on_record` accepts each mapping (crates/market_data/src/databento/config.rs:139-144). Without the mappings, `ensure_mapped` stops the recorder after 60 seconds (crates/market_data/src/databento.rs:214-215).
+5. The attacker sends forged `Mbp1Msg`, `Cmbp1Msg`, or `TradeMsg` records. The run loop gives each record to a handler (crates/market_data/src/databento.rs:230-235). The only level filter is a finite price and a positive size (crates/market_data/src/databento.rs:914).
+6. `MarketRuntime::append_event` publishes a `BookSnapshot` envelope with the timestamps of the record and then gives the row to the writer (crates/market_data/src/databento.rs:495-507, :526, :558-573).
+7. A strategy process with a `DB.*` feed applies the envelope as a valid book. The forged `ts_recv` value is the receive timestamp of the envelope, so the stale check passes.
+
+**Impact.** The attacker controls the best bid, the best ask, the trades, the timestamps, and the segment times of each Databento instrument on the live stream and in the archive. If a live strategy has a `DB.*` instrument in a valuation, the strategy sends orders at prices that the attacker selects. The position limits bound the trading loss of one cycle, but the attacker can repeat the cycle. Without such a strategy, the impact is forged archive rows, a view of the subscribed raw symbols, and use of one authenticated session on the vendor account. The API key does not leak: the last five characters and one challenge response are visible.
+
+**Evidence.**
+
+- `crates/market_data/src/databento.rs:150`: `let mut client = LiveClient::builder()` The recorder builds the vendor client. Lines 151-154 set only the key and the dataset.
+- `Cargo.toml:53`: `databento = { version = "0.61", default-features = false, features = ["live"] }` Only the `live` feature is enabled. Cargo.lock:678-687 lists no TLS library for this crate.
+- `crates/market_data/src/databento.rs:231`: `self.handle_mbp1(&symbol_map, mbp1)?;` Each record from the session goes to a handler with no source check.
+- `crates/market_data/src/databento.rs:526`: `vec![LiveMarketDataUpdate::BookSnapshot { bids, asks }]` The levels of the record become the book snapshot on the live stream.
+- `crates/market_data/src/databento.rs:914`: `(price.is_finite() && size > 0.0).then(|| LiveBookLevel::new(price, size))` This is the only filter on a level. There is no price plausibility check.
+- `crates/market_data/src/databento.rs:593`: `ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,` The receive timestamp comes from the record. The envelope uses it at line 564 and the segment time uses it at line 499.
+
+**Existing mitigations.** The login is a challenge and response, so the full API key does not go on the wire. The recorder stops when a raw symbol has no mapping after 60 seconds. The feed validity checks (stale, crossed, gapped) apply to `DB.*` feeds, but a wrong book that does not cross stays valid (docs/architecture/feed-validity.md:17-18), and the attacker sets the timestamps. The historical API uses HTTPS, so a backfill can repair the archive. docs/venues/market-data/databento.md does not tell the operator about the transport limit.
+
+**Recommendation.** No Cargo feature and no client option adds TLS to the live session, so protect the path at the network layer. Add an environment variable for the gateway address to `App::run_loop` in crates/market_data/src/databento.rs and pass it to the address option of the client builder. The operator can then send the session through a private connection or a tunnel that ends on a path that the operator trusts up to the gateway. Write in docs/venues/market-data/databento.md that the live session is clear text and that the gateway is not authenticated. In the `DatabentoEvent` constructors, compare `ts_recv` with the recorder clock and refuse a record with a large difference. Before a strategy uses a `DB.*` feed in a valuation, add a plausibility bound: a maximum price change for each update, or a comparison with a second source.
+
+**Verification.** Four verifiers examined this weakness and all confirmed the plain transport and the path from a forged record to the live stream. Three rate it medium and one rates it high because forged timestamps also defeat the stale check; this entry uses medium, because the attack needs a position on the internet path and a strategy config that the repository does not contain. The verifiers corrected the impact (the API key does not leak, and a relay gives one session, not control of the account). The writer of this entry did not read the crate source; the verifiers report that the crate archive agrees with the checksum at Cargo.lock:677.
+
+<a id="rec-05"></a>
+### REC-05 · Medium · The feed age check for off-chain venues uses only the recorder receive time, so a delayed venue stream stays valid
 
 - Severity: Medium. Status: Verified. Category: risk-control-bypass.
 - Components: Off-chain recorders (Binance, Bybit, OKX, Coinbase, Kraken, Hyperliquid, Lighter); Shared recorder websocket (receive clock); Live envelope consumer; Strategy feed age check (algo_mm_bot)
@@ -255,38 +248,87 @@ The strategy calculates the age of an off-chain feed as strategy time minus the 
 
 **Verification.** Two verifiers examined the weakness for the Binance, Bybit, and OKX recorders and confirmed it at medium. They made the recorder backlog a secondary cause (the writer queue holds 65,536 rows), added the live trading call site, and added the clock synchronization requirement to the fix. The second report (Coinbase, Kraken, Hyperliquid, Lighter, HelloTrade) has no verdict. Its envelope citations for Coinbase, Kraken, Hyperliquid, and Lighter agree with the code, and the strategy check is common to all off-chain venues. The HelloTrade recorder path is not confirmed.
 
+<a id="rec-06"></a>
+### REC-06 · Medium · A dust swap makes the UNIV3 and UNIV4 recorder publish a trade at a price that the attacker selects
+
+- Severity: Medium. Status: Verified. Category: trust-in-external-data.
+- Components: CLMM pool book: PoolBook::trade (crates/market_data/src/clmm/book.rs); CLMM pool venue: PoolVenue::apply_block (crates/market_data/src/clmm/venue.rs); Trade price signals (crates/signals/src/signals/trade_attr_impulse.rs, crates/signals/src/signals/volume_clocked_ema.rs, src/algo_trading/fit_signals/trade_price.py)
+- Locations: `crates/market_data/src/clmm/book.rs:175`, `crates/market_data/src/clmm/book.rs:169`, `crates/market_data/src/clmm/book.rs:107`, `crates/market_data/src/clmm/venue.rs:322`, `crates/signals/src/signals/trade_attr_impulse.rs:65`, `crates/signals/src/signals/volume_clocked_ema.rs:124`, `src/algo_trading/fit_signals/trade_price.py:56`, `docs/venues/market-data/univ4.md:197`
+
+PoolBook::trade calculates the trade price as the quote amount divided by the base amount of the swap, and it rejects only a swap with a zero amount. For a swap of a few raw units, integer rounding in the pool sets the ratio, thus the printed price can be many orders of magnitude from the pool price. The recorder archives this trade and publishes it on the live stream. A signal that reads the trade price of a UNIV3 or UNIV4 instrument gets a value that the attacker selects.
+
+**Attacker.** A market participant. Any account can swap on a recorded pool.
+
+**Preconditions.** The attacker pays gas and a few raw units of a token. A consumer reads the trade price of a UNIV3 or UNIV4 instrument with no size weight, for example TradeAttrImpulse with the attr price, or the min_price and max_price attrs of TradePacketAccumulatorImpulse. No strategy config in the repository reads a UNIV trade price, thus the operator must configure this consumer. No UNIV instrument can be traded or simulated, thus the effect goes only through signals.
+
+**Attack path.**
+
+1. The attacker swaps for an exact output of a very small base amount on a recorded pool, for example 1 raw unit of currency0.
+2. The pool rounds the input up, and probably also rounds the fee up, thus the Swap event has a quote amount of 1 or 2 raw units. The pool contract is not in the repository, thus the exact amount is not confirmed.
+3. PoolVenue::apply_block decodes the Swap log, archives the row, and applies the change to the pool book (crates/market_data/src/clmm/venue.rs:320, crates/market_data/src/clmm/venue.rs:322). UNIV3 and UNIV4 use the same PoolBook code.
+4. PoolBook::apply calls PoolBook::trade (crates/market_data/src/clmm/book.rs:107). The only guard is a zero amount (crates/market_data/src/clmm/book.rs:169).
+5. PoolBook::trade divides each raw amount by its decimal scale and publishes quote / base (crates/market_data/src/clmm/book.rs:175). With 18 base decimals and 6 quote decimals, one raw unit on each side gives a price of 10^12.
+6. The recorder adds the trade to the live updates (crates/market_data/src/clmm/venue.rs:334), and the archive holds the Swap row that gives the same trade in replay.
+7. With a larger dust output, the attacker selects a price between the pool price and that maximum. A dust sale that returns 1 raw quote unit gives a price down to about half of the pool price.
+8. TradeAttrImpulse with the attr price emits the trade price with no check (crates/signals/src/signals/trade_attr_impulse.rs:65).
+
+**Impact.** A signal that reads the trade price of these instruments gets a value that the attacker selects, and a strategy that uses such a signal can quote at a wrong price. A size weight is not a full mitigation: after a start or an invalidation, VolumeClockedEMA emits its first input in full (crates/signals/src/signals/volume_clocked_ema.rs:124) and the value then decays only with traded volume. The fit signal family builds that signal from the trade price (src/algo_trading/fit_signals/trade_price.py:56). Replay, signal sampling, and market statistics read the same false trade from the archive. The Feed book and the pool price (near_price) stay correct, because a trade changes the book only on order-by-order venues (crates/engine/src/market_data_engine.rs:873).
+
+**Evidence.**
+
+- `crates/market_data/src/clmm/book.rs:169`: `if amount0 == 0 || amount1 == 0 {` The only guard. No minimum amount and no comparison with the pool price exist.
+- `crates/market_data/src/clmm/book.rs:175`: `Some(TradeUpdate::new(timestamp_ns, side, quote / base, base))` The price is the ratio of two amounts that can each be one raw unit.
+- `crates/market_data/src/clmm/book.rs:107`: `if let Some(trade) = self.trade(*amount0, *amount1, ctx.timestamp_ns) {` Each Swap of a recorded pool goes to PoolBook::trade and becomes a trade update.
+- `crates/signals/src/signals/trade_attr_impulse.rs:65`: `TradeAttrImpulseKind::Price => event.update.price,` A consumer with no size weight emits the price directly.
+- `src/algo_trading/fit_signals/trade_price.py:56`: `input=TradeAttrImpulse(self.instrument, "price"),` The shipped trade price fit signal uses this input in a VolumeClockedEMA.
+- `docs/venues/market-data/univ4.md:197`: `units of USDC, so rounding alone can move its price by a few percent.` The documentation states only a small error. The code sets no upper limit on the error.
+
+**Existing mitigations.** A swap with a zero amount on one side prints no trade. The trade size is the true dust size, thus signals with a size weight change very little after their first sample. The simulation spec refuses to trade a UNIV3 or UNIV4 instrument (crates/simulator/src/simulator/level_queue.rs:56). The documented source for the pool price is BookField near_price (docs/venues/market-data/univ4.md:167), which the swap does not falsify. No strategy config in the repository reads a UNIV trade price.
+
+**Recommendation.** In PoolBook::trade (crates/market_data/src/clmm/book.rs:168), limit the printed price to the range between the pool price before the swap and the pool price after the swap, adjusted for the fee, or calculate the price from these two pool prices. As an alternative, publish no trade when the base amount or the quote amount is below a minimum number of raw units. Correct docs/venues/market-data/univ4.md:196, because the price error of a dust swap has no upper limit, and tell readers to use near_price for the pool price.
+
+**Verification.** Two verifiers examined the weakness and confirmed it at medium. They corrected the raw amounts in the attack path (the quote amount is probably 2 raw units, which does not change the conclusion), added that the impact needs an operator-configured consumer of an unweighted UNIV trade price, and added that a size weight does not protect the first sample of VolumeClockedEMA.
+
 <a id="rec-07"></a>
 ### REC-07 · Medium · Dust liquidity positions make the UNIV3 and UNIV4 recorder read and store every initialized tick, on the recording task
 
 - Severity: Medium. Status: Verified. Category: denial-of-service.
-- Components: crates/market_data/src/clmm (PoolVenue::verify, PoolVenue::seed, initialized_ticks, pool snapshots)
-- Locations: `crates/market_data/src/clmm/venue.rs:369`, `crates/market_data/src/clmm/venue.rs:286`, `crates/market_data/src/clmm/abi.rs:63`, `crates/market_data/src/clmm/abi.rs:82`, `crates/market_data/src/univ3/chain.rs:29`, `crates/market_data/src/univ4/chain.rs:28`, `crates/market_data/src/univ3/store.rs:221`, `crates/market_data/src/univ4/store.rs:205`
+- Components: CLMM pool venue: PoolVenue::verify, PoolVenue::seed, read_one (crates/market_data/src/clmm/venue.rs); Tick reader initialized_ticks (crates/market_data/src/clmm/abi.rs); UNIV3 and UNIV4 chain readers and snapshot stores (crates/market_data/src/univ3, crates/market_data/src/univ4); On-chain recorder core (crates/market_data/src/onchain/engine.rs, crates/market_data/src/onchain/run.rs)
+- Locations: `crates/market_data/src/clmm/venue.rs:369`, `crates/market_data/src/onchain/engine.rs:505`, `crates/market_data/src/clmm/abi.rs:82`, `crates/market_data/src/univ3/chain.rs:29`, `crates/market_data/src/univ4/chain.rs:28`, `crates/market_data/src/onchain/run.rs:280`, `crates/market_data/src/univ3/store.rs:221`, `crates/market_data/src/clmm/venue.rs:286`
 
-**Attacker.** A market participant. Any account can add liquidity to a Uniswap pool.
+At each window close, the UNIV3 and UNIV4 recorder reads the full state of each pool from the chain, which includes each initialized tick, and it does this on the recording task. Any account can add dust liquidity positions that initialize many ticks of a recorded pool. The read then needs many sequential RPC requests, and the default channel and the proposed channel of all pools of the recorder wait for it. Each minute snapshot also stores each tick that has a net liquidity that is not zero.
 
-**Preconditions.** The attacker pays the gas for one dust position for each tick. No capital stays at risk. The tick spacing limits the count: about 29,575 ticks at spacing 60, 177,455 at spacing 10, and 1,774,545 at spacing 1.
+**Attacker.** A market participant. Any account can add liquidity to a recorded Uniswap pool.
+
+**Preconditions.** The attacker pays the gas for one dust position for each tick, and the positions stay in the pool. No capital stays at risk. The tick spacing of the recorded pool limits the count: about 29,576 ticks at spacing 60, 177,455 at spacing 10, and 1,774,545 at spacing 1. The attacker cannot change the spacing of a pool. The stall time and a rate-limit failure depend on the RPC provider, which the repository does not specify.
 
 **Attack path.**
 
-1. The attacker mints positions with liquidity 1 on adjacent tick ranges of a recorded pool. The positions stay.
-2. For each event, PoolState::modify adds entries to `net` (clmm/pool.rs:54).
-3. Each minute the engine calls OnchainVenue::snapshot. to_stored_snapshot writes one StoredTick for each entry (univ3/store.rs:221, univ4/store.rs:205). The engine keeps these rows in memory until the window closes (engine.rs:586).
-4. At each window boundary Engine::record_to awaits PoolVenue::verify (engine.rs:505). verify calls read_one for each pool (clmm/venue.rs:369).
-5. initialized_ticks reads each bitmap word and then the info of each initialized tick (clmm/abi.rs:63 and :82). UNIV3 sends sequential JSON-RPC batches of 100 eth_getStorageAt calls (univ3/chain.rs:19 and :29). UNIV4 sends sequential extsload calls of 1,000 slots (univ4/chain.rs:18 and :28).
-6. The recording task does not apply blocks during the read. The default channel and the proposed channel stop for all pools of the recorder.
-7. A read error makes verify return an error. The recorder exits. After the restart, PoolVenue::seed does the same read (clmm/venue.rs:286).
+1. The attacker mints dust liquidity positions on many tick ranges of a recorded pool. Each range boundary becomes an initialized tick on chain.
+2. To increase only the chain read, adjacent ranges with equal liquidity are sufficient. The net at each shared tick is then zero, and add_net removes that entry (crates/market_data/src/clmm/pool.rs:125), but the tick stays initialized on chain.
+3. To increase also the snapshot size, the attacker leaves a net that is not zero at each tick, for example with ranges that are not adjacent or with a different liquidity amount on each range. The gas cost has the same order.
+4. At each window boundary, Engine::record_to awaits PoolVenue::verify (crates/market_data/src/onchain/engine.rs:505). verify calls read_one for each pool, with no time limit and no tick limit (crates/market_data/src/clmm/venue.rs:369).
+5. initialized_ticks reads each bitmap word and then one info slot for each set bit (crates/market_data/src/clmm/abi.rs:63, crates/market_data/src/clmm/abi.rs:82). UNIV3 sends sequential JSON-RPC batches of 100 eth_getStorageAt calls (crates/market_data/src/univ3/chain.rs:29). UNIV4 sends sequential extsload calls of 1,000 slots (crates/market_data/src/univ4/chain.rs:28).
+6. The follow loop awaits engine.record_to in one select arm (crates/market_data/src/onchain/run.rs:280). During the read, the recorder applies no blocks and does not poll the proposed logs. The live stream of each pool of the recorder stops.
+7. Each minute, the snapshot writes one StoredTick for each net entry (crates/market_data/src/univ3/store.rs:221, crates/market_data/src/univ4/store.rs:205). The engine holds these rows in memory until the window closes (crates/market_data/src/onchain/engine.rs:587).
+8. A read error makes verify return an error and the recorder exits. After the restart, PoolVenue::seed does the same full read (crates/market_data/src/clmm/venue.rs:286).
 
-**Impact.** The live stream of each pool in the recorder stops for the read time at each window boundary. Windows are UTC-aligned, thus the attacker knows the time. With 177,455 ticks, UNIV3 sends about 1,775 batches in each window for each pool. A rate limit can then stop the recorder and can prevent the restart. Memory use increases with ticks times 15 snapshots for each window. Disk use increases. Strategies that use UNIV3 or UNIV4 as an input get stale or invalid feeds.
+**Impact.** The live stream of each pool in the recorder stops for the read time at each window boundary. Windows are UTC-aligned, thus the attacker knows the time. With 177,455 initialized ticks, UNIV3 sends about 1,775 sequential batches for one pool in each window. If the RPC provider limits the rate or the read fails, the recorder exits and the same read at startup can fail again. With nets that are not zero, memory use grows with the tick count times the 15 snapshots of a window, and disk use grows. The recorder unit has no MemoryMax line (src/algo_trading/deployment/services.py:403), thus the growth can cause an out-of-memory condition that stops other recorders on the host. A strategy that uses a UNIV3 or UNIV4 instrument as a signal input gets a stale Feed and its orders are cancelled. The documentation says that nothing trades these pools, thus the impact is a delayed or stale reference feed, more RPC load, and more memory.
 
 **Evidence.**
 
-- `crates/market_data/src/onchain/engine.rs:505`: `` `self.venue.verify(&mut self.state, &self.last_block).await?;` crates/market_data/src/clmm/venue.rs:369 `let chain = self.read_one(pool, at.number).await?;` crates/market_data/src/clmm/abi.rs:82 `let infos = read(ticks.iter().map(|tick| tick_slot(*tick)).collect()).await?;` crates/market_data/src/univ3/chain.rs:19 `const SLOTS_PER_BATCH: usize = 100;` and :29 `for chunk in slots.chunks(SLOTS_PER_BATCH) {` crates/market_data/src/univ4/store.rs:205-207 `ticks: pool` `.net` `.iter()` ``
+- `crates/market_data/src/onchain/engine.rs:505`: `self.venue.verify(&mut self.state, &self.last_block).await?;` The window check runs on the recording task, before publish_window.
+- `crates/market_data/src/clmm/venue.rs:369`: `let chain = self.read_one(pool, at.number).await?;` verify reads each pool fully. An error stops the recorder.
+- `crates/market_data/src/clmm/abi.rs:82`: `let infos = read(ticks.iter().map(|tick| tick_slot(*tick)).collect()).await?;` One info slot is read for each initialized tick. No limit exists.
+- `crates/market_data/src/univ3/chain.rs:29`: `for chunk in slots.chunks(SLOTS_PER_BATCH) {` The batches of 100 slots (line 19) go out one after the other.
+- `crates/market_data/src/onchain/run.rs:280`: `engine.record_to(source, settings, &mut tee, finalized).await?;` The follow loop waits in this select arm, thus the proposed channel also stops.
+- `crates/market_data/src/univ3/store.rs:224`: `.map(|(tick, net)| StoredTick {` Each minute snapshot stores one row entry for each net entry of the pool.
 
-**Existing mitigations.** The drawn book has a limit of 500 ticks on each side (clmm/book.rs:36), thus the work for each event has a limit. The tick spacing limits the tick count. retry_state_lag and the RPC retries hide short failures. The window writer compresses on a different thread.
+**Existing mitigations.** The drawn book has a limit of 500 ticks on each side (crates/market_data/src/clmm/book.rs:36), thus the work for each event has a limit. The tick spacing limits the tick count. add_net removes a net entry that becomes zero, thus equal adjacent dust ranges do not increase the snapshots. retry_state_lag retries only state lag errors. The window writer compresses on a different thread. The stale Feed rule (data more than 30 s old, or 90 s of silence on chain, docs/architecture/feed-validity.md:59) cancels the orders of a strategy that reads the feed, thus a long read gives a held strategy and not a price from old data. The documentation says that nothing trades these pools (docs/venues/market-data/univ3.md:5).
 
-**Recommendation.** Move the pool check off the recording task, with a pinned block. Check only the ticks near the drawn depth in each window, and check the full pool at a lower rate. Set a time limit for the check and continue when it expires. Do not write all ticks in each snapshot when they did not change. Add an alarm for the tick count of a pool.
+**Recommendation.** Move the pool check of PoolVenue::verify off the recording task, with a pinned block, and apply its result when it completes. In each window, check only the ticks near the drawn depth, and check the full pool at a lower rate. Give read_one a time limit in verify and continue recording when the limit expires. In to_stored_snapshot (crates/market_data/src/univ3/store.rs and crates/market_data/src/univ4/store.rs), do not write all ticks in each minute snapshot when they did not change. Add an alarm for the tick count of a pool, and add MemoryMax to recorder_unit in src/algo_trading/deployment/services.py.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Attack path step 1 needs a correction. Adjacent ranges with equal liquidity cancel at each shared tick: `add_net` removes an entry that becomes zero (`if *entry == 0 { net.remove(&tick); }`, crates/market_data/src/clmm/pool.rs:121-131), and `initialized_ticks` also skips zero values (`if value != 0`, crates/market_data/src/clmm/abi.rs:91-95). With that pattern the RPC read cost stays, because the bitmap bit stays set on chain, but the snapshot, memory, and disk growth do not occur. The attacker must use ranges that do not cancel, for example a different liquidity amount on each adjacent range, or ranges that are not adjacent. This change is easy for the attacker. Add to the impact: the recorder unit has no `MemoryMax` (src/algo_trading/deployment/services.py:402-407), thus memory growth can cause a host out-of-memory condition that stops other recorders. Add to the existing mitigations: the stale rule (30 s late data, 90 s silence) cancels the orders of a strategy that reads the feed, thus a long read gives a held strategy and not a price from old data. The rate-limit claim depends on the RPC provider, and the repository cannot confirm it. Correction from a verifier: Correct step 1 to step 3 of the attack path. Dust positions with equal liquidity on adjacent ranges leave a net of zero at each shared tick, and pool.rs:125-127 removes that entry. This variant increases only the chain read (the bitmap bits stay set). To increase the snapshot size, the memory use, and the disk use, the attacker must leave a net that is not zero at each tick, for example with separate ranges or with different liquidity amounts. The gas cost has the same order. Also state that the stall time and the rate limit exit depend on the RPC provider, which the repository does not specify. The locations and the recommendation are correct.
+**Verification.** Two verifiers examined the weakness and confirmed it at medium with changes. They corrected the first steps of the attack path: equal adjacent dust ranges cancel in the net map, thus they increase only the chain read, and the snapshot, memory, and disk growth need nets that are not zero. They also said that the stall time and the rate-limit exit depend on the RPC provider and are not confirmed from the repository.
 
 <a id="rec-08"></a>
 ### REC-08 · Medium · The Bybit recorder publishes block trades and RPI trades as order-book trades, and the Engine clears each level that the trade price crosses
@@ -329,48 +371,129 @@ The Bybit recorder reads the block trade flag (`BT`) and the Retail Price Improv
 **Verification.** Two verifiers examined the weakness and confirmed the code path at medium with medium confidence. They corrected the removal rule to strict, rated the RPI path low on its own, made the duration dependent on market activity, and stated that the block trade venue behavior is not verifiable from the repository. A second report of the same weakness has no verdict, and the code supports its statements that this entry uses.
 
 <a id="rec-09"></a>
-### REC-09 · Medium · The on-chain recorder core keeps each row of the open window in memory, and an on-chain participant sets the row count
+### REC-09 · Medium · The Crystal normalizer drops a fill that comes before its placement entry and then publishes the order at its full initial size
 
-- Severity: Medium. Status: Verified. Category: denial-of-service.
-- Components: On-chain recorder core: window buffer and window writer (crates/market_data/src/onchain/engine.rs, window_writer.rs, files.rs)
-- Locations: `crates/market_data/src/onchain/engine.rs:50`, `crates/market_data/src/onchain/engine.rs:685`, `crates/market_data/src/onchain/engine.rs:733`, `crates/market_data/src/onchain/window_writer.rs:68`, `crates/market_data/src/onchain/files.rs:207`, `crates/market_data/src/kuru2/venue.rs:225`, `crates/market_data/src/kuru2/store.rs:4`, `crates/market_data/src/perpl/venue.rs:185`
+- Severity: Medium. Status: Verified. Category: trust-in-external-data.
+- Components: Crystal recorder: per-order normalizer (CrystalBookState); Crystal live stream, book snapshots, and archive; Crystal replay and strategy simulation
+- Locations: `crates/market_data/src/crystal/normalize.rs:347`, `crates/market_data/src/crystal/normalize.rs:268`, `crates/market_data/src/crystal/venue.rs:260`, `crates/market_data/src/crystal/event_book.rs:73`, `crates/market_data/src/crystal/replay.rs:90`, `crates/market_data/src/onchain/engine.rs:505`, `crates/runtime/src/bin/algo_mm_bot.rs:2024`, `crates/market_data/src/crystal/order_events_tests.rs:59`
 
-**Attacker.** A market participant who sends transactions to a recorded on-chain market. The attacker needs no special position.
+The Crystal recorder applies router logs in log order. When a Fill log names an order that is not in the book, the normalizer publishes a trade only and keeps no record of the fill. When the buffered OrdersUpdated entry that places this order follows, the normalizer inserts the order with its initial size. The repository documents this log order for the level oracle, but the per-order normalizer has no equivalent step. The published book then holds an order, or a part of an order, that does not exist on the chain.
 
-**Preconditions.** The attacker pays the gas for many logs of a recorded market in one 15-minute window. The buffered rows must become larger than the free memory of the host. I estimate about 4 KB of heap for one KURU2 row (31 fields, each an owned field name and an Avro value). I did not measure this, and I did not confirm the gas cost of one record.
+**Attacker.** A market participant on Crystal who controls the maker side and the taker side of one transaction. The same defect also occurs with no attacker, when a normal transaction places and fills one order in one call.
+
+**Preconditions.** 1. The router emits the Fill of a new order before the buffered OrdersUpdated entry that places this order. The repository states this log order in a code comment and in a synthetic test fixture. The contract source is not in the repository, and the recorded mainnet test data does not show this case. This precondition is not confirmed. 2. One router call can hold the placement and a taker order. The repository names a `batchOrders` router function but does not show that a batch accepts a taker action. This is an assumption. 3. A self-trade is possible. Self-trade prevention is an option of the taker order, and a recorded mainnet receipt in the test data has one owner on the Fill log and on the Trade log. 4. The price of the phantom order is strictly inside the real spread. At or behind the best price, the taker order must first fill the orders of other makers. 5. A strategy uses the Crystal book as a pricing input.
 
 **Attack path.**
 
-1. The attacker sends transactions that make a recorded market emit many records in one window. KURU2 records one row for each packed record, sentinels included (kuru2/store.rs:4-5; kuru2/venue.rs:222-225). Perpl records one row for each order request of a recorded market, and the exchange emits the request log before it validates the request (perpl/venue.rs:184-189; perpl/mod.rs:314-316).
-2. Engine::apply() pushes each row, a decoded Avro record value, to MarketWindow.rows (engine.rs:677-692).
-3. The rows stay in memory until the first block after the window end (engine.rs:496-510; docs/reference/market-data-spec/onchain-engine.md:61-62). The core has no row limit and writes nothing to disk before that.
-4. At the window end, publish_window() moves the rows to an unbounded channel (window_writer.rs:68, 106-110). encode() clones each row while it writes (files.rs:204-209).
-5. The process uses all memory and the kernel stops it. The recorder unit has Restart=always and no MemoryMax (services.py:376-414).
-6. After the restart, the core seeds from the newest archived book snapshot and reads the open window again (engine.rs:8-10; onchain-engine.md:92-95). It builds the same rows, and the stop repeats.
+1. The attacker sends one router call. The call places a limit order X at a price inside the spread and fills X with a taker order that does not use self-trade prevention.
+2. The transaction emits the Fill log for X first. The OrdersUpdated entry that places X with its initial size follows.
+3. CrystalVenue::apply_block applies each decoded event in log order and sends each update to the live stream (crates/market_data/src/crystal/venue.rs:257-261).
+4. CrystalBookState::normalize_event gets the Fill. X is not in the book. The function publishes a trade only and returns (crates/market_data/src/crystal/normalize.rs:346-355).
+5. normalize_event gets the Place entry. It inserts X with the initial size and publishes an OrderPlaced update (crates/market_data/src/crystal/normalize.rs:268, :279-283).
+6. The stale-order rule removes nothing, because no order on the other side crosses the price of X.
+7. X does not exist on the chain. X stays in the recorder book, in the minute book snapshots of the window, in the archive, and in the Feed of each consumer.
 
-**Impact.** The recorder of the venue cannot go past the window, so recording and the live stream of that venue stay down until an operator changes the host or the archive by hand. Strategy processes that use this live stream hold the feed stale and cancel their orders. Before the kernel stops the recorder, the other units on the host lose memory, because the unit has no limit. A later backfill over the same blocks fails in the same way.
+**Impact.** The live stream shows an order that does not exist. The attacker selects the side and the size, and a price inside the real spread. The cost is the taker fee of a self-trade (approximately 3 bps of the notional with the default fees) and gas. A real resting order gives a similar book change, so the gain for the attacker is a spoof with no execution risk and no locked funds. A strategy whose valuation reads the Crystal book can move its orders by less than the real spread. The attack does not forge fills or position, because order entry reads its own logs. The phantom stays until a trade goes through its price, a resting order on the other side crosses it, a later event uses the same `price:order_id` key, the publisher session changes, or a recorder book snapshot arrives while the Feed is not valid. The verification walk at the window boundary repairs the recorder book and the subsequent book snapshots only. It does not seed valid consumers again. Replay and strategy simulation use the same normalizer and show the same error. When the fill is partial, the book shows the filled part as extra size. The order entry documentation says that no funded order has gone through the Crystal adapter.
 
 **Evidence.**
 
-- `crates/market_data/src/onchain/engine.rs:50`: `` `rows: Vec<AvroValue>,` ``
-- `crates/market_data/src/onchain/engine.rs:684-685`: `` `match window.markets.get_mut(&key.dir) { Some(buffered) => buffered.rows.push(row),` ``
-- `crates/market_data/src/onchain/engine.rs:733`: `` `rows: std::mem::take(rows),` ``
-- `crates/market_data/src/onchain/window_writer.rs:68`: `` `let (jobs, job_receiver) = mpsc::channel::<Job>();` ``
-- `crates/market_data/src/onchain/files.rs:207`: `` `.append(row.clone())` ``
-- `docs/reference/market-data-spec/onchain-engine.md:62`: `` `Rows are buffered in memory until then.` ``
-- `crates/market_data/src/kuru2/store.rs:4-5`: `` `one row per decoded record, in chain order, sentinels included.` ``
-- `crates/market_data/src/kuru2/venue.rs:225`: `` `.push((index, apache_avro::to_value(to_stored_event(record))?));` ``
-- `crates/market_data/src/perpl/mod.rs:315-316`: `` `the exchange emits the request log before validating it, and submitting orders is permissionless, so a rejected order is still mined.` ``
-- `src/algo_trading/deployment/services.py:403`: `` `"Restart=always",` (recorder_unit, lines 376-414, sets no MemoryMax; the Live Viewer unit sets it at line 458). ``
+- `crates/market_data/src/crystal/event_book.rs:73`: `/// OrdersUpdated is buffered and may follow fills of newly placed orders.` The repository documents the log order. The level oracle sums the deltas of a block for this reason. The per-order normalizer does not.
+- `crates/market_data/src/crystal/normalize.rs:347`: `if !tracked {` A Fill of an order that is not in the book goes into this branch. The branch pushes a trade update at line 350 and returns at line 354. It keeps no record of the fill.
+- `crates/market_data/src/crystal/normalize.rs:268`: `self.insert(side, price_raw, order_id, size_raw);` The subsequent Place entry inserts the order with the initial size. No code subtracts an earlier fill.
+- `crates/market_data/src/crystal/venue.rs:260`: `for update in state.books[index].apply_decoded(event, &ctx, &maker) {` apply_block applies each event in log order and pushes each update to the live output at line 261. There is no netting for each transaction.
+- `crates/market_data/src/crystal/replay.rs:90`: `Ok(book.apply_decoded(decoded, &ctx, &maker))` Replay uses the same normalizer, so replay and strategy simulation build the same wrong book.
+- `crates/runtime/src/bin/algo_mm_bot.rs:2024`: `} else if market_data.feed_is_valid(instrument) {` The live runtime drops a recorder book snapshot (line 2025, `continue;`) while the Feed is valid. Thus a repaired book snapshot does not correct a seeded consumer.
 
-**Existing mitigations.** None found in the on-chain recorder core. BATCH_BLOCKS limits one eth_getLogs request, not the window. The background writer moves compression off the recording task, but its queue has no limit. Perpl clamps caller-chosen fields, so one request cannot stop the decoder (crates/market_data/src/perpl/mod.rs:321-323). The gas cost of the logs is the only limit for the attacker.
+**Existing mitigations.** The stale-order rule removes the phantom when a trade or a new resting order crosses it (crates/market_data/src/crystal/normalize.rs:248). CrystalVenue::verify replaces the recorder book with a chain walk at each window boundary (crates/market_data/src/crystal/venue.rs:306-317, called only at crates/market_data/src/onchain/engine.rs:505). This repair changes the recorder book and the subsequent book snapshots only. docs/reference/market-data-spec/onchain-engine.md:204 says that no consumer is seeded again for the repair. A Crystal resting order must be post-only, so the chain refuses a strategy order that crosses the real book. Order entry gets fills from its own log polling (docs/venues/market-data/crystal.md:86).
 
-**Recommendation.** Write rows to the partial segment while the window is open (encoded Avro blocks), so that memory does not grow with the window. As an alternative, set a row limit for each market and window and split the segment at the limit. Make the writer channel bounded. Set MemoryMax on the recorder units, as the Live Viewer unit does. Give the operator a documented procedure to pass a window that is too large.
+**Recommendation.** First, confirm the log order against the Crystal contract source at the commit that docs/operations/data-backfill/crystal.md:99 pins, or against a recorded mainnet transaction that places and fills one order in one call. Then change CrystalBookState::normalize_event in crates/market_data/src/crystal/normalize.rs: in the untracked branch of the Fill arm, keep the fill (order key and remaining size) for the current transaction. In the Place arm, insert the remaining size when a kept fill exists for the key, and insert nothing when the remaining size is zero. Clear the kept fills at the end of the transaction. Add a normalizer test that runs CrystalBookState on tests/fixtures/crystal_event_book.json and compares the book of each block with EventBook. No such test exists: only order_events_tests.rs and event_book_tests.rs read the fixture, and neither test uses the normalizer. Start a new publisher session when CrystalVenue::verify finds a difference, so that consumers seed again from the repaired book.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: No change to the severity or the locations. Two notes on the calibration. 1. The cost of the attack is not verifiable from the repository. The gas for one record, the block gas limit, and the size of one buffered row are estimates of the reviewer; state them as such. 2. Impact: the statement that other units on the host lose memory is correct in principle, because the unit has no limit and the viewer shares the host. The kernel most probably stops the recorder first, because it holds the most memory. State the main impact as a repeating stop of one venue recorder, and a stale Feed for each strategy that reads its live stream. Recovery for KURU2 needs more memory or a code change, because the recorder cannot start after the window without the events of that window.
+**Verification.** Three verifiers examined the weakness and all three confirmed the code defect with changes. Each verifier decoded the synthetic fixture independently and got the same result (level oracle 3e18, per-order rules 5e18 at one price). All three decreased the severity from high to medium, because the log order is not confirmed against the contract or mainnet data, the phantom price is limited to the real spread, and the attack does not forge fills or position. They also corrected the attack path (one router call and no self-trade prevention are assumptions) and removed the claim of certain profit against moved quotes.
 
 <a id="rec-10"></a>
-### REC-10 · Medium · A Perpl clearing or position-close log in a taker request makes the recorder remove a different maker order that is filled in part
+### REC-10 · Medium · The Crystal verification walk runs on the recording task with no time limit, and the number of resting orders sets its duration
+
+- Severity: Medium. Status: Verified. Category: denial-of-service.
+- Components: Crystal recorder: window-boundary verification and seed walk; On-chain recorder engine (follow loop); Crystal live stream (default and proposed channels)
+- Locations: `crates/market_data/src/onchain/engine.rs:505`, `crates/market_data/src/crystal/venue.rs:307`, `crates/market_data/src/crystal/venue.rs:89`, `crates/market_data/src/crystal/seed.rs:134`, `crates/market_data/src/crystal/seed.rs:142`, `crates/market_data/src/onchain/run.rs:280`, `crates/market_data/src/crystal/event_seed.rs:83`, `docs/venues/market-data/crystal.md:128`
+
+At each window boundary, the on-chain recorder engine awaits the Crystal verification walk before it publishes the window and applies more blocks. The walk makes one `eth_call` for each price level and one for each resting order, in series, over the full depth of the book, with no time limit. A market participant who keeps many small orders resting makes the walk long, and the Crystal live stream is silent for the walk time. When the walk is longer than 30 s, each consumer Feed goes stale and the live runtime cancels every open order.
+
+**Attacker.** A market participant on Crystal who keeps many small orders resting on a recorded market.
+
+**Preconditions.** The Crystal recorder runs in follow mode, as the example production services config shows. The attacker has capital for the orders, and the capital returns when the attacker cancels them. The minimum order value in the recorded test market is small (5 USDC in the test data at crates/venues/src/crystal/definition.rs:306). The repository does not show a limit on resting orders for each account, and the exchange contract is not in the repository. The time for each call is an estimate: the documentation gives 546 serial calls in 25 s for the Perpl walk on the public endpoint, which is the default Crystal endpoint. With a dedicated RPC node, the attacker needs more orders in proportion.
+
+**Attack path.**
+
+1. The attacker places many small resting orders on a recorded market. The orders can be far from the best prices, because the walk reads the full tick distance (crates/market_data/src/crystal/event_seed.rs:83-90).
+2. At a window boundary, Engine::record_to awaits venue.verify before it publishes the window and applies more blocks (crates/market_data/src/onchain/engine.rs:505).
+3. The follow loop awaits record_to inside its select branch (crates/market_data/src/onchain/run.rs:280). The default channel and the proposed channel both stop during the walk.
+4. CrystalVenue::verify walks each market, one after the other (crates/market_data/src/crystal/venue.rs:307, :88-89).
+5. seed_orders makes one call for each price level and one call for each order, in series (crates/market_data/src/crystal/seed.rs:134, :141-142). At approximately 46 ms for each call, approximately 650 resting orders make the walk longer than 30 s.
+6. During the walk, the recorder publishes no update and no book snapshot. After the walk, the first envelope has a block time that is as old as the walk.
+7. A consumer marks the Feed stale when an update arrives more than 30 s old, or when no envelope arrives for 90 s. The live runtime then cancels every open order. The Feed becomes valid again only when an update arrives less than 2 s old.
+8. An RPC error in the walk goes out of verify with the `?` operator. The recorder stops, and the restart runs the same walk in CrystalVenue::seed (crates/market_data/src/crystal/venue.rs:220).
+
+**Impact.** The Crystal live stream stops at each 15-minute window boundary for the walk time. A strategy quotes on an old Crystal book during the walk, for a maximum of 90 s, and then cancels its orders with the trigger `stale_feed`. The attacker selects the walk time with the number of resting orders and knows the boundary times in advance. Fills and position stay correct, because order entry reads its own logs and not the live stream. Other Feeds continue. The loss from old quotes depends on how the strategy uses the Crystal book. At 100000 orders on one price level, the walk returns an error, and the recorder then fails at each start until the level becomes smaller. Each book event also costs time in proportion to the number of resting orders (quantity_at, crates/market_data/src/crystal/normalize.rs:169).
+
+**Evidence.**
+
+- `crates/market_data/src/onchain/engine.rs:505`: `self.venue.verify(&mut self.state, &self.last_block).await?;` The engine awaits the walk on the recording task before it publishes the window (line 507) and before it applies more blocks (line 518).
+- `crates/market_data/src/onchain/run.rs:280`: `engine.record_to(source, settings, &mut tee, finalized).await?;` The follow loop awaits record_to in a select branch, so the task publishes no finalized block and no proposed block during the walk.
+- `crates/market_data/src/crystal/venue.rs:307`: `let walks = self.walk_at(&at.hash).await?;` verify has no time limit. An error goes out with `?` and stops the recorder.
+- `crates/market_data/src/crystal/seed.rs:134`: `let mut pointer = level_head(rpc, config, market, hash, price).await?;` One serial call for each price level.
+- `crates/market_data/src/crystal/seed.rs:142`: `order_size_and_next(rpc, config, market, hash, price, pointer).await?;` One serial call for each resting order. The only limit is MAX_ORDERS_PER_LEVEL = 100_000 at seed.rs:32.
+- `crates/runtime/src/bin/algo_mm_bot.rs:1501`: `const STALE_FEED_AGE_NS: u64 = 30_000_000_000;` A Feed goes stale when an update arrives more than 30 s old (algo_mm_bot.rs:1610). The on-chain silence limit is 60 s plus this value (crates/runtime/src/bin/algo_mm_bot/feed_silence.rs:28).
+
+**Existing mitigations.** MAX_ORDERS_PER_LEVEL stops the walk of one price level at 100000 orders, with an error (crates/market_data/src/crystal/seed.rs:32, :137-140). The stale-age rule and the 90 s silence limit bound the time that a strategy quotes on an old book, and the live runtime cancels every open order when a Feed goes stale (docs/architecture/feed-validity.md:132-136). The walk retries on RPC state lag. The walk has no time limit and no depth limit: docs/venues/market-data/crystal.md:128-129 says that `CRYSTAL_DISTANCE` and `CRYSTAL_MAX_LEVELS` bound the walk, but event_seed::levels sends the full tick distance to the contract.
+
+**Recommendation.** Move the walk off the recording task. In Engine::record_to (crates/market_data/src/onchain/engine.rs:505), start CrystalVenue::verify as a separate task on a copy of the book at the boundary block, continue to apply and publish blocks, and apply the result when it is complete. Give the walk a time limit below the 30 s stale age (STALE_FEED_AGE_NS). When the limit expires, log the event and continue to record without the repair. Send the `level_head` and `order_size_and_next` calls of seed_orders in JSON-RPC batches. Report the walk time and the number of walked orders as a metric. Correct docs/venues/market-data/crystal.md:128-129, or apply `CRYSTAL_DISTANCE` and `CRYSTAL_MAX_LEVELS` to the walk in crates/market_data/src/crystal/event_seed.rs.
+
+**Verification.** Two verifiers examined the weakness and both confirmed it at medium, with changes. They corrected the threshold (the Feed goes stale after a walk of 30 s, thus approximately 650 orders are sufficient, not 2000), made the claim about trades against old quotes weaker (fills come from order entry, and the time on an old book has a maximum of 90 s), and found that the documented walk limits do not apply to the walk. The time for each call is an estimate from the Perpl walk on the public endpoint, and the absence of a limit on resting orders for each account is not confirmed.
+
+<a id="rec-11"></a>
+### REC-11 · Medium · The on-chain recorder core keeps each row of the open window in memory, and an on-chain participant sets the row count
+
+- Severity: Medium. Status: Verified. Category: denial-of-service.
+- Components: On-chain recorder core: window buffer (crates/market_data/src/onchain/engine.rs); Window writer and encoder (crates/market_data/src/onchain/window_writer.rs, crates/market_data/src/onchain/files.rs); KURU2 and Perpl venues on the shared on-chain recorder (crates/market_data/src/kuru2/venue.rs, crates/market_data/src/perpl/venue.rs); Recorder unit generator (src/algo_trading/deployment/services.py)
+- Locations: `crates/market_data/src/onchain/engine.rs:685`, `crates/market_data/src/onchain/engine.rs:50`, `crates/market_data/src/onchain/engine.rs:733`, `crates/market_data/src/onchain/window_writer.rs:68`, `crates/market_data/src/onchain/files.rs:207`, `crates/market_data/src/kuru2/venue.rs:225`, `crates/market_data/src/perpl/venue.rs:185`, `src/algo_trading/deployment/services.py:403`
+
+The on-chain recorder core holds each decoded row of the open 15-minute window in memory and writes nothing to disk before the window closes. The core has no row limit and no byte limit, and the recorder unit has no memory limit. A market participant who pays gas for many logs of a recorded market in one window can make the recorder use all memory. After each restart the recorder reads the same window again, thus the stop repeats.
+
+**Attacker.** A market participant who sends transactions to a recorded on-chain market. The attacker needs no special position and pays gas only.
+
+**Preconditions.** The attacker pays the gas for a very large number of records of one recorded market in one 15-minute window. The buffered rows must become larger than the free memory of the host. The repository does not give the gas cost of one record, the block gas limit, or the heap size of one buffered row. The cost of the attack is thus an estimate (some kilobytes of heap for each row, and millions of records in one window).
+
+**Attack path.**
+
+1. The attacker sends transactions that make a recorded market emit many records in one window.
+2. On KURU2, the recorder stores one row for each decoded record, sentinels included (crates/market_data/src/kuru2/store.rs:4, crates/market_data/src/kuru2/venue.rs:225).
+3. On Perpl, the recorder stores one row for each order request of a recorded market (crates/market_data/src/perpl/venue.rs:185). The exchange emits the request log before it validates the request, thus rejected orders also make rows (crates/market_data/src/perpl/mod.rs:315).
+4. Engine::apply pushes each row, a decoded Avro value, to the row buffer of the market (crates/market_data/src/onchain/engine.rs:685). No row count and no byte count stops the push.
+5. The rows stay in memory until the first block at or after the window end. publish_window then moves the rows to a channel that has no bound (crates/market_data/src/onchain/engine.rs:733, crates/market_data/src/onchain/window_writer.rs:68).
+6. The encoder builds the complete file in memory and clones each row during the append (crates/market_data/src/onchain/files.rs:193, crates/market_data/src/onchain/files.rs:207). At the window end the process thus holds all rows and the encoded file.
+7. The process uses all memory and the kernel stops it. The recorder unit has Restart=always and no MemoryMax line, thus systemd starts the recorder again (src/algo_trading/deployment/services.py:403).
+8. After the restart, the recorder reads the open window again (crates/market_data/src/onchain/engine.rs:9). The chain data does not change, thus the recorder builds the same rows and stops again.
+
+**Impact.** The recorder of one venue stops again and again and cannot go past the window. Recording and the live stream of that venue stay down. Each strategy that reads this live stream holds a stale Feed and cancels its orders, which is a safe failure. No funds, keys, or data integrity are at risk. The unit has no memory limit and the documentation of the Live Viewer unit says that the recorders share a host, thus other units can lose memory before the kernel stops the recorder. The kernel most probably stops the recorder first, because it holds the most memory. For KURU2 the operator cannot skip the window, because the recorder builds the book from events only (docs/venues/market-data/kuru2.md:15). Recovery then needs more memory or a code change. A later backfill of the same blocks has the same problem.
+
+**Evidence.**
+
+- `crates/market_data/src/onchain/engine.rs:50`: `rows: Vec<AvroValue>,` The open window holds decoded rows in a vector with no limit.
+- `crates/market_data/src/onchain/engine.rs:685`: `Some(buffered) => buffered.rows.push(row),` Engine::apply pushes each archived row. No count check and no byte check exist.
+- `docs/reference/market-data-spec/onchain-engine.md:62`: `after the window end is processed. Rows are buffered in memory until then.` The specification confirms that rows stay in memory until the window closes.
+- `crates/market_data/src/onchain/files.rs:207`: `.append(row.clone())` The encoder clones each row and writes the full file to an in-memory Vec (line 193).
+- `crates/market_data/src/perpl/mod.rs:316`: `/// submitting orders is permissionless, so a rejected order is still mined.` A participant can make request logs without a valid order. Each one of a recorded market becomes a row.
+- `src/algo_trading/deployment/services.py:403`: `"Restart=always",` recorder_unit (lines 376-415) sets no MemoryMax. Only the Live Viewer unit sets it (line 458).
+
+**Existing mitigations.** The gas cost of the logs is the only limit for the attacker. The window writer thread moves compression off the recording task, but its queue has no bound. Perpl clamps caller-chosen fields, thus one request cannot stop the decoder (crates/market_data/src/perpl/mod.rs:321). The stale Feed rule cancels the orders of a strategy that reads the stopped live stream. The on-chain recorder core has no row limit, no byte limit, and no partial write.
+
+**Recommendation.** In crates/market_data/src/onchain/engine.rs, do not keep the full window in MarketWindow.rows. Write encoded Avro blocks to a partial segment while the window is open, and rename the file when the window closes. As a smaller change, add a row limit or byte limit for each market and window in Engine::apply and fail with a clear error, or write a marker row, at the limit. Make the job channel in WindowWriter::spawn (crates/market_data/src/onchain/window_writer.rs:68) a bounded channel. Add a MemoryMax line to recorder_unit in src/algo_trading/deployment/services.py, as the Live Viewer unit has. Document an operator procedure for a window that is too large.
+
+**Verification.** Two verifiers examined the weakness and confirmed it at medium with no change to the locations. They corrected the calibration: the gas cost and the row size are estimates that the repository cannot confirm, and the main impact is a repeating stop of one venue recorder with a stale Feed for its consumers. A second report of the same weakness for Perpl has no verdict; the writer of this entry checked its Perpl row path in the code.
+
+<a id="rec-12"></a>
+### REC-12 · Medium · A Perpl clearing or position-close log in a taker request makes the recorder remove a different maker order that is filled in part
 
 - Severity: Medium (as reported). Status: Not verified. Category: trust-in-external-data.
 - Components: Perpl recorder: event normalizer and book
@@ -399,126 +522,30 @@ The Bybit recorder reads the block trade flag (`BT`) and the Retail Price Improv
 
 **Recommendation.** Store the account and the order from the ClearingRemainingOrderLockBeyondBalance log in the context. Force the removal only for the maker fill of that order, then clear the flag. For the PositionClosed rule, compare the account of the position with the account of the maker order. Add tests with two makers in one request.
 
-**Verification.** 1 of 1 verifier checks confirm the weakness. Verification is not complete.
-
-<a id="rec-11"></a>
-### REC-11 · Medium · A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check
-
-- Severity: Medium (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: ClickHouseLogSource and ClickHouseClient (crates/market_data/src/onchain/source.rs, crates/market_data/src/clickhouse.rs)
-- Locations: `crates/market_data/src/onchain/source.rs:347`, `crates/market_data/src/onchain/source.rs:363`, `crates/market_data/src/onchain/source.rs:263`, `crates/market_data/src/clickhouse.rs:19`, `crates/market_data/src/clickhouse.rs:91`, `crates/market_data/src/clickhouse.rs:159`, `crates/market_data/src/kuru2/venue.rs:261`, `crates/market_data/src/kuru2/archive.rs:135`
-
-**Attacker.** A malicious or compromised data vendor that operates the ClickHouse mirror. An attacker on the network path when CLICKHOUSE_URL uses http.
-
-**Preconditions.** An operator runs a bounded backfill of KURU2, Crystal, or Perpl with CLICKHOUSE_URL set. The operator then promotes the result into the archive. The KURU2 start instructions recommend this type of backfill for a new archive.
-
-**Attack path.**
-
-1. run_from_env() selects ClickHouseLogSource when CLICKHOUSE_URL and END_BLOCK are set (kuru2/archive.rs:135-143; crystal/archive.rs:60-68; perpl/mod.rs:250-257).
-2. ClickHouseLogSource::logs() returns the rows of logs_by_address as logs (source.rs:346-355; clickhouse.rs:70-95). ClickHouseLogSource::block() returns the mirror header first, and asks the RPC only when the mirror has none (source.rs:362-371).
-3. Engine::apply() builds rows and book snapshots from these logs. No code compares a mirror block hash or a log count with the RPC, although the same struct holds an RPC source (source.rs:250-256).
-4. The KURU2 verify() returns immediately for a block older than 10 minutes, so a backfill gets no comparison with the chain (kuru2/venue.rs:261-263).
-5. The operator promotes the segments. A later follow run of KURU2 seeds its book from the newest archived book snapshot (kuru2/venue.rs:191-194).
-
-**Impact.** The archive holds false or incomplete updates. Signal sampling, strategy simulation, and model fits use them. For KURU2 the live recorder starts from a false book. False orders that are not near the best prices stay on the live stream, because no later update removes them.
-
-**Evidence.**
-
-- `crates/market_data/src/onchain/source.rs:347-349`: `` `logs.extend(self.clickhouse.logs_by_address(address, &topics, from, to)` ``
-- `crates/market_data/src/onchain/source.rs:363-370`: `` `if let Some(block) = self.headers.borrow().get(&number) { return Ok(block.clone()); } self.load_headers(number, number).await?; ... self.blocks.block(number).await` ``
-- `crates/market_data/src/kuru2/venue.rs:261-263`: `` `if now_ns() - at.timestamp_ns > VERIFY_MAX_AGE_NS { return Ok(()); }` ``
-- `crates/market_data/src/kuru2/archive.rs:137-142`: `` `eprintln!("KURU2: reading backfill logs from the ClickHouse mirror"); let source = ClickHouseLogSource::new(ClickHouseClient::new(&url, RPC_TIMEOUT_SECS)?, rpc.clone());` ``
-- `crates/market_data/src/kuru2/archive.rs:81-82`: `` `Start at or before block {deployment} (a ClickHouse-backed bounded backfill is fastest)` ``
-- `crates/market_data/src/clickhouse.rs:18-19`: `` `Url::parse(raw_url).context("failed to parse CLICKHOUSE_URL as a URL")?` (no check of the scheme). ``
-
-**Existing mitigations.** END_BLOCK must be at or below the finalized head of the RPC (crates/market_data/src/onchain/run.rs:163-167). The ClickHouse source refuses a filter with no address (crates/market_data/src/onchain/source.rs:316-320). The Crystal verify() walks the chain for each window and replaces a wrong book (crates/market_data/src/crystal/venue.rs:306-318), but the false updates stay in the event stream. Perpl has a separate command that compares archived book snapshots with the contract (crates/market_data_recorder/src/bin/perpl_recorder.rs:13).
-
-**Recommendation.** Compare each mirror block hash with the RPC header hash, at least one time for each batch. Compare the log count of each block with the RPC for a sample of blocks. Refuse a CLICKHOUSE_URL that is not https, unless the host is loopback. Run the venue chain comparison in a backfill when the RPC keeps the state.
-
-**Verification.** 1 of 1 verifier checks confirm the weakness. Verification is not complete.
-
-<a id="rec-12"></a>
-### REC-12 · Medium · The Crystal book walk runs on the recording task, and resting orders set its duration
-
-- Severity: Medium (as reported). Status: Not verified. Category: denial-of-service.
-- Components: Crystal recorder: per-window verification and seed walk; on-chain engine
-- Locations: `crates/market_data/src/onchain/engine.rs:505`, `crates/market_data/src/crystal/venue.rs:307`, `crates/market_data/src/crystal/venue.rs:89`, `crates/market_data/src/crystal/seed.rs:134`, `crates/market_data/src/crystal/seed.rs:142`, `crates/market_data/src/onchain/run.rs:280`
-
-**Attacker.** A market participant on Crystal who keeps many small orders resting.
-
-**Preconditions.** The recorder follows the chain. The attacker has capital for the orders. The minimum order value in the recorded MON/USDC market is 5 USDC (crates/venues/src/crystal/definition.rs:303). The capital returns when the attacker cancels the orders.
-
-**Attack path.**
-
-1. The attacker places many small resting orders on a recorded market, away from the best prices.
-2. At each window boundary, Engine::record_to awaits venue.verify before it applies more blocks (crates/market_data/src/onchain/engine.rs:505). The follow loop awaits record_to (crates/market_data/src/onchain/run.rs:280), so the proposed channel stops also.
-3. CrystalVenue::verify walks each market (crates/market_data/src/crystal/venue.rs:307, :89). seed_orders makes one eth_call for each price level and one for each order, one after the other (crates/market_data/src/crystal/seed.rs:134, :141-142).
-4. The documentation gives about 46 ms for each serial call on the public endpoint (546 calls in 25 s, docs/operations/data-backfill/perpl.md:40). About 2000 resting orders then make the walk longer than the 90 s silence limit.
-5. The recorder publishes no update and no book snapshot during the walk. The same walk runs at each restart in CrystalVenue::seed.
-6. An RPC error in the walk goes out of verify with the `?` operator. The recorder stops and starts again with the same walk.
-
-**Impact.** The Crystal live stream stops at each window boundary (:00, :15, :30, :45) for the walk time. Strategies quote on a book that is as old as the walk time. When the walk is longer than 90 s, the Feeds go stale and the strategies cancel their orders. The time is known in advance, so the attacker can trade against the old quotes. Each event also costs time in proportion to the number of resting orders (quantity_at, crates/market_data/src/crystal/normalize.rs:169).
-
-**Evidence.**
-
-- `crates/market_data/src/onchain/engine.rs:505`: `` `self.venue.verify(&mut self.state, &self.last_block).await?;` crates/market_data/src/crystal/venue.rs:307 `let walks = self.walk_at(&at.hash).await?;` crates/market_data/src/crystal/seed.rs:134 `let mut pointer = level_head(rpc, config, market, hash, price).await?;` crates/market_data/src/crystal/seed.rs:141-142 `let (size, next) =` `order_size_and_next(rpc, config, market, hash, price, pointer).await?;` docs/operations/data-backfill/perpl.md:40 `mainnet. BTC, the deepest market, took 546 calls and 25s serially on the` docs/architecture/feed-validity.md:166 `| On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) | 90 s |` ``
-
-**Existing mitigations.** MAX_ORDERS_PER_LEVEL stops a walk at 100000 orders for each level (crates/market_data/src/crystal/seed.rs:32). The RPC client retries rate-limit and gateway errors. The walk has no time limit.
-
-**Recommendation.** Run the verification walk off the recording task, on a copy of the book at the boundary block. Apply the result when it is complete. Give the walk a time limit, and continue to record when the limit expires. Send the calls in batches. Report the walk time as a metric.
-
-**Verification.** 1 of 1 verifier checks confirm the weakness. Verification is not complete.
+**Verification.** 1 of 2 verifier checks confirm the weakness. Verification is not complete.
 
 <a id="rec-13"></a>
-### REC-13 · Medium · One log that a venue cannot decode stops the on-chain recorder for all markets, and each restart reads the log again
-
-- Severity: Medium (as reported). Status: Not verified. Category: denial-of-service.
-- Components: Perpl recorder: log decoder
-- Locations: `crates/market_data/src/perpl/mod.rs:309`, `crates/market_data/src/perpl/decode.rs:156`, `crates/market_data/src/perpl/decode.rs:149`, `crates/market_data/src/perpl/decode.rs:46`, `crates/market_data/src/perpl/venue.rs:407`, `crates/market_data/src/onchain/engine.rs:650`, `crates/market_data/src/univ3/events.rs:145`, `crates/market_data/src/clmm/venue.rs:309`
-
-**Attacker.** A market participant on Perpl, if the exchange copies a caller value into one of these logs.
-
-**Preconditions.** The exchange writes a caller-chosen uint256 (for example the orderId or the perpId of a cancel request) into UnableToCancelOrder, OrderPostFailed, or OrderChanged without a limit. I could not confirm this from the repository. The order entry tests use UnableToCancelOrder(perpId, orderId) for a cancel that fails (crates/venues/src/perpl/tests.rs:499).
-
-**Attack path.**
-
-1. The attacker sends a cancel request with an orderId of 2^64 or more and revertOnFail false.
-2. The exchange logs the request and then a failure log that contains the orderId.
-3. decode_payload reads the failure log with word_to_u64 (crates/market_data/src/perpl/decode.rs:152-158). word_to_u64 returns an error for a value above u64::MAX (crates/market_data/src/perpl/mod.rs:305-310).
-4. apply_block returns the error (crates/market_data/src/perpl/venue.rs:407). Engine::apply returns it (crates/market_data/src/onchain/engine.rs:650). The process exits.
-5. systemd starts the recorder again. The recorder fetches the same finalized block and stops again.
-
-**Impact.** The Perpl recorder stops for all markets until a code change. The Perpl live stream goes silent, and strategies stop. The comment at crates/market_data/src/perpl/tests.rs:185 records that this failure class stopped recording from 2026-09-23 through the orderDescId field. The correction covers the OrderRequest fields only. The decode also runs for logs of markets that the recorder does not record.
-
-**Evidence.**
-
-- `crates/market_data/src/perpl/mod.rs:309`: `` `.ok_or_else(|| anyhow!("value {value} does not fit in u64"))` crates/market_data/src/perpl/decode.rs:155-156 `perp_id: word_to_u64(&words[0])?,` `order_id: word_to_u64(&words[1])?,` crates/market_data/src/perpl/decode.rs:149 `reason: word_to_u64(&words[0])?,` crates/market_data/src/perpl/decode.rs:46 `expiry_block: nonzero_word_to_u64(&words[3])?,` crates/market_data/src/perpl/venue.rs:407 `let Some(event) = decoded_event(log, block.timestamp_ns)? else {` crates/venues/src/perpl/events.rs:41 `/// Why a request did nothing (or, for an IOC, why it stopped), logged in place` and events.rs:72 `"UnableToCancelOrder(uint256,uint256)",` ``
-
-**Existing mitigations.** OrderRequest fields saturate (crates/market_data/src/perpl/mod.rs:321-323). An error on the proposed channel causes a resync only.
-
-**Recommendation.** Do not stop on a field that the book does not use. Saturate or skip the diagnostic fields of failure logs. For a log that the decoder cannot read, write a diagnostic record, skip the log, and mark the market for a chain walk. Ask the exchange team which logs copy caller values.
-
-**Verification.** 0 of 2 verifier checks confirm the weakness. Verification is not complete. 3 reviewers reported it independently.
-
-<a id="rec-14"></a>
-### REC-14 · Low · A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay
+### REC-13 · Low · A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay
 
 - Severity: Low. Status: Verified. Category: memory-numeric-safety.
-- Components: Perpl recorder (order event rows) and Perpl replay
-- Locations: `crates/market_data/src/perpl/mod.rs:322`, `crates/market_data/src/perpl/decode.rs:18`, `crates/market_data/src/perpl/avro.rs:140`, `crates/market_data/src/perpl/avro.rs:664`, `crates/market_data/src/perpl/replay.rs:339`, `crates/market_data/src/avro_decode.rs:369`
+- Components: Perpl recorder (order event rows); Perpl replay reader; Perpl snapshot reader for recorder resume
+- Locations: `crates/market_data/src/perpl/avro.rs:664`, `crates/market_data/src/perpl/replay.rs:339`, `crates/market_data/src/perpl/mod.rs:322`, `crates/market_data/src/perpl/decode.rs:18`, `crates/market_data/src/perpl/avro.rs:140`, `crates/market_data/src/avro_decode.rs:369`, `crates/market_data/src/replay/segments.rs:95`, `crates/market_data/src/perpl/recover.rs:47`
 
-**Impact.** Feed replay, signal sampling, and strategy simulation fail for each replay window that reads the segment. One transaction in each 15-minute window makes the full Perpl history of a market unreadable for the current reader. The recorded bytes stay intact, and a changed reader can read them. The live stream does not change. Other caller-chosen fields (orderDescId, orderId, maxMatches, leverageHdths, lastExecutionBlock, gasLeft) also become negative longs in the archive. Replay ignores those fields.
+The Perpl recorder saturates a caller-chosen `expiryBlock` to `u64::MAX` and then casts it to `i64`, so a value of 2^63 or more becomes a negative Avro long in the OrderRequest row. The replay reader declares the field as `Option<u64>` and refuses the negative value, and the reader decodes all rows of a segment, so one such row makes the full segment fail. Any market participant can send one order request for each 15-minute window of a recorded market, and feed replay, signal sampling, and strategy simulation then fail for each replay window that reads that segment.
+
+**Impact.** Offline replay, signal sampling, and strategy simulation fail for the segments that hold such a row. Recording, upload, the live stream, and live strategies continue. The recorded bytes stay intact, and a change to the reader type makes the segments readable again, so no data is lost. Not confirmed: if the exchange lets an order rest with such an `expiryBlock`, the same cast writes OrderPlaced rows and book snapshot rows (crates/market_data/src/perpl/avro.rs:457, crates/market_data/src/perpl/avro.rs:612), and the recorder resume would also fail at crates/market_data/src/perpl/recover.rs:47.
 
 **Evidence.**
 
-- `crates/market_data/src/perpl/mod.rs:322`: `` `Ok(word_to_biguint(word)?.to_u64().unwrap_or(u64::MAX))` crates/market_data/src/perpl/decode.rs:18 `expiry_block: nonzero_caller_word_to_u64(&words[7])?,` crates/market_data/src/perpl/avro.rs:140 `optional_u64_field("expiryBlock", request.expiry_block),` crates/market_data/src/perpl/avro.rs:664 `.map(|value| Value::Union(1, Box::new(Value::Long(value as i64))))` crates/market_data/src/perpl/replay.rs:339 `expiry_block: Option<u64>,` crates/market_data/src/avro_decode.rs:369 `Node::Long => visitor.visit_i64(read_long(input)?),` crates/market_data/src/perpl/tests.rs:185-186 `/// Block 107367756 log 176: an orderDescId of 458286222108640476672, 25x` `/// wider than u64, halted Perpl recording from 2026-09-23.` This shows that wide caller values occur on mainnet. ``
+- `crates/market_data/src/perpl/avro.rs:664`: `.map(|value| Value::Union(1, Box::new(Value::Long(value as i64))))` The writer casts the saturated u64 (crates/market_data/src/perpl/mod.rs:322) to i64. A value of 2^63 or more becomes a negative long.
+- `crates/market_data/src/perpl/replay.rs:339`: `expiry_block: Option<u64>,` The replay type is unsigned. The decoder calls `visitor.visit_i64` (crates/market_data/src/avro_decode.rs:369), and the u64 visitor refuses a negative value.
 
-**Recommendation.** Write these fields in a form that reads back. Clamp the value to i64::MAX before the cast, or write null when the value is out of range. Make the replay types tolerant (i64, or a visitor that saturates), so that segments already written stay readable. Add a test that records a request with u64::MAX in each caller field and then replays the segment.
+**Recommendation.** In `optional_u64_field` in crates/market_data/src/perpl/avro.rs, clamp the value to `i64::MAX` before the cast, or write null when the value is out of range. Make the readers tolerant so that existing segments stay readable: change `ArchivedOrderRequest.expiry_block` and `ArchivedOrder.expiry_block` in crates/market_data/src/perpl/replay.rs (lines 339 and 353) and the snapshot field in crates/market_data/src/perpl/recover.rs:47 to `i64` or to a visitor that saturates. Add a test that records a request with `u64::MAX` in each caller field and then replays the segment.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Severity: low, not medium. No production process stops. The impact is on offline replay, signal sampling, and strategy simulation only, and a reader change removes it with no data loss. Impact text: the statement that one transaction makes the full Perpl history of a market unreadable is too wide. Only a segment that contains such a row fails. Segments recorded before the attack stay readable. The attacker must send one transaction for each 15-minute window and for each market to keep new data unreadable. A replay window that overlaps a bad segment fails as a whole, because the reader decodes the full segment. Likelihood note: no attacker is necessary. crates/market_data/src/perpl/tests.rs:185-186 records that a wide caller value occurred on mainnet. Possible wider impact that I cannot verify: if the exchange accepts a resting order with an expiryBlock of 2^63 or more, the OrderPlaced row (crates/market_data/src/perpl/avro.rs:457) and each book snapshot row (crates/market_data/src/perpl/avro.rs:612) also hold a negative long. crates/market_data/src/perpl/recover.rs:47 reads `expiry_block: Option<u64>`, so the recorder resume and the replay seed would fail. That case would be medium. The repository does not contain the exchange contract, so the accepted range of expiryBlock is unknown (crates/venues/src/perpl/events.rs:57 lists an `InvalidExpiryBlock` request error, which shows a check but not its limit). Recommendation addition: apply the same correction to the snapshot reader type in crates/market_data/src/perpl/recover.rs:47 and to `ArchivedOrder.expiry_block` in crates/market_data/src/perpl/replay.rs:353. Correction from a verifier: Severity: low, not medium. The impact is a denial of offline replay for the segments that hold the row. A reader change recovers all data. Live recording, the live stream, and live strategies are not affected. Impact text: one transaction makes one segment (one 15-minute window of one market) unreadable. The words `the full Perpl history of a market` are correct only if the attacker sends one transaction in each window. Attack path: the order does not need to be rejected. The OrderRequest row holds the caller value in all cases. Additional location, not verified as reachable: the same cast writes expiryBlock for OrderPlaced and OrderChanged rows (crates/market_data/src/perpl/avro.rs:457) and for snapshot orders (crates/market_data/src/perpl/avro.rs:612). crates/market_data/src/perpl/normalize_events.rs:124 copies `request.expiry_block` into the placed order. crates/market_data/src/perpl/recover.rs:47 reads the snapshot field as `Option<u64>` when the recorder resumes. If the exchange lets an order rest with an expiryBlock of 2^63 or more, the recorder resume also fails. The repository does not show whether the exchange accepts such an order. The correction must cover these writers and readers also.
+**Verification.** Two verifiers examined the weakness and both confirmed the write path and the read path from the code. Both lowered the severity from medium to low, because only offline tools fail and a reader change recovers all data, and both narrowed the impact to one segment for each transaction. The resting-order case that would also stop the recorder resume is not confirmed, because the repository does not contain the exchange contract.
 
-<a id="rec-15"></a>
-### REC-15 · Low · A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid
+<a id="rec-14"></a>
+### REC-14 · Low · A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid
 
 - Severity: Low. Status: Verified. Category: configuration-default.
 - Components: On-chain recorder engine (crates/market_data/src/onchain/engine.rs); Perpl recorder seed (crates/market_data/src/perpl/venue.rs); Crystal recorder seed (crates/market_data/src/crystal/venue.rs)
@@ -537,8 +564,8 @@ In follow mode with no archived book snapshot, the Perpl and Crystal recorders s
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and the fail-open start for the two venues. The verifier added the partial mitigation that an empty book snapshot does not seed a Feed, and corrected the title to say that consumers accept the incomplete book, because the recorder does not set validity.
 
-<a id="rec-16"></a>
-### REC-16 · Low · A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check
+<a id="rec-15"></a>
+### REC-15 · Low · A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/venues/src/clmm.rs (pair_name); crates/venues/src/kuru2/definition.rs; crates/venues/src/kuru/definition.rs; crates/venues/src/evm/market_definition.rs (symbol_part); docs/operations/recorder-setup/onchain.md
@@ -556,6 +583,26 @@ The on-chain recorders build each instrument ID from token symbols that the toke
 **Recommendation.** Add an allow-list of token addresses for the well-known symbols on each chain, and make pair_name and the KURU and KURU2 resolve functions refuse a different token whose symbol_part result is one of these symbols. In fetch_chain_market for KURU and KURU2, check each market against a venue registry contract or a checked-in list of known market addresses, or correct the sentence at docs/operations/recorder-setup/onchain.md:28-29.
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with changes. The verifier removed the claim that the attacker controls KURU2 fills, added that symbol_part normalizes symbols such as lowercase or punctuated spellings to the same name part, and narrowed the UNIV3 path.
+
+<a id="rec-16"></a>
+### REC-16 · Low · A native ID from the recorded instruments file becomes a market directory name without a path check
+
+- Severity: Low. Status: Verified. Category: path-traversal.
+- Components: Databento recorder; Hyperliquid, Coinbase, and HelloTrade recorders; Shared rotating writer (crates/market_data/src/rotating_writer.rs); Deployment check for recorded instruments (src/algo_trading/deployment/recorded_instruments.py)
+- Locations: `crates/market_data/src/rotating_writer.rs:218`, `crates/market_data/src/databento.rs:756`, `crates/market_data/src/databento/config.rs:79`, `crates/market_data/src/rotating_writer.rs:64`, `crates/market_data/src/avro_files.rs:112`, `crates/market_data/src/hyperliquid.rs:735`, `crates/market_data/src/coinbase.rs:661`, `src/algo_trading/deployment/recorded_instruments.py:85`
+
+The Databento recorder uses the raw symbol from the recorded instruments file as the market directory, and the only check is that the value is trimmed, upper case, and not empty. A value with `/` and `..` components (for example `SPY/2026/../../../../..`) moves the startup recovery sweep of the rotating writer to the market data root or above it. The sweep then renames, rewrites, or removes each open `<digits>.avro` segment of the other recorders and writes early segment spool events for them. The Hyperliquid, Coinbase, and HelloTrade recorders build the directory the same way, but the venue listing must also contain the crafted ID.
+
+**Impact.** Open segments of other venues on the host get finalized names and early segment spool events, or the sweep removes them when they have no readable row. The other recorders fail at their next rotation and start again, which interrupts their live streams. Data of live-only venues for those windows is lost or has a wrong registration. The sweep follows symbolic links, and more `..` components move it above the market data root to each matching file that the service user can write. No funds, keys, or code execution are in the path. A false symbol does not make the Databento recorder create a segment file outside its tree in normal use, because the recorder exits when the gateway does not map the symbol.
+
+**Evidence.**
+
+- `crates/market_data/src/databento.rs:756`: `market_dir: market.raw_symbol.clone(),` The raw symbol from the recorded instruments file becomes the market directory. The check at crates/market_data/src/databento/config.rs:79 accepts `/` and `..`.
+- `crates/market_data/src/rotating_writer.rs:218`: `let mut dirs = vec![spec.dataset_dir.join(&spec.market_dir)];` The recovery sweep, which `RotatingAvroWriter::new` calls at line 64, starts at this joined path and goes into each subdirectory.
+
+**Recommendation.** Add one shared check that `RotatingWriterSpec` construction (or `market_window_dir` and `recover_unfinalized_files` in crates/market_data/src/rotating_writer.rs) applies to `market_dir`: refuse a name that is empty, absolute, `.` or `..`, or that contains `/` or `\`. Apply the same single-component rule in `_valid_native_id` in src/algo_trading/deployment/recorded_instruments.py, so the deployment tools refuse the entry before installation.
+
+**Verification.** Two verifiers examined the weakness, one for each report, and both confirmed the missing path check and the recovery sweep from the code; neither ran the path. They gave low and info; the entry uses low, because the code shows the removal and rename of open segments of other recorders. One verifier corrected the impact (no file creation outside the tree in normal use for Databento), added the precondition that the intermediate directories must exist, and added the deployment check to the recommendation.
 
 <a id="rec-17"></a>
 ### REC-17 · Low · A silent monadNewHeads websocket stops on-chain recording with no error and no restart
@@ -578,7 +625,27 @@ The block tracker of the on-chain recorder waits for the next websocket message 
 **Verification.** One verifier examined the weakness, confirmed each cited line, and confirmed severity low. The verifier added that the stop also occurs with no attacker and that the TCP connect and the handshake have no timeout.
 
 <a id="rec-18"></a>
-### REC-18 · Low · KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill
+### REC-18 · Low · Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot
+
+- Severity: Low. Status: Verified. Category: trust-in-external-data.
+- Components: crates/market_data/src/coinbase.rs; crates/market_data/src/lighter.rs; crates/market_data/src/kraken/mod.rs
+- Locations: `crates/market_data/src/coinbase.rs:341`, `crates/market_data/src/coinbase.rs:357`, `crates/market_data/src/coinbase.rs:306`, `crates/market_data/src/coinbase.rs:602`, `crates/market_data/src/lighter.rs:340`, `crates/market_data/src/lighter.rs:342`, `crates/market_data/src/kraken/mod.rs:334`, `docs/architecture/feed-validity.md:346`
+
+The Coinbase recorder copies `sequence_num` to `source_sequence`, and the Lighter recorder stores `nonce` and `begin_nonce`, but no code compares these values with the last value. If a venue fault drops one book message, the feed stays valid with a wrong level until a later update sets or crosses that level, or until the recorder starts again. The Kraken recorder detects the loss with the venue checksum and subscribes again, but its wait for the new book snapshot has no time limit.
+
+**Impact.** A strategy can price from a level that is not in the venue book, for a bounded time. The archive has the same error, so replay and research results for that interval are also wrong.
+
+**Evidence.**
+
+- `crates/market_data/src/coinbase.rs:341`: `source_sequence: envelope.sequence_num,` The recorder only copies the venue sequence into the event. No code compares it with the last value. Line 357 does the same for book updates.
+- `crates/market_data/src/lighter.rs:342`: `let begin_nonce = message.order_book.begin_nonce;` The recorder reads `begin_nonce` and `nonce` (line 340) and only stores them (lines 365 to 367). It does not require `begin_nonce` to be equal to the last `nonce`.
+
+**Recommendation.** Make the recorder exit when the venue sequence shows a gap, so the service manager restarts it and it gets a new book snapshot. In crates/market_data/src/coinbase.rs, track `sequence_num` in `handle_text` for each message of the connection, including the `heartbeats` and `subscriptions` messages that line 306 drops, because the value is a connection counter. In `handle_order_book` in crates/market_data/src/lighter.rs, require `begin_nonce` to be equal to the last `nonce` of the market. In crates/market_data/src/kraken/mod.rs, add a deadline to the unsynced state at line 334 and exit when no snapshot arrives after the subscribe request.
+
+**Verification.** Two verifiers examined the weakness and confirmed each code fact; one decoded the checked-in Lighter fixture again and confirmed that `beginNonce` continues the sequence of the row before on all book rows. The two verifiers changed the severity from medium to low, described the weakness as a fault-tolerance gap and not an attack path, and narrowed the Kraken part to the missing time limit.
+
+<a id="rec-19"></a>
+### REC-19 · Low · KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: crates/market_data/src/kuru2/book.rs (Kuru2Book::apply_trade); crates/runtime/src/lib.rs (KURU2 maker fill matching); crates/market_data/src/kuru2/archive.rs (ensure_seedable)
@@ -597,8 +664,8 @@ When the recorder book does not hold the filled order, Kuru2Book::apply_trade pu
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier removed the malicious RPC path as a separate capability, added the occupied order slot to the impact, and said that the empty-start precondition is narrow.
 
-<a id="rec-19"></a>
-### REC-19 · Low · RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory
+<a id="rec-20"></a>
+### REC-20 · Low · RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: EvmRpcClient (crates/market_data/src/evm_rpc.rs); ClickHouseClient (crates/market_data/src/clickhouse.rs); BlockLifecycle (crates/market_data/src/monad_blocks.rs); Speculator (crates/market_data/src/onchain/speculative.rs); recorder systemd units (src/algo_trading/deployment/services.py)
@@ -617,8 +684,8 @@ The on-chain recorder reads each RPC and ClickHouse answer completely into memor
 
 **Verification.** One verifier examined the weakness, confirmed each cited line, and confirmed severity low. The verifier added one partial control: the default limit of 64 MiB for one websocket message.
 
-<a id="rec-20"></a>
-### REC-20 · Low · Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings
+<a id="rec-21"></a>
+### REC-21 · Low · Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings
 
 - Severity: Low. Status: Verified. Category: configuration-default.
 - Components: Recorder entry points (all venues); feed_replay, finalize_market_data_files, and signal_sampling binaries; Shared recorder websocket helper; Generated recorder systemd unit
@@ -636,23 +703,6 @@ Each recorder entry point and several data tools call `dotenv()`, which reads `.
 **Recommendation.** Remove the implicit `dotenv()` call from the recorder binaries that run as services, or load only a path that the operator gives, as `crates/runtime/src/secrets_env.rs` does. Remove the generic fallback names `WS_URL`, `DATA_DIR`, `BOOK_CHANNEL`, `RPC_URL`, and `RPC_WEBSOCKET_URL`. In `connect_websocket` and the REST clients, refuse `ws://` and `http://` endpoints that are not on the loopback interface unless an explicit test variable permits them. Print the host of each effective endpoint and the root at start. Correct the statement in docs/quickstart.md:106 for the case where a `.env` file is in the checkout on the host.
 
 **Verification.** Two verifiers examined the weakness and confirmed the code facts; one gave severity info and one gave severity low, and the entry keeps low because a hand-started recorder or tool gives a local user a real path. The verifiers corrected these points: the load is in every recorder entry point and several tools, the shared environment file is a configuration hazard and not an attack path, the finalizer path applies only when the operator omits `--root`, and the forged data path needs more variables. Four other reports of the same weakness have no verdict.
-
-<a id="rec-21"></a>
-### REC-21 · Low · Recorders do not check venue sequence numbers, so a lost book message leaves a wrong book valid
-
-- Severity: Low. Status: Verified. Category: trust-in-external-data.
-- Components: Coinbase, Lighter, and Kraken recorders
-- Locations: `crates/market_data/src/coinbase.rs:306`, `crates/market_data/src/coinbase.rs:341`, `crates/market_data/src/coinbase.rs:602`, `crates/market_data/src/lighter.rs:340`, `crates/market_data/src/lighter.rs:342`, `crates/market_data/src/kraken/mod.rs:334`, `docs/architecture/feed-validity.md:346`
-
-**Impact.** The feed stays valid with a wrong book until the recorder starts again. A strategy can price from a level that is not in the venue book. The archive has the same error, so replay and research results are also wrong.
-
-**Evidence.**
-
-- `crates/market_data/src/coinbase.rs:341`: `` `source_sequence: envelope.sequence_num,`. crates/market_data/src/coinbase.rs:306 `"subscriptions" | "heartbeats" => Ok(()),`. crates/market_data/src/lighter.rs:340-342 `let source_sequence = message.order_book.nonce;` / `let offset = message.order_book.offset.or(message.offset);` / `let begin_nonce = message.order_book.begin_nonce;`. crates/market_data/src/kraken/mod.rs:334-337 `if !message.snapshot && !market.synced {` / `continue;`. docs/architecture/feed-validity.md:346-347 `A drop between the venue and the recorder: no recorder checks the venue's own sequence.` Measurement on the checked-in fixture tests/fixtures/market_data/lighter/perp/events/MON/2026/06/23/1782225369170555000_1782225489456675000.avro: `beginNonce` is equal to the `sourceSequence` of the row before on 358 of 358 consecutive book rows. The venue thus gives a continuity check that the recorder does not use. ``
-
-**Recommendation.** Make the recorder exit when the venue sequence shows a gap. The restart subscribes again and gets a new snapshot. For Coinbase, track `sequence_num` for each message of the connection. For Lighter, require `begin_nonce` equal to the last `nonce`. For Kraken, exit when no snapshot arrives in a short time after the subscribe request.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Severity: low, not medium. The only party that can cause the condition is the venue, and a venue with intent can already send a wrong book with correct sequences. Describe the finding as a fault-tolerance gap: a venue fault that drops one book message leaves a wrong level until a later update sets or crosses that level, or until the recorder restarts. Add the mitigation that a later update for the same price level corrects it. The Kraken part is narrower than the title: Kraken detects the loss with the checksum, and the gap is only the unlimited wait for the new snapshot after the resubscribe (kraken/mod.rs:334-337, :215-227). The recommendation is correct. For Coinbase, the check must count each message of the connection, including `heartbeats` and `subscriptions` messages, because `sequence_num` is a connection counter. Correction from a verifier: Change the severity from medium to low. The precondition (a malicious venue) already gives the attacker a wrong book without a sequence gap, so the finding is a fault-tolerance and hardening gap, not an attack path. State that the wrong level stays only until a later update sets that level again or crosses it, or until a restart. For Kraken, state that the checksum detects the lost message and the recorder sends a resubscribe (kraken/mod.rs:215-227); the remaining gap is only the missing time limit on the wait for the snapshot. Add crates/market_data/src/coinbase.rs:357 and crates/market_data/src/lighter.rs:365 to the locations. The recommendation is correct.
 
 <a id="rec-22"></a>
 ### REC-22 · Low · The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book
@@ -775,24 +825,7 @@ The recorders put the full text of a venue websocket frame or REST error body in
 **Verification.** Two verifiers examined the weakness and confirmed it at severity low with no corrections. They confirmed the library limits of 64 MiB for a message and 16 MiB for a frame from the pinned crate version. A third report of the same weakness has no verdict; its statements are used only where the two confirmed members support them.
 
 <a id="rec-28"></a>
-### REC-28 · Low · A native ID from the recorded instruments file becomes a directory name without a path check
-
-- Severity: Low. Status: Verified. Category: path-traversal.
-- Components: Databento, Hyperliquid, Coinbase, and HelloTrade recorders; shared rotating writer
-- Locations: `crates/market_data/src/databento/config.rs:79`, `crates/market_data/src/databento.rs:756`, `crates/market_data/src/rotating_writer.rs:218`, `crates/market_data/src/avro_files.rs:112`, `crates/market_data/src/hyperliquid.rs:735`, `crates/market_data/src/coinbase.rs:661`, `crates/market_data/src/hellotrade/mod.rs:80`, `crates/market_data/src/rotating_writer.rs:24`
-
-**Impact.** Open segments of all venues on the host get wrong names and early spool events, or the recorder deletes them. Data of live-only venues for those windows is lost or has a wrong registration. The other recorders start again, which interrupts their live streams. A relative or absolute raw symbol also makes the recorder create directories and segment files outside its tree.
-
-**Evidence.**
-
-- `crates/market_data/src/databento/config.rs:78-80`: `` `ensure!(` / `!raw_symbol.is_empty() && normalize_raw_symbol(&raw_symbol) == raw_symbol,`. crates/market_data/src/databento.rs:756 `market_dir: market.raw_symbol.clone(),`. crates/market_data/src/rotating_writer.rs:218 `let mut dirs = vec![spec.dataset_dir.join(&spec.market_dir)];`. crates/market_data/src/avro_files.rs:111-112 `let Some(stop_ns) = readable.last_timestamp_ns else {` / `fs::remove_file(path).with_context(|| format!("failed to remove {}", path.display()))?;`. crates/market_data/src/hyperliquid.rs:735 `market_dir: market.coin.clone(),`. crates/market_data/src/coinbase.rs:661 `market_dir: market.product_id.clone(),`. crates/market_data/src/hellotrade/mod.rs:80 `market_dir: market.raw_symbol.clone(),`. For comparison, crates/market_data/src/kraken/config.rs:136-138 replaces `/`, and crates/venues/src/lighter.rs:90-100 keeps only letters and digits. I did not run this path. ``
-
-**Recommendation.** Refuse a native ID that is not one safe path component (no `/`, no `..`, not absolute) before it becomes `market_dir`. Do this check in one shared function that `RotatingWriterSpec` uses.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: 1. Impact, last sentence: for the Databento recorder, a false raw symbol does not make a segment file outside the tree in normal use. The writer creates directories and the file only in `open_file`, which runs on the first `append` for that market (crates/market_data/src/rotating_writer.rs:119-129, 150-160). The genuine gateway sends no rows for an unmapped symbol, and the recorder exits at `ensure_mapped`. Limit the impact statement to the recovery sweep, or state that the file creation needs a gateway that maps the false symbol. 2. Preconditions: add that the directory `events/SPY/2026` must exist, because Linux resolves each path component before `..`. It exists when the recorder already recorded SPY in that year. The shorter entry `SPY/../../../..` has the same effect when `events/SPY` exists. 3. Scope of the sweep: more `..` components move the start directory above `MARKET_DATA_ROOT`. The sweep then touches each `<digits>.avro` file that the service user can write, for example a backfill staging root. `path.is_dir()` follows symbolic links (rotating_writer.rs:224). 4. Recommendation: also add the same single-component check to `_valid_native_id` in src/algo_trading/deployment/recorded_instruments.py:83-86, so the deployment tools refuse the entry before installation. 5. The repetition in step 7 is real, but each later sweep finds only files that other recorders opened after the previous sweep. The restart delay is 5 seconds plus the symbol mapping timeout.
-
-<a id="rec-29"></a>
-### REC-29 · Low · After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker
+### REC-28 · Low · After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Binance recorder diff stream start sequence (crates/market_data/src/binance); Strategy publisher session handling (crates/runtime/src/bin/algo_mm_bot.rs)
@@ -811,8 +844,8 @@ A restarted Binance recorder on the diff stream (the default) publishes trades i
 
 **Verification.** One verifier examined the weakness and confirmed it with no corrections at severity low. The verifier noted that the case with no time limit needs the REST depth request to fail while the websocket stays up.
 
-<a id="rec-30"></a>
-### REC-30 · Low · Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres
+<a id="rec-29"></a>
+### REC-29 · Low · Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: SummarizedDiagnostics (crates/market_data/src/diagnostics.rs); Perpl recorder normalizer (crates/market_data/src/perpl/normalize_events.rs); Diagnostic spool ingestion (src/algo_trading/market_data/metadata_db.py)
@@ -831,22 +864,45 @@ The Perpl recorder reads the market ID of an order request from a caller-chosen 
 
 **Verification.** One verifier examined the weakness and confirmed all quotes, the missing key limit, and the path from the log filter to Postgres, with no correction. The verifier could not confirm from the repository that a refused request emits a log; that claim comes from a code comment only.
 
-<a id="rec-31"></a>
-### REC-31 · Low · KURU2 recorder publishes more size than the venue shows for orders with minSizeAfterBlock, and a failed book check only writes a log line
+<a id="rec-30"></a>
+### REC-30 · Low · KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
-- Components: crates/market_data/src/kuru2/book.rs (Kuru2Book::apply_book) and crates/market_data/src/kuru2/venue.rs (Kuru2Venue::verify)
-- Locations: `crates/market_data/src/kuru2/book.rs:198`, `crates/market_data/src/kuru2/book.rs:206`, `crates/market_data/src/kuru2/venue.rs:261`, `crates/market_data/src/kuru2/venue.rs:269`, `crates/market_data/src/kuru2/venue.rs:283`
+- Components: crates/market_data/src/kuru2/book.rs (Kuru2Book::apply_book); crates/market_data/src/kuru2/venue.rs (Kuru2Venue::verify)
+- Locations: `crates/market_data/src/kuru2/book.rs:198`, `crates/market_data/src/kuru2/book.rs:222`, `crates/market_data/src/kuru2/book.rs:206`, `crates/market_data/src/kuru2/venue.rs:269`, `crates/market_data/src/kuru2/venue.rs:283`, `crates/market_data/src/kuru2/venue.rs:261`, `docs/venues/market-data/kuru2.md:173`
 
-**Impact.** A market participant shows depth on the live stream that the venue does not show. Signals that use depth, book imbalance, or price for size take the false depth. Each Feed receives no signal that the book is wrong.
+`Kuru2Book::apply_book` inserts an order that uses `minSizeAfterBlock` with its full record size and never applies the cap that, as the code comment says, the contract applies later without an event. `Kuru2Venue::verify` compares the top levels with `getL2Book` once in each window, but on a difference it only prints a line and returns `Ok(())`, so the live stream stays valid with the overstated depth. The contract is not in the repository, so the cap rule comes from the repository comments and documentation only.
+
+**Impact.** Signals that read depth or book imbalance on KURU2 take depth that the venue does not show, and a Feed receives no status that the book is wrong. The participant cannot forge a price or a trade with this weakness.
 
 **Evidence.**
 
-- `crates/market_data/src/kuru2/book.rs:199-201`: `` `// The contract caps a stale order's visible size from the` `// block after `minSizeAfterBlock`, without an event. This` `// book keeps the full size, so depth can overstate it.` crates/market_data/src/kuru2/book.rs:206 `self.warned_reduce_after_block = true;` crates/market_data/src/kuru2/venue.rs:269 `if local != chain {` followed by `eprintln!` only, and :283 `Ok(())` docs/venues/market-data/kuru2.md:173-174 "A live feed on such a book is fresh and wrong, and is caught only if it crosses." ``
+- `crates/market_data/src/kuru2/book.rs:201`: `// book keeps the full size, so depth can overstate it.` The comment at lines 199 to 201 states the limit. Line 222 inserts `size_raw: record.size`. The warning at line 202 occurs one time for each market in each process run, because line 206 sets an in-memory flag.
+- `crates/market_data/src/kuru2/venue.rs:269`: `if local != chain {` The branch only calls `eprintln!` (lines 270 to 274) and the function ends with `Ok(())` at line 283. Line 261 skips the check for blocks older than the age limit.
 
-**Recommendation.** Model the cap: apply min_size_after_block at block boundaries. Until then, when the check finds a difference, publish a status on the live stream that makes the Feed invalid, or send an alarm. Count the differences and export the count. Write a warning for each order of this type, with a rate limit.
+**Recommendation.** As the first step, count the differences in `Kuru2Venue::verify` (crates/market_data/src/kuru2/venue.rs:269), export the count, and publish a status on the live stream that makes the Feed invalid, or send an alarm. Then model the cap: apply `min_size_after_block` to the order size at block boundaries in `Kuru2Book`. Write the warning at crates/market_data/src/kuru2/book.rs:202 for each order of this type, with a rate limit.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Add one existing mitigation: a fill of the order sets its size from the trade record (`let remaining = record.updated_size;` and `order.size_raw = remaining;`, crates/market_data/src/kuru2/book.rs:300-306). Thus the overstated size stays only until the first fill, a cancel, or the stale order rule removes the order. An order behind the best price can keep the false depth for a long time. Add that the warning is one for each market in each process run, because the flag starts as false in Kuru2Book::new (crates/market_data/src/kuru2/book.rs:91). Keep the note that the contract behavior comes from the repository comments and documentation only. Correction from a verifier: Severity: low, not medium. Impact: say that the false depth is the size of the order of the attacker only, and that the same depth is possible with a normal order at fill risk. The gain for the attacker is no fill risk and no time limit. Preconditions: the cap rule of the contract is not verifiable from this repository; keep this statement. Attack path step 2: the flag is in memory only (crates/market_data/src/kuru2/book.rs:91), thus the recorder writes the warning again for the first such order after each restart. Existing mitigations: add that a trade against the order sets its remaining size and thus corrects the book. Recommendation: no change. An exported counter or a Feed status for a failed comparison is the practical first step, because the recorder cannot repair the book from an aggregate view.
+**Verification.** Two verifiers examined the weakness and confirmed the code facts; neither can confirm the cap rule of the contract or that the hidden size cannot trade, because the contract is not in the repository. One verifier kept medium and one assigned low; this entry uses low because a normal order gives the same depth at fill risk and a fill corrects the size. The verifiers added the fill mitigation and the fact that the warning flag is in memory only.
+
+<a id="rec-31"></a>
+### REC-31 · Low · One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: crates/market_data/src/onchain/engine.rs (Engine::apply); crates/market_data/src/clmm/venue.rs (PoolVenue::apply_block); crates/market_data/src/univ3/events.rs; crates/market_data/src/kuru2/venue.rs; crates/market_data/src/perpl/decode.rs; crates/market_data/src/perpl/venue.rs
+- Locations: `crates/market_data/src/onchain/engine.rs:650`, `crates/market_data/src/clmm/venue.rs:309`, `crates/market_data/src/univ3/events.rs:145`, `crates/market_data/src/clmm/abi.rs:27`, `crates/market_data/src/kuru2/venue.rs:216`, `crates/market_data/src/perpl/venue.rs:407`, `crates/market_data/src/perpl/decode.rs:156`, `crates/market_data/src/perpl/mod.rs:309`
+
+Each venue `apply_block` returns an error when one log does not decode, and `Engine::apply` returns that error, so the recorder process stops for all markets of the venue. The service manager restarts the recorder, the recorder resumes from a block before the failed block, and the same log stops it again until an operator removes the market or changes the code. The confirmed trigger is a UNIV3 Swap amount outside int128, which needs a recorded pool of a token with a raw supply of 2^127 or more; the Perpl decoder has the same strict behavior for fields wider than u64 in `UnableToCancelOrder`, `OrderPostFailed`, and `OrderChanged`, but the repository does not show that a market participant controls those fields.
+
+**Impact.** The recorder of the venue stops for all recorded instruments, not only for the market with the log. The live stream of the venue goes silent, and consumers hold their feed invalid until an operator removes the market or deploys a code change. No funds, keys, or recorded data are at risk.
+
+**Evidence.**
+
+- `crates/market_data/src/univ3/events.rs:145`: `amount0: signed(word(0)?, 128)?,` The UNIV3 Swap event has int256 amounts. The helper `signed` at crates/market_data/src/clmm/abi.rs:27 returns an error for a value outside int128.
+- `crates/market_data/src/clmm/venue.rs:309`: `let Some(event) = P::decode(log)? else {` The loop covers the logs of all pools of the venue, so one decode error ends `apply_block` for all pools. `Engine::apply` returns the error at crates/market_data/src/onchain/engine.rs:650. The KURU2 and Perpl venues have the same structure at crates/market_data/src/kuru2/venue.rs:216 and crates/market_data/src/perpl/venue.rs:407.
+
+**Recommendation.** Isolate the failure to one market. In `PoolVenue::apply_block` (crates/market_data/src/clmm/venue.rs:309), the KURU2 `apply_block` (crates/market_data/src/kuru2/venue.rs:216), and the Perpl `apply_block` (crates/market_data/src/perpl/venue.rs:407), catch the decode error, write an alarm with the block number and log index, stop publication for that market only, and continue the other markets. Decode the UNIV3 Swap amounts as 256-bit integers in crates/market_data/src/univ3/events.rs:145 and convert them for the trade. In crates/market_data/src/perpl/decode.rs, use the saturating `caller_word_to_u64` for the diagnostic fields of `OrderPostFailed` and `UnableToCancelOrder` (lines 149, 155, and 156), which the book does not use. Ask the Perpl exchange team which logs copy caller-chosen values.
+
+**Verification.** One verifier confirmed the UNIV3 path and the fail-all structure at severity low, and added that UNIV4 shares the same `apply_block` and that the proposed channel calls the same function. Two verifiers examined the Perpl path and found the recorder side correct, but they could not confirm from the repository that a market participant controls a wide value in the decoded logs; they set that path to low as a hardening gap, and to medium only if the exchange contract confirms the echo of a caller value. One member has no verdict; the code supports its statement of the same structure.
 
 <a id="rec-32"></a>
 ### REC-32 · Low · Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit
@@ -909,7 +965,27 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier corrected the last step (a failed fetch schedules a retry and does not make the recorder exit), stated the attacker as a venue fault and not a third party, and added two locations.
 
 <a id="rec-35"></a>
-### REC-35 · Low · The Lighter recorder can publish a level update as a full book snapshot
+### REC-35 · Low · The Databento backfill sends the API key to a URL from the environment and does not require HTTPS
+
+- Severity: Low. Status: Verified. Category: network-transport.
+- Components: Databento backfill (crates/market_data/src/databento.rs, crates/market_data/src/databento/config.rs)
+- Locations: `crates/market_data/src/databento/config.rs:219`, `crates/market_data/src/databento.rs:424`
+
+The Databento backfill reads its base URL from `DATABENTO_HISTORICAL_URL` and sends the API key to that URL with HTTP basic authentication. No code checks that the URL uses `https://`. If an installer sets an `http://` URL, an attacker on the network path reads the key.
+
+**Impact.** The attacker gets the data vendor key. The attacker can read paid data and cause vendor charges.
+
+**Evidence.**
+
+- `crates/market_data/src/databento/config.rs:219`: `historical_url: env_var_any(&["DATABENTO_HISTORICAL_URL"])` The value goes into the config with no scheme check. Line 220 applies the default when the variable is not set.
+- `crates/market_data/src/databento.rs:424`: `.basic_auth(&self.config.api_key, Some(""))` The request to the configured URL carries the key as basic authentication.
+
+**Recommendation.** In the constructor that sets `historical_url` (crates/market_data/src/databento/config.rs:219-220), return an error when the value of `DATABENTO_HISTORICAL_URL` does not start with `https://`.
+
+**Verification.** No verifier examined this part: the member has no verdict. The writer of this entry read the cited lines and found no scheme check between the environment variable and the request.
+
+<a id="rec-36"></a>
+### REC-36 · Low · The Lighter recorder can publish a level update as a full book snapshot
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: Lighter recorder (crates/market_data/src/lighter.rs); Coinbase recorder (crates/market_data/src/coinbase.rs); Feed (crates/feed/src/lib.rs)
@@ -928,8 +1004,8 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness, confirmed the code facts at severity low, and decoded the checked-in fixture to support the timestamp rule. The verifier replaced a location that is only a comment with crates/feed/src/lib.rs:527, and noted that a snapshot time older than 5 s is not confirmed from the repository.
 
-<a id="rec-36"></a>
-### REC-36 · Low · The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback
+<a id="rec-37"></a>
+### REC-37 · Low · The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: OKX recorder book handling (crates/market_data/src/okx.rs)
@@ -948,25 +1024,48 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the severity low. The verifier corrected the triggers: the repository proves only the clock trigger, the quiet instrument trigger is not verified because the repository does not say what OKX puts in the snapshot `ts`, and a malicious venue adds nothing because it can send a wrong book directly.
 
-<a id="rec-37"></a>
-### REC-37 · Low · UNIV3 and UNIV4 recorder panics when a swap moves a pool to the minimum tick, then fails again at each restart
+<a id="rec-38"></a>
+### REC-38 · Low · UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
-- Components: crates/market_data/src/clmm/pool.rs (PoolState::liquidity_by_tick) and crates/market_data/src/clmm/book.rs (PoolBook::draw)
-- Locations: `crates/market_data/src/clmm/pool.rs:96`, `crates/market_data/src/clmm/book.rs:198`, `crates/market_data/src/clmm/book.rs:200`, `crates/market_data/src/clmm/venue.rs:322`, `crates/market_data/src/onchain/engine.rs:650`
+- Components: crates/market_data/src/clmm/pool.rs (PoolState::liquidity_by_tick); crates/market_data/src/clmm/book.rs (PoolBook::draw); crates/market_data/src/clmm/venue.rs
+- Locations: `crates/market_data/src/clmm/pool.rs:96`, `crates/market_data/src/clmm/book.rs:198`, `crates/market_data/src/clmm/pool.rs:78`, `crates/market_data/src/clmm/venue.rs:322`, `crates/market_data/src/clmm/venue.rs:287`, `crates/market_data/src/onchain/engine.rs:650`, `crates/venues/src/univ4/mod.rs:32`
 
-**Impact.** The recorder stops for all pools that it records, because one process records all recorded instruments of the venue. The live stream and the archive of these instruments stop until an operator removes the pool or changes the code.
+When a Swap event puts a recorded pool at tick -887272, `PoolBook::draw` sets `from` equal to the pool tick, and `PoolState::liquidity_by_tick` then calls `BTreeMap::range` with a start larger than its end, which panics for a map that is not empty. The panic stops the one process that records all pools of the venue, and the restart seeds from an archived book snapshot before the swap and applies the same log again. The attack is practical only for a pool with no position near the lowest ticks, and the result is a stopped reference feed.
+
+**Impact.** The recorder stops for all pools that it records, and the live stream and archive of these instruments stop until an operator removes the pool, moves the archive of the pool away, or changes the code. A strategy that reads the feed sees a stale feed and cancels its orders. If the chain state of the pool stays at the minimum tick, `PoolBook::new` in `seed` (crates/market_data/src/clmm/venue.rs:287) panics and the recorder cannot start.
 
 **Evidence.**
 
-- `crates/market_data/src/clmm/book.rs:198`: `` `let from = (center - DEPTH_TICKS).max(MIN_TICK);` crates/market_data/src/clmm/pool.rs:96 `let mut nets = self.net.range(from + 1..=self.tick).rev().peekable();` crates/market_data/src/clmm/pool.rs:77-78 `ensure!(` `(from..to).contains(&self.tick),` (this check passes when from is equal to the tick) The Rust standard library documents that BTreeMap::range panics if the range start is larger than the range end. ``
+- `crates/market_data/src/clmm/book.rs:198`: `let from = (center - DEPTH_TICKS).max(MIN_TICK);` For a pool tick equal to `MIN_TICK` (-887_272, crates/venues/src/univ4/mod.rs:32), `from` is equal to the pool tick. The check at crates/market_data/src/clmm/pool.rs:78 passes for this value.
+- `crates/market_data/src/clmm/pool.rs:96`: `let mut nets = self.net.range(from + 1..=self.tick).rev().peekable();` The range start is one more than the range end. `BTreeMap::range` panics for such a range when the map is not empty. The `Result` return type does not catch the panic.
 
-**Recommendation.** Skip the downward range when `from` is equal to the pool tick, or use a half-open range that cannot have a start larger than its end. Add tests at MIN_TICK and at MAX_TICK - 1. Return errors and do not panic on chain data. When one pool fails, hold that pool and continue to record the other pools.
+**Recommendation.** In `PoolState::liquidity_by_tick` (crates/market_data/src/clmm/pool.rs:96), skip the downward range when `from` is equal to `self.tick`, or use a half-open range that cannot have a start larger than its end. Add tests with the pool at `MIN_TICK` and at `MAX_TICK - 1`. Return an error and do not panic on chain data, and when one pool fails in `apply_block`, hold that pool and continue to record the other pools.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: Severity: low, not medium. The attack is practical only for a recorded pool with no position near the lowest ticks. For such a pool the cost is about two times the swap fee on the bid-side liquidity. Add the mitigation that any position at the lowest usable tick, also a dust position, blocks the attack, and an operator can add one. Add a second case of the same defect: when the chain state of a pool is already at the minimum tick with initialized ticks, `PoolBook::new` in `seed` (crates/market_data/src/clmm/venue.rs:287) panics and the recorder cannot start. Add to the recovery: an operator can also move the archive of the pool away, because `seed` then starts at the finalized head (venue.rs:267-274). The proposed channel applies the same log through the same book code, thus the panic can occur before the block is final. The locations and the recommendation are correct.
+**Verification.** Two verifiers traced the path from the Swap log to the panic and confirmed it from the code; no verifier ran the code, so the panic relies on the documented behavior of the standard library. One verifier kept medium and one assigned low because the precondition on the pool is strong and the impact is a stopped reference feed; this entry uses low, and it includes the added case of the panic at seed.
 
-<a id="rec-38"></a>
-### REC-38 · Info · The ClickHouse client does not escape the backslash in SQL string literals
+<a id="rec-39"></a>
+### REC-39 · Low · The Perpl recorder keeps each unconfigured market ID in a set with no limit and writes one log line for each new ID
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Perpl event normalizer (crates/market_data/src/perpl/normalize_events.rs); Summarized diagnostics (crates/market_data/src/diagnostics.rs)
+- Locations: `crates/market_data/src/diagnostics.rs:79`, `crates/market_data/src/perpl/normalize_events.rs:278`, `crates/market_data/src/perpl/normalize_events.rs:60`
+
+The Perpl normalizer takes the market ID of an order request from the caller-chosen perp_id field and records each ID that is not configured. SummarizedDiagnostics adds each new ID to seen_keys, which has no limit, and the normalizer writes one log line for each new ID. A participant who pays gas for requests with many different IDs makes the memory of the recorder, the service log, and the diagnostic summary grow.
+
+**Impact.** The growth for each ID is small (one u64 key, one log line, one summary key), thus the direct impact is limited. The service log and the diagnostic spool get noise that can hide real diagnostics.
+
+**Evidence.**
+
+- `crates/market_data/src/diagnostics.rs:79`: `let first_seen_key = self.seen_keys.insert(key.clone());` seen_keys is a BTreeSet (line 37) and no code removes entries or limits its size.
+- `crates/market_data/src/perpl/normalize_events.rs:278`: `self.record_unconfigured_market(market_id, event);` The market ID of an order request is request.perp_id (line 261), which the caller selects.
+
+**Recommendation.** In SummarizedDiagnostics::record_at (crates/market_data/src/diagnostics.rs), set a maximum size for seen_keys and count more keys in one overflow bucket. In record_unconfigured_market (crates/market_data/src/perpl/normalize_events.rs:50), stop the first-seen log line after the limit.
+
+**Verification.** No verifier examined this path. The writer of this entry read the cited lines and confirmed that the set has no limit; the behavior of the exchange for an unknown market ID is not confirmed from the repository.
+
+<a id="rec-40"></a>
+### REC-40 · Info · The ClickHouse client does not escape the backslash in SQL string literals
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: crates/market_data/src/clickhouse.rs (sql_string, logs_by_address); crates/market_data/src/onchain/source.rs (filter_addresses_and_topics)
@@ -985,8 +1084,8 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness and confirmed each quote, and confirmed that each production caller passes only validated hex and constants. A second reviewer reported the same weakness without a verdict. No corrections.
 
-<a id="rec-39"></a>
-### REC-39 · Info · UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager
+<a id="rec-41"></a>
+### REC-41 · Info · UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/market_data/src/univ4/protocol.rs (Univ4::pool_of)
@@ -1005,8 +1104,8 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the stated controls. The verifier made no corrections and noted that the check helps only against a log source that does not apply the filter, not against a hostile RPC node.
 
-<a id="rec-40"></a>
-### REC-40 · Info · Venue book fields are accepted without a presence check or a range check
+<a id="rec-42"></a>
+### REC-42 · Info · Venue book fields are accepted without a presence check or a range check
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/market_data/src/bybit/merged_book.rs (MergedBook::apply); crates/market_data/src/recorder_common.rs (parse_decimal_f64); crates/market_data/src/level_events.rs (levels_from_string_pairs); crates/market_data/src/binance/local_book.rs (LocalBook)

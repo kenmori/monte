@@ -4,52 +4,103 @@ This file has the findings with the prefix `ROB` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [ROB-01](#rob-01) | Medium | Verified | A wake that lands during a take leaves the wake fd readable with the flag clear, and the default live loop then reads no market data |
-| [ROB-02](#rob-02) | Low | Verified | The venue keeps every order of the session and copies the full state for each receipt |
-| [ROB-03](#rob-03) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
-| [ROB-04](#rob-04) | Low | Verified | NatsClient allocates a payload buffer of the size in the MSG line without a limit |
-| [ROB-05](#rob-05) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
-| [ROB-06](#rob-06) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
-| [ROB-07](#rob-07) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
-| [ROB-08](#rob-08) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
-| [ROB-09](#rob-09) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
-| [ROB-10](#rob-10) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
+| [ROB-01](#rob-01) | Medium | Verified | A wake that writes its eventfd after a take clears the flag makes the default live loop spin and read no market data |
+| [ROB-02](#rob-02) | Low | Verified | A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns |
+| [ROB-03](#rob-03) | Low | Verified | The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt |
+| [ROB-04](#rob-04) | Low | Verified | The venue keeps every order of the session and copies the full state for each receipt |
+| [ROB-05](#rob-05) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
+| [ROB-06](#rob-06) | Low | Verified | NatsClient allocates a payload buffer of the size in the MSG line without a limit |
+| [ROB-07](#rob-07) | Info | Verified | PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative |
+| [ROB-08](#rob-08) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
+| [ROB-09](#rob-09) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
+| [ROB-10](#rob-10) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
+| [ROB-11](#rob-11) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
+| [ROB-12](#rob-12) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
+| [ROB-13](#rob-13) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
 
 <a id="rob-01"></a>
-### ROB-01 · Medium · A wake that lands during a take leaves the wake fd readable with the flag clear, and the default live loop then reads no market data
+### ROB-01 · Medium · A wake that writes its eventfd after a take clears the flag makes the default live loop spin and read no market data
 
 - Severity: Medium. Status: Verified. Category: denial-of-service.
-- Components: crates/execution live_wake (LiveWake), with the live loop in crates/runtime and NatsClient::wait_readable_or
-- Locations: `crates/execution/src/live_wake.rs:107`, `crates/execution/src/live_wake.rs:117`, `crates/execution/src/live_wake.rs:144`, `crates/execution/src/live_wake.rs:154`, `crates/execution/src/live_wake.rs:160`, `crates/market_data/src/live_consume.rs:216`, `crates/market_data/src/live_consume.rs:225`, `crates/runtime/src/bin/algo_mm_bot.rs:773`
+- Components: crates/execution live_wake (LiveWake); crates/market_data live_consume (NatsClient::wait_readable_or, has_pending); crates/runtime algo_mm_bot live loop (next_live_message, drain_venue); crates/venues worker (WorkerOutput)
+- Locations: `crates/execution/src/live_wake.rs:107`, `crates/execution/src/live_wake.rs:117`, `crates/execution/src/live_wake.rs:144`, `crates/execution/src/live_wake.rs:160`, `crates/market_data/src/live_consume.rs:225`, `crates/runtime/src/bin/algo_mm_bot.rs:773`, `crates/runtime/src/bin/algo_mm_bot/live.rs:107`, `crates/market_data/src/live_consume.rs:449`
 
-**Attacker.** No attacker is necessary. The trigger is a thread timing race in normal operation. A market participant who causes many fills raises the number of wakes. A local user who loads the CPUs of the venue threads makes the race window longer.
+LiveWake::wake sets the pending flag and then writes the eventfd as a second step, with no lock between the two steps. A take on the loop thread can read the empty eventfd and clear the flag between these steps, and the late write then leaves the fd readable while the flag is clear. No later take reads the fd, so the default live loop on Linux gets Readiness::Other on each wait, reads no market data, and runs no timed event while unread bytes wait on the connection. The Strategy keeps its resting orders at old prices and the silent-feed check does not run until a later wake repairs the state.
 
-**Preconditions.** The Strategy process runs on Linux without --busy-poll, which is the default. A venue thread calls wake at the time the loop thread runs take.
+**Attacker.** No attacker is necessary. This is a concurrency defect in normal operation. A market participant cannot see or control the timing in the process. A local user who loads the CPUs of the venue threads makes the race window longer, but that user has a stronger position already.
+
+**Preconditions.** The Strategy runs live on Linux without --busy-poll, which is the default. A take on the loop thread falls between the flag swap and the eventfd write of a wake on a venue thread. No other venue event follows soon after that wake, so only the last venue event of a burst leaves the loop in this state.
 
 **Attack path.**
 
-1. Venue thread: LiveWake::wake runs pending.swap(true) and gets false (live_wake.rs:107). It has not yet run libc::write (live_wake.rs:117).
-2. Loop thread: drain_venue calls wake.take() (live.rs:442-443). take_with reads the flag as true (live_wake.rs:144), reads the eventfd while its counter is 0 (live_wake.rs:154), and clears the flag (live_wake.rs:160).
-3. Venue thread: libc::write sets the eventfd counter to 1. Now the flag is clear and the fd is readable.
-4. Each later take returns at live_wake.rs:144-146 and does not read the fd.
-5. NatsClient::wait_readable_or returns Readiness::Other when the wake fd is readable, also when the connection has data (live_consume.rs:216-220 and 225-230). next_live_message returns LiveRead::Idle (algo_mm_bot.rs:773 and 782-783). The loop does continue (live.rs:143-150).
-6. Timed events run only when no data waits on the connection (live.rs:106-110). Market data waits, so clock ticks, hold_silent_feeds, and deadline cycles do not run.
-7. The state ends only when a venue thread calls wake again (for example for a fill), when an operator sends a control command that causes a venue reply, or when a signal stops the process.
+1. A venue thread calls LiveWake::wake. The swap at crates/execution/src/live_wake.rs:107 sets the flag and returns false. The thread has not yet run the write at crates/execution/src/live_wake.rs:117.
+2. The loop thread calls wake.take() in drain_venue (crates/runtime/src/bin/algo_mm_bot/live.rs:443). take_with loads the flag as true (live_wake.rs:144), reads the eventfd while its counter is 0 (live_wake.rs:154), and clears the flag (live_wake.rs:160).
+3. The venue thread runs the write. The eventfd counter is now 1, the fd is readable, and the flag is clear.
+4. Each later take returns at crates/execution/src/live_wake.rs:144-146 before the read. No other code reads the eventfd.
+5. NatsClient::wait_readable_or returns Readiness::Other when the wake fd is readable, also when the connection has data (crates/market_data/src/live_consume.rs:216-217 and 225-226). The poll returns immediately.
+6. next_live_message maps Readiness::Other to None and does not read the connection (crates/runtime/src/bin/algo_mm_bot.rs:773). The flag is clear, so the result is LiveRead::Idle (algo_mm_bot.rs:782-783). The loop does continue (crates/runtime/src/bin/algo_mm_bot/live.rs:143-150) and spins.
+7. A timed event runs only when has_pending_data is false (crates/runtime/src/bin/algo_mm_bot/live.rs:106-108). On an active feed, unread bytes arrive almost immediately. From that time, clock ticks, deadline cycles, and hold_silent_feeds (crates/runtime/src/bin/algo_mm_bot.rs:1279) do not run.
+8. The state ends when a venue thread calls wake again, when an operator sends a control command that causes a venue reply, or when a signal stops the process.
 
-**Impact.** The Strategy keeps its resting orders but applies no market data. The stale-feed and silent-feed checks do not run. Quotes stay at old prices until a fill or an operator action. Fills at stale prices cause loss. The loop also uses a full CPU.
+**Impact.** The Strategy applies no market data and sends no new orders. Its resting orders stay at old prices, and a fill at an old price causes loss. The loss is limited to the orders that rest at that time. The silent-feed hold, which is a risk control, does not run. On a venue that reports fills from its own thread, the first fill calls wake and repairs the state, and the loop then reads the unread market data in order. On a venue whose maker fills come from market data (docs/venues/order-entry/kuru2.md:17), a fill causes no wake, so the Strategy does not see its fills until an operator acts. has_pending reports a closed connection as pending (crates/market_data/src/live_consume.rs:449), so a NATS disconnect does not stop the Strategy in this state. The loop publishes no status on the idle path without venue events or a released feed hold (crates/runtime/src/bin/algo_mm_bot/live.rs:273-283), so a stale status is the only sign for an operator. The loop also uses a full CPU. The shadow-live loop uses the same next_live_message, but it sends no real orders.
 
 **Evidence.**
 
-- `crates/execution/src/live_wake.rs:107`: `` `if self.pending.swap(true, Ordering::AcqRel) {` crates/execution/src/live_wake.rs:117: `libc::write(self.fd.as_raw_fd(), (&raw const one).cast(), 8);` crates/execution/src/live_wake.rs:144-146: `if !self.pending.load(Ordering::Acquire) { return false; }` crates/execution/src/live_wake.rs:154: `libc::read(self.fd.as_raw_fd(), (&raw mut count).cast(), 8);` crates/execution/src/live_wake.rs:160: `self.pending.swap(false, Ordering::AcqRel);` crates/execution/src/live_wake.rs:136-138 (the claim that the race breaks): `Only a wake that sets the flag writes the fd, so none can write between the read and the clear` crates/market_data/src/live_consume.rs:191-192: `When both are ready it answers [`Readiness::Other`], so that work goes first.` crates/market_data/src/live_consume.rs:225-226: `Ok(if fds[1].revents != 0 { Readiness::Other` crates/runtime/src/bin/algo_mm_bot.rs:773: `Readiness::Other | Readiness::Timeout => None,` crates/runtime/src/bin/algo_mm_bot.rs:782-783: `None if wake.is_some_and(LiveWake::is_pending) => LiveRead::VenueWoke, None => LiveRead::Idle,` crates/runtime/src/bin/algo_mm_bot/live.rs:106-108: `let event_runs = live_event_due(runtime.next_timed_event_ns(), now) && match client.has_pending_data() { Ok(waiting) => !waiting,` ``
+- `crates/execution/src/live_wake.rs:107`: `if self.pending.swap(true, Ordering::AcqRel) {` wake sets the flag first. Only a wake that finds the flag clear continues to the write.
+- `crates/execution/src/live_wake.rs:117`: `libc::write(self.fd.as_raw_fd(), (&raw const one).cast(), 8);` The eventfd write is a later step. No lock joins it to the swap, so a full take can run between the two steps.
+- `crates/execution/src/live_wake.rs:144`: `if !self.pending.load(Ordering::Acquire) {` take returns early when the flag is clear. It then never reads the eventfd that the late write made readable.
+- `crates/market_data/src/live_consume.rs:225`: `Ok(if fds[1].revents != 0 {` A readable wake fd gives Readiness::Other, also when the connection has data.
+- `crates/runtime/src/bin/algo_mm_bot.rs:773`: `Readiness::Other | Readiness::Timeout => None,` On Readiness::Other the loop does not read the connection. With the flag clear the result is LiveRead::Idle.
+- `crates/runtime/src/bin/algo_mm_bot/live.rs:107`: `&& match client.has_pending_data() {` A timed event runs only when no data waits. Unread market data thus blocks the silent-feed check and the clock events.
 
-**Existing mitigations.** With --busy-poll the loop reads only the flag (algo_mm_bot.rs:765). The window between the swap and the write is short when the venue thread is not preempted. The next wake repairs the state. Signals and control commands still work (live.rs:96-101). A test covers a wake that occurs between the read and the clear (live_wake.rs:207-215), but not a write that occurs after the clear.
+**Existing mitigations.** With --busy-poll the loop reads only the flag (crates/runtime/src/bin/algo_mm_bot.rs:765), so that mode is not affected. The window between the swap and the write is short unless the scheduler preempts the venue thread. A request normally causes a timing wake and then a reply wake (crates/venues/src/worker.rs:136, 145, 168), and each later wake repairs the state. Signals and operator control commands continue to work (crates/runtime/src/bin/algo_mm_bot/live.rs:96-99 and 270). A test covers a wake between the read and the clear (crates/execution/src/live_wake.rs:207-215), but no test covers a write that occurs after the clear.
 
-**Recommendation.** In take, read the eventfd on each call, also when the flag is clear. Alternatively, use the eventfd counter as the only state. In next_live_message, read the connection when wait_readable_or returns Other and no wake is pending. Add a test in which the write of a wake occurs after the take clears the flag.
+**Recommendation.** In LiveWake::take_with (crates/execution/src/live_wake.rs:143), read the eventfd on each call, also when the flag is clear. Alternatively, use the eventfd counter as the only state. As a second protection, in next_live_message (crates/runtime/src/bin/algo_mm_bot.rs:771-774), read the connection when wait_readable_or returns Readiness::Other and no wake is pending. As a third protection, run hold_silent_feeds from the wall clock on each pass of the loop, independently of has_pending_data. Add a test in crates/execution/src/live_wake.rs in which the write of a wake occurs after the take clears the flag.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Attack path step 6: timed events still run while no bytes wait on the connection. They stop when the first unread byte arrives, which is almost immediate on an active feed. Attack path step 7 and impact: a fill does not end the state on each venue. On KURU2, maker fills come from market data and not from a venue thread (docs/venues/order-entry/kuru2.md:17 `Maker fills come from the market data, not the venue.`). There, a fill on a stale resting order causes no wake. The Strategy stays in the state and does not see its fills until an operator sends a control command that causes a venue reply, or stops the process. On a venue that reports fills from its own thread, the first fill repairs the state. Add to impact: a NATS server disconnect does not stop the Strategy, because the loop never reads the connection and `has_pending` reports a closed connection as pending (crates/market_data/src/live_consume.rs:449). Status publication on the idle path occurs only after venue events or a released feed hold (crates/runtime/src/bin/algo_mm_bot/live.rs:273-283), so the status goes stale. A stale status is the only sign for an operator. The shadow-live loop uses the same `next_live_message` (crates/runtime/src/bin/algo_mm_bot.rs:599), but it sends no real orders. Severity stays medium. Probability for each wake is low and I did not measure it. Correction from a verifier: 1. Attacker: describe the finding as a concurrency defect in normal operation. Do not describe it as an attack by a market participant. Fills that a participant causes add wakes, but each later wake also repairs the state. The participant cannot control the timing in the process. 2. Probability: the state needs two conditions. A take must fall between the swap at crates/execution/src/live_wake.rs:107 and the write at crates/execution/src/live_wake.rs:117. No other venue event must follow soon. A request normally causes a timing wake and then a reply wake (crates/venues/src/worker.rs:136, 145, 168). Thus only the last event of a burst can leave the loop in this state. 3. Impact: add that the first fill at an old price ends the state, because the fill event calls wake. The loss is bounded by the resting orders at that time. After the repair, the loop reads the unread market data in order. The repository does not show what the NATS server does with a client that reads nothing for a long time. If the server closes the connection, the read error path can then stop the Strategy with a cancel of all orders (crates/runtime/src/bin/algo_mm_bot/live.rs:154, stop_after_feed_error). I did not confirm this server behavior. 4. Impact: add that the loop does not publish status in this state, because publish_status_if_due runs only after venue events, strategy cycles, or a feed hold release (crates/runtime/src/bin/algo_mm_bot/live.rs:274-285). An operator can thus see old telemetry. 5. Locations: all the given line numbers are correct. Add crates/market_data/src/live_consume.rs:449 (has_pending returns true for each `peeked >= 0`) and crates/runtime/src/bin/algo_mm_bot.rs:1279 (hold_silent_feeds runs only in on_timed_event). 6. Recommendation: the recommendation is correct. The simplest correction is to read the eventfd on each take, also when the flag is clear. A second protection is to read the connection when wait_readable_or returns Other and no wake is pending. A third protection is to let the silent-feed check use the wall clock on each pass of the loop, independently of unread data.
+**Verification.** Two verifiers examined the weakness by reading the code and both confirmed the race and its result at medium severity. Neither ran the Strategy or measured the probability. They corrected the attacker (a defect in normal operation, not an attack by a market participant), the timed-event step (timed events stop only when unread bytes wait), and the impact (a fill ends the state only on a venue that reports fills from its own thread; status goes stale; a NATS disconnect does not stop the Strategy). The behavior of the NATS server toward a client that reads nothing is not confirmed.
 
 <a id="rob-02"></a>
-### ROB-02 · Low · The venue keeps every order of the session and copies the full state for each receipt
+### ROB-02 · Low · A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: crates/signals: Expression parser; crates/signals: SignalGraph build; crates/config: signal dependency validation; crates/signals: TimeClock; crates/engine: event loop
+- Locations: `crates/signals/src/signals/expression.rs:542`, `crates/signals/src/signals/expression.rs:568`, `crates/signals/src/signals/expression.rs:597`, `crates/signals/src/signals/expression.rs:175`, `crates/signals/src/lib.rs:1410`, `crates/config/src/validation.rs:2037`, `crates/signals/src/signals/time_clock.rs:92`, `crates/engine/src/event_loop.rs:335`
+
+The Expression parser, `Expr::eval`, and the two dependency sorts recurse with no depth limit, so a config with deep nesting or a long chain of Signals overflows the stack and aborts the process. TimeClock accepts an interval of 1 ns, which gives 1e9 clock events for each second of replay data and a clock event that is always due in live trading. The result is a stopped or busy process, with no code execution and no memory corruption.
+
+**Impact.** The process aborts on a stack overflow or uses all CPU time. Rust stops on a stack overflow, so there is no memory corruption.
+
+**Evidence.**
+
+- `crates/signals/src/signals/expression.rs:542`: `Ok(Expr::Neg(Box::new(self.parse_unary()?)))` `parse_unary` calls itself with no depth counter. `parse_primary` calls `parse_comparison` at line 568 in the same way, and the dependency sort recurses one frame for each Signal at crates/signals/src/lib.rs:1410 and crates/config/src/validation.rs:2037.
+- `crates/signals/src/signals/time_clock.rs:92`: `if !interval_ns.is_finite() || interval_ns < 1.0 || interval_ns > u64::MAX as f64 {` The check accepts an interval of 1 ns. Replay calls `handler.on_clock_tick(tick)?` for each clock time before the cutoff (crates/engine/src/event_loop.rs:311-339).
+
+**Recommendation.** Add a nesting counter to `Parser` in crates/signals/src/signals/expression.rs and refuse an Expression above a fixed depth, and add a length limit in `parse_expression`. Replace the recursive `visit` in crates/signals/src/lib.rs and `visit_signal` in crates/config/src/validation.rs with an iterative topological sort. In `time_clock_interval_ns`, refuse an interval below a minimum, for example 1 ms.
+
+**Verification.** One verifier examined the weakness and confirmed each cited line and the severity low, at the bottom of that level. The verifier removed the `max_depth_bps` item from this weakness because it is not a denial of service, and narrowed the real exposure to research files from a different person.
+
+<a id="rob-03"></a>
+### ROB-03 · Low · The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Crystal order entry adapter state (crates/venues/src/crystal/venue.rs); Crystal receipt reconcile (crates/venues/src/crystal/venue/reconcile.rs)
+- Locations: `crates/venues/src/crystal/venue.rs:206`, `crates/venues/src/crystal/venue.rs:336`, `crates/venues/src/crystal/venue.rs:416`, `crates/venues/src/crystal/venue.rs:295`, `crates/venues/src/crystal/venue/reconcile.rs:313`
+
+`submit` and `replace` insert each order into `state.orders`, and no code removes an entry; a terminal order only gets `live = false`. `try_poll` clones the full `State` for each receipt, `submit` scans all orders to find a free cloid, and `cloid_owner` scans all orders for each `Order` and `Fill` event. Thus memory use and the time for each receipt and each submit grow with the number of orders that the process sent, and after a long run the `crystal-oe` worker reports events and sends orders late.
+
+**Impact.** The order entry worker becomes slower in proportion to the order count of the run. If the operator sets a memory limit on the unit, the limit can kill the process, and then orders can stay on the book. No attacker gets funds or keys.
+
+**Evidence.**
+
+- `crates/venues/src/crystal/venue.rs:206`: `let mut staged = self.state.clone();` The loop over receipts copies the full state, which includes the map of all orders of the run, one time for each receipt.
+- `crates/venues/src/crystal/venue.rs:336`: `self.state.orders.insert(` `submit` inserts here and `replace` inserts at line 416. The only `remove` in the adapter is on `state.pending` (crates/venues/src/crystal/venue/reconcile.rs:12).
+
+**Recommendation.** In `apply` in crates/venues/src/crystal/venue/reconcile.rs, remove an order from `state.orders` when it has a terminal state and no entry in `state.pending` refers to it. Add an index from cloid to the resting order to `State` and use it in `cloid_owner` and in the cloid search of `submit`. In `try_poll` in crates/venues/src/crystal/venue.rs, apply a receipt with an undo log, or copy only the entries that the receipt changes, in place of `self.state.clone()`.
+
+**Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier added two precision notes: the cloid search costs up to 1023 scans only when many cloids are in use, and the memory-limit kill needs a memory limit on the unit.
+
+<a id="rob-04"></a>
+### ROB-04 · Low · The venue keeps every order of the session and copies the full state for each receipt
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Perpl order entry: venue state and poll loop
@@ -68,8 +119,8 @@ submit and replace add an entry to state.orders, and no code removes an entry; t
 
 **Verification.** One verifier examined the weakness and confirmed each quote, the missing removal, and the severity low, with no corrections. The size of the slowdown is not measured.
 
-<a id="rob-03"></a>
-### ROB-03 · Low · An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level
+<a id="rob-05"></a>
+### ROB-05 · Low · An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/feed (set_order_quantity, apply_order_book_update, SideLevels::aggregate); crates/engine (SourceExchange::caps_book_depth); crates/runtime (algo_mm_bot stale Feed check)
@@ -88,8 +139,8 @@ A Feed for an order-by-order venue has no depth cap, so it keeps each level and 
 
 **Verification.** One verifier examined the weakness and confirmed it at low severity. The verifier corrected three points: the level lookup in set_order_quantity is a binary search and only the scans of the orders are linear, the linear level scan applies only to Perpl and grows with the distance from the best price, and the one-thread live loop and a practical lag are not traced or measured.
 
-<a id="rob-04"></a>
-### ROB-04 · Low · NatsClient allocates a payload buffer of the size in the MSG line without a limit
+<a id="rob-06"></a>
+### ROB-06 · Low · NatsClient allocates a payload buffer of the size in the MSG line without a limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: NatsClient::read_message (crates/market_data/src/live_consume.rs)
@@ -107,8 +158,28 @@ The NATS client parses the size in a MSG line and allocates a buffer of that siz
 
 **Verification.** One verifier confirmed the allocation without a limit and that no code reads max_payload. The verifier corrected the effect: a size above isize::MAX panics and stops only the thread, and only a smaller size that the allocator refuses aborts the full process.
 
-<a id="rob-05"></a>
-### ROB-05 · Info · Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again
+<a id="rob-07"></a>
+### ROB-07 · Info · PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative
+
+- Severity: Info. Status: Verified. Category: input-validation.
+- Components: crates/signals: PriceForRestingQuantity parameter checks; crates/signals: book_pricing
+- Locations: `crates/signals/src/signals/price_for_resting_quantity.rs:70`, `crates/signals/src/book_pricing.rs:139`
+
+The parameter check of PriceForRestingQuantity refuses only a negative `max_depth_bps`. A value of 10000 or more makes the fallback price on the bid side zero or negative. This is a missing input check on a config that the operator supplies, and it has no direct attack.
+
+**Impact.** The Signal can give a zero or negative price when the book has less depth than the target quantity. The person who writes the config already controls prices and sizes, so the effect is a config error that the build does not find.
+
+**Evidence.**
+
+- `crates/signals/src/signals/price_for_resting_quantity.rs:70`: `if max_depth_bps < 0.0 {` This is the only check on `max_depth_bps`.
+- `crates/signals/src/book_pricing.rs:139`: `let fallback_price = reference_price * (1.0 - depth_multiplier);` `depth_multiplier` is `max_depth_bps / 10_000.0` (line 126), so 10000 bps or more gives a fallback price of zero or less.
+
+**Recommendation.** In the builder in crates/signals/src/signals/price_for_resting_quantity.rs, refuse a `max_depth_bps` that is not finite or is 10000 or more, with a `BuildError::InvalidField` for the field `max_depth_bps`.
+
+**Verification.** One verifier examined the item and confirmed both cited lines. The verifier said that the item is a separate missing input check and not a denial of service; the writer of this entry gives it the severity info for that reason.
+
+<a id="rob-08"></a>
+### ROB-08 · Info · Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/strategy SubmitRejectPolicy
@@ -127,8 +198,8 @@ SubmitRejectPolicy::record_rejected_order inserts one fingerprint in same_intent
 
 **Verification.** One verifier examined the weakness and confirmed the insert and the single removal path. The verifier corrected two details: the fingerprint also contains the order type, the time in force, and the post-only flag, and two reject reasons add no fingerprint.
 
-<a id="rob-06"></a>
-### ROB-06 · Info · Release binaries have no integer overflow checks because the workspace manifest sets no release profile
+<a id="rob-09"></a>
+### ROB-09 · Info · Release binaries have no integer overflow checks because the workspace manifest sets no release profile
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: Cargo workspace manifest (Cargo.toml); scripts/deployment/build-release.sh
@@ -147,8 +218,8 @@ Cargo.toml has profile settings for dev only, thus release builds use the Cargo 
 
 **Verification.** One verifier examined the weakness and confirmed that no release profile, RUSTFLAGS setting, or .cargo config enables overflow checks, and that build-release.sh builds with --release. The verifier made no correction to the code facts and added one concrete example of unchecked addition on external data.
 
-<a id="rob-07"></a>
-### ROB-07 · Info · The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process
+<a id="rob-10"></a>
+### ROB-10 · Info · The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/post_trade PostTradeCsvContext; crates/runtime post-trade sink of the strategy process
@@ -167,8 +238,8 @@ PostTradeCsvContext::record_submit inserts the internal order ID of each Submit,
 
 **Verification.** One verifier examined the weakness and confirmed it with changes: the map has no removal and the path is in the live strategy process. The verifier removed the incorrect statement that the order manager keeps each order, classified the submit_actions and cancel_actions growth as a rare path, and added the growth rate. The verifier did not confirm that a cancel_actions entry stays when an order fills before its cancel response.
 
-<a id="rob-08"></a>
-### ROB-08 · Info · The order manager keeps each Filled order for the life of the strategy process
+<a id="rob-11"></a>
+### ROB-11 · Info · The order manager keeps each Filled order for the life of the strategy process
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/execution OrderManager; crates/strategy StrategyEngine::cancel_all_intents; crates/runtime KURU2 fill match
@@ -187,8 +258,8 @@ The order manager prunes only orders with the status Canceled, Rejected, or Expi
 
 **Verification.** One verifier examined the weakness and confirmed that is_pruned_status excludes Filled and that prune_ended_unfilled is the only removal from the order map. The verifier kept the severity at info. One member has no verdict, and the code supports its statements that this entry uses.
 
-<a id="rob-09"></a>
-### ROB-09 · Info · merge_duplicate_prices adds two order counts without an overflow check
+<a id="rob-12"></a>
+### ROB-12 · Info · merge_duplicate_prices adds two order counts without an overflow check
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: crates/feed merge_duplicate_prices
@@ -207,8 +278,8 @@ The function merge_duplicate_prices adds the u32 order counts of two book levels
 
 **Verification.** One verifier examined the weakness and confirmed the unchecked addition, the path from the live consumer to it, and that nothing uses the count for trading. The verifier made no correction. The writer of this entry corrected the line of the addition to 1521.
 
-<a id="rob-10"></a>
-### ROB-10 · Info · A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope
+<a id="rob-13"></a>
+### ROB-13 · Info · A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: crates/market_data/src/binance/mod.rs (refresh_config, subscribe_market, handle_text); docs/operations/recorder-setup/README.md

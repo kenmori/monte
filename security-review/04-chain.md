@@ -4,365 +4,452 @@ This file has the findings with the prefix `CHN` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [CHN-01](#chn-01) | High | Verified | Crystal and Perpl order entry accept fills, units, and the starting position from one RPC endpoint with no second source |
-| [CHN-02](#chn-02) | High | Verified | On-chain order entry signs the gas price that the RPC node reports, and no default fee cap exists |
-| [CHN-03](#chn-03) | High | Not verified | Order entry takes the market scales from one RPC endpoint and applies the order caps before it scales the order |
-| [CHN-04](#chn-04) | High | Not verified | Receipts and chain reads from one RPC endpoint set fills, order state and startup cancels with no check and no later reconciliation |
-| [CHN-05](#chn-05) | High | Not verified | The adapter reads the receipt of any transaction hash from the Relay as the result of its intent |
-| [CHN-06](#chn-06) | Medium | Verified | A Relay error code equal to the internal SIGNING_CLOSED marker makes the worker drop a sent call silently |
-| [CHN-07](#chn-07) | Medium | Verified | A stored transport fault blocks the sweep of resting orders that follows a fatal error |
-| [CHN-08](#chn-08) | Medium | Verified | One exchange transaction with an oversized request field stops every forwarded-mode Perpl venue |
-| [CHN-09](#chn-09) | Medium | Verified | RPC and venue REST responses have no size limit, and gzip responses expand automatically |
-| [CHN-10](#chn-10) | Medium | Verified | The limit on consecutive poll failures cannot trip when polling reads run on the reader thread |
+| [CHN-01](#chn-01) | High | Verified | Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source |
+| [CHN-02](#chn-02) | High | Verified | KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them |
+| [CHN-03](#chn-03) | High | Verified | KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source |
+| [CHN-04](#chn-04) | High | Verified | The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent |
+| [CHN-05](#chn-05) | Medium | Verified | A Kuru Relay error code equal to the internal SIGNING_CLOSED marker makes the send worker drop a sent call with no event |
+| [CHN-06](#chn-06) | Medium | Verified | A stored transport fault blocks the sweep of resting orders that follows a fatal error on Crystal and on Perpl direct order entry |
+| [CHN-07](#chn-07) | Medium | Verified | On-chain order entry signs the gas price that the RPC endpoint reports as the maximum fee and as the priority fee, and no default fee cap exists |
+| [CHN-08](#chn-08) | Medium | Verified | One exchange transaction with an oversized request field stops each forwarded-mode Perpl venue |
+| [CHN-09](#chn-09) | Medium | Verified | The limit on consecutive poll failures cannot trip when polling reads run on the reader thread |
+| [CHN-10](#chn-10) | Medium | Verified | The strategy process drops a KURU2 maker fill that is lost, late, or matches no order, and does not reconcile the position with the account |
 | [CHN-11](#chn-11) | Medium | Verified | Crystal fill accounting compares f64 quantities with no tolerance, so a fill that is valid in raw units can stop the venue |
-| [CHN-12](#chn-12) | Medium | Verified | The adapter reads a failed copy of an intent (NonceTooLow) as a final reject, and it resends an intent on the word of the Relay |
-| [CHN-13](#chn-13) | Medium | Verified | The strategy process drops a KURU2 maker fill that is lost or matches no order, and does not reconcile the position |
-| [CHN-14](#chn-14) | Medium | Verified | The transport accepts an empty eth_getLogs answer for a block behind the head, and a forwarded venue has no second check |
+| [CHN-12](#chn-12) | Medium | Verified | RPC, Kuru Relay, and venue REST clients read response bodies with no size limit, and gzip bodies expand automatically |
+| [CHN-13](#chn-13) | Medium | Verified | The KURU2 Relay adapter reads a failed copy of an intent (NonceTooLow) as a final reject, because it does not bind the Relay transaction hash to the signed intent |
+| [CHN-14](#chn-14) | Medium | Verified | The on-chain order entry transport accepts an empty eth_getLogs answer for a block behind the head, so a venue can lose order events with no error |
 | [CHN-15](#chn-15) | Low | Verified | KURU2 order entry does not validate the market parameters that it reads; a zero or very large value causes a panic or a hang |
 | [CHN-16](#chn-16) | Low | Verified | KURU_RELAY_URL accepts a cleartext http URL and any host, also on the production chain |
 | [CHN-17](#chn-17) | Low | Verified | RPC response bodies and error messages go into error text, the journal, and the strategy log with no limit and no filter |
-| [CHN-18](#chn-18) | Low | Verified | The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt |
-| [CHN-19](#chn-19) | Low | Verified | The JSON-RPC client and other configurable endpoints accept plain-text schemes, and the client follows redirects and uses a constant request id |
-| [CHN-20](#chn-20) | Low | Verified | The check of a forwarded request log does not include leverage or the last execution block, and covers post-only and IOC only by their effects |
-| [CHN-21](#chn-21) | Low | Verified | The forwarded sweep after a fatal error numbers its cancels below the last forwarded request ID of the account |
-| [CHN-22](#chn-22) | Low | Verified | A send that does not reach a node leaves a nonce gap that no code fills |
-| [CHN-23](#chn-23) | Low | Verified | Account reads at startup and in the sweep use the latest block on each call and are not pinned to one block |
-| [CHN-24](#chn-24) | Low | Verified | Direct order transactions have no execution deadline, so a delayed transaction stays valid |
-| [CHN-25](#chn-25) | Low | Verified | In relay mode each KURU2 cancel goes through the Relay, so an unreachable Relay leaves the orders resting |
-| [CHN-26](#chn-26) | Low | Verified | KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction |
-| [CHN-27](#chn-27) | Low | Verified | KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports |
-| [CHN-28](#chn-28) | Low | Verified | The Crystal adapter ignores order events and fills of the account that agree with no tracked order |
-| [CHN-29](#chn-29) | Low | Verified | The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them |
-| [CHN-30](#chn-30) | Low | Verified | The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock |
-| [CHN-31](#chn-31) | Low | Verified | The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain |
-| [CHN-32](#chn-32) | Low | Verified | The Relay client reads a reply of any size and decompresses gzip with no limit |
-| [CHN-33](#chn-33) | Low | Verified | With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them |
-| [CHN-34](#chn-34) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
-| [CHN-35](#chn-35) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
-| [CHN-36](#chn-36) | Info | Verified | The Crystal docs state that the adapter never placed a funded order, and some call encodings are not verified |
-| [CHN-37](#chn-37) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
-| [CHN-38](#chn-38) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
+| [CHN-18](#chn-18) | Low | Verified | The JSON-RPC client and other configurable endpoints accept plain-text schemes, and the client follows redirects and uses a constant request id |
+| [CHN-19](#chn-19) | Low | Verified | The check of a forwarded request log does not include leverage or the last execution block, and covers post-only and IOC only by their effects |
+| [CHN-20](#chn-20) | Low | Verified | The forwarded sweep after a fatal error numbers its cancels below the last forwarded request ID of the account |
+| [CHN-21](#chn-21) | Low | Verified | A send that does not reach a node leaves a nonce gap that no code fills |
+| [CHN-22](#chn-22) | Low | Verified | Account reads at startup and in the sweep use the latest block on each call and are not pinned to one block |
+| [CHN-23](#chn-23) | Low | Verified | Direct order transactions have no execution deadline, so a delayed transaction stays valid |
+| [CHN-24](#chn-24) | Low | Verified | In relay mode each KURU2 cancel goes through the Relay, so an unreachable Relay leaves the orders resting |
+| [CHN-25](#chn-25) | Low | Verified | KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction |
+| [CHN-26](#chn-26) | Low | Verified | KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports |
+| [CHN-27](#chn-27) | Low | Verified | The Crystal adapter ignores order events and fills of the account that agree with no tracked order |
+| [CHN-28](#chn-28) | Low | Verified | The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them |
+| [CHN-29](#chn-29) | Low | Verified | The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock |
+| [CHN-30](#chn-30) | Low | Verified | The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain |
+| [CHN-31](#chn-31) | Low | Verified | The Relay client reads a reply of any size and decompresses gzip with no limit |
+| [CHN-32](#chn-32) | Low | Verified | With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them |
+| [CHN-33](#chn-33) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
+| [CHN-34](#chn-34) | Low | Verified | KURU2 direct order entry takes the chain ID from the RPC endpoint when `KURU_CHAIN_ID` is not set |
+| [CHN-35](#chn-35) | Low | Verified | Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed |
+| [CHN-36](#chn-36) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
+| [CHN-37](#chn-37) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
+| [CHN-38](#chn-38) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
+| [CHN-39](#chn-39) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
 
 <a id="chn-01"></a>
-### CHN-01 · High · Crystal and Perpl order entry accept fills, units, and the starting position from one RPC endpoint with no second source
+### CHN-01 · High · Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
-- Components: Crystal order entry: on-chain transport, startup checks, and starting position
-- Locations: `crates/venues/src/evm/transport.rs:637`, `crates/venues/src/evm/transport.rs:683`, `crates/venues/src/crystal/venue/reconcile.rs:170`, `crates/venues/src/crystal/venue/reconcile.rs:201`, `crates/venues/src/crystal/rpc.rs:133`, `crates/venues/src/crystal/rpc.rs:49`, `crates/venues/src/crystal/rpc.rs:171`, `crates/runtime/src/venue_position.rs:47`
+- Components: Shared on-chain transport (crates/venues/src/evm/transport.rs); Crystal order entry (crates/venues/src/crystal); Perpl order entry, direct and forwarded (crates/venues/src/perpl); Starting position and balance reader (crates/runtime/src/venue_position.rs, crates/venues/src/wallet_balances.rs); Order caps (crates/execution/src/limits.rs)
+- Locations: `crates/venues/src/evm/transport.rs:635`, `crates/venues/src/evm/transport.rs:656`, `crates/venues/src/crystal/venue/reconcile.rs:202`, `crates/venues/src/crystal/rpc.rs:133`, `crates/venues/src/crystal/abi.rs:76`, `crates/execution/src/limits.rs:120`, `crates/runtime/src/venue_position.rs:47`, `crates/venues/src/perpl/rpc.rs:242`
 
-**Attacker.** A malicious or compromised RPC endpoint. An attacker on the network path, if `RPC_URL` uses plain HTTP. The code does not check the URL scheme.
+The strategy process reads all chain data through the one endpoint in `RPC_URL`: logs, receipts, market units, resting orders, and balances. The transport checks only that the answers agree with each other. It does not prove that the data is from the chain, and no step during a run compares the strategy position with the account. A hostile endpoint can thus forge or hide fills, make sell orders larger than the order caps, prevent the startup cancels, and set a false starting position.
 
-**Preconditions.** The strategy process uses the endpoint as `RPC_URL`. The design has only one endpoint, thus this is the normal condition.
+**Attacker.** A malicious or compromised RPC node or RPC provider that the operator uses as `RPC_URL`. An attacker on the network path is a second case, but only when `RPC_URL` is a plain HTTP address. That case is a non-default configuration and is medium.
+
+**Preconditions.** A strategy trades on Crystal or Perpl and uses the endpoint in `RPC_URL`. The design has only one endpoint, thus this is normal use. The false units, the false resting-order answer, and the false starting position need the attacker at startup. The endpoint cannot sign. A loss occurs only when a market participant, possibly the same attacker, trades against orders that the strategy sends from false data.
 
 **Attack path.**
 
-1. `CrystalMarketParams::fetch` reads `getMarket` and each token `decimals()` through the endpoint (crates/venues/src/crystal/rpc.rs:41, crates/venues/src/crystal/rpc.rs:78). `connect` reads the same values again through the same endpoint and compares the two answers (crates/venues/src/crystal/rpc.rs:133). An endpoint that gives the same false values two times passes.
-2. The endpoint reports base decimals plus 2 and a scale factor times 100. `raw_base` multiplies the order quantity by the false scale (crates/venues/src/crystal/abi.rs:76). `GuardedExecutionVenue::submit` checks `max_order_quantity` and `max_order_quote_notional` before this conversion (crates/execution/src/limits.rs:120). A sell order then rests with 100 times the checked quantity. `base()` divides each fill by the false scale (crates/venues/src/crystal/abi.rs:111), thus the strategy counts 1 percent of each sell fill.
-3. The endpoint answers `addressToUserId` with zero, or `getAllOrdersByCloid` with an empty list. `resting_orders` returns no order, and startup sends no cancel (crates/venues/src/crystal/rpc.rs:171). The endpoint answers the balance call with a false amount. `venue_starting_positions` subtracts the target base quantity and gives the result to the strategy (crates/runtime/src/venue_position.rs:47, crates/runtime/src/venue_position.rs:108).
-4. During trading, the endpoint adds a `Fill` log for a resting order to an `eth_getLogs` answer. The transport checks only the block hash and the transaction index of the log (crates/venues/src/evm/transport.rs:656). `apply` accepts the log when side, price, and size agree with the tracked order, and emits `Filled` (crates/venues/src/crystal/venue/reconcile.rs:174). The adapter stops tracking the order (crates/venues/src/crystal/venue/reconcile.rs:201), but the order stays on the book.
-5. The endpoint can also remove a real `Fill` log, or change the `status` and the `logs` of a receipt (crates/venues/src/evm/transport.rs:679).
+1. The operator starts a Crystal strategy. `build_crystal_live_venue` gives the same `RPC_URL` to the parameter read and to the transport (crates/runtime/src/crystal.rs:56, crates/runtime/src/crystal.rs:65).
+2. False fill: `RpcTransport::poll_once` asks `eth_getLogs` for each block (crates/venues/src/evm/transport.rs:635). The endpoint also supplies the block header, and the transport does not calculate the block hash from it (crates/venues/src/evm/transport.rs:609).
+3. The endpoint adds a `Fill` log with the router address, the market topic, the owner topic, and the cloid, price, and size of a resting order. The endpoint knows these values, because the orders are public on the chain.
+4. The transport checks only the block hash and the transaction index of the log (crates/venues/src/evm/transport.rs:656, crates/venues/src/evm/transport.rs:669). `apply` accepts the log when side, price, and size agree with the tracked order, and emits `OrderEvent::Filled` (crates/venues/src/crystal/venue/reconcile.rs:174, crates/venues/src/crystal/venue/reconcile.rs:202).
+5. The strategy changes its position and its quotes. A full false fill also sets the order to not live (crates/venues/src/crystal/venue/reconcile.rs:201), but the real order stays on the book. An `OrdersUpdated` log with no pending action has the same effect with no price or size check (crates/venues/src/crystal/venue/reconcile.rs:150).
+6. False units: at startup the endpoint reports base decimals plus k and a scale factor times 10^k. `connect` compares the values only with a second read from the same endpoint (crates/venues/src/crystal/rpc.rs:133). The raw price does not change, thus `check_tick_size` passes (crates/runtime/src/crystal.rs:86).
+7. `GuardedExecutionVenue::submit` checks the caps on the quantity before the conversion (crates/execution/src/limits.rs:120). `raw_base` then multiplies by the false decimals (crates/venues/src/crystal/abi.rs:76). A sell order asks for 10^k times the checked quantity, and `base()` divides each fill by the false decimals (crates/venues/src/crystal/abi.rs:111).
+8. False startup: the endpoint answers zero for `addressToUserId`. `resting_orders` returns no order and startup sends no cancel (crates/venues/src/crystal/rpc.rs:171, crates/venues/src/resting_at_startup.rs:76). The endpoint also gives a false balance, and `held - target` becomes the starting position (crates/runtime/src/venue_position.rs:47, crates/runtime/src/venue_position.rs:108).
+9. The endpoint can also remove a real `Fill` log or change the `status` and `logs` of a receipt (crates/venues/src/evm/transport.rs:679, crates/venues/src/evm/transport.rs:683).
+10. Perpl has the same pattern. `PerplMarketParams::fetch` and `check_market_and_account` read the decimals from the same endpoint (crates/venues/src/perpl/rpc.rs:116, crates/venues/src/perpl/rpc.rs:242), `raw_lot` scales each order with them (crates/venues/src/perpl/abi.rs:47), and a `MakerOrderFilled` log for a held order becomes a fill (crates/venues/src/perpl/venue/reconcile.rs:365).
 
-**Impact.** The strategy trades with a false position. False fills move its orders, and its hedges on other venues. Real orders that the adapter no longer tracks stay on the book at old prices, and no component cancels them. False decimals make the order size on the chain larger than the per-order caps and the position limits permit. A false startup answer leaves old orders resting or sets a false starting position. The account is read one time at startup. No component compares the position with the account during a run.
+**Impact.** The strategy trades with a false position. Forged fills move its quotes, and its hedges on other venues when the strategy has more than one venue. Hidden fills let the true position grow above the position limits. False decimals make a Crystal sell order a power of ten larger than `max_order_quantity` permits, at the price that the strategy selected. Orders that the adapter no longer tracks stay on the book during the run. The PnL monitor uses the same false data, so the drawdown limits do not stop the loss. The endpoint cannot sign or move funds directly. The loss occurs through trades on false data, and the balances that the account holds for the venue are the limit of the loss.
 
 **Evidence.**
 
-- `crates/venues/src/crystal/rpc.rs:76-77`: `` `/// Read a market's parameters from the router, so configuration cannot disagree with the chain.` crates/venues/src/crystal/rpc.rs:133: `if !ChainMarket::read(transport.json_rpc(), &router_address, &market)?.matches(params) {` (the second read uses the same endpoint as the first read) crates/venues/src/crystal/rpc.rs:171-173: `if read_uint(&user)? == 0 { // No router user yet, so no order either. return Ok(Vec::new());` crates/venues/src/evm/transport.rs:635-637: `let logs = self.read("eth_getLogs", json!([{"address": self.contract, "blockHash": hash, "topics": self.log_filter()}]),` crates/venues/src/crystal/venue/reconcile.rs:201: `order.live = remaining != 0;` crates/runtime/src/venue_position.rs:47-50: `let balances = balance_reader(config, address)?.read()...; let position = read.position(&balances)?;` crates/execution/src/limits.rs:45: `if base_quantity > max_base_quantity {` (the cap sees the quantity before `raw_base` applies the decimals that the endpoint gave) ``
+- `crates/venues/src/evm/transport.rs:656`: `if string(log, "blockHash")? != hash {` This is the content check on a log from `eth_getLogs`. The hash comes from a header that the same endpoint supplies.
+- `crates/venues/src/crystal/venue/reconcile.rs:202`: `events.push(OrderEvent::Filled {` A `Fill` log that agrees with the tracked order becomes a fill of the strategy.
+- `crates/venues/src/crystal/rpc.rs:133`: `if !ChainMarket::read(transport.json_rpc(), &router_address, &market)?.matches(params) {` The check of the market parameters is a second read through the same endpoint.
+- `crates/venues/src/crystal/abi.rs:76`: `let value = scaled(quantity, ten(self.base_decimals), BigUint::from(1u8))?;` The raw order size uses the decimals that the endpoint reports. The cap check runs before this conversion.
+- `crates/venues/src/crystal/rpc.rs:171`: `if read_uint(&user)? == 0 {` A zero answer makes startup find no resting order, and startup sends no cancel.
+- `crates/venues/src/perpl/rpc.rs:242`: `let perpetual = read_perpetual(transport.json_rpc(), &exchange_address, params.perp_id)?;` Perpl compares its units only with a second read through the same endpoint.
 
-**Existing mitigations.** The transport checks the chain ID answer (crates/venues/src/evm/transport.rs:254). Each transaction has the constant chain ID 143, calls only the configured router, and sends no value (crates/venues/src/evm/transport.rs:757). The transport checks block parent hashes, log block hashes, and receipt transaction hashes (crates/venues/src/evm/transport.rs:611, crates/venues/src/evm/transport.rs:656, crates/venues/src/evm/transport.rs:555). A fill must agree with the tracked order (crates/venues/src/crystal/venue/reconcile.rs:174). The HTTP client checks TLS certificates when the URL uses HTTPS. The drawdown limits and the position limits bound the loss only when their inputs are correct.
+**Existing mitigations.** The transport checks the chain ID answer (crates/venues/src/evm/transport.rs:254), the parent hash of each block (crates/venues/src/evm/transport.rs:611), the block hash of each log, and the transaction hash of each receipt (crates/venues/src/evm/transport.rs:555). These checks give consistency only. Each transaction has the constant chain ID, the configured contract as destination, and value 0 (crates/venues/src/evm/transport.rs:757), so the endpoint cannot redirect funds. A fill that does not agree with a tracked order stops the venue (crates/venues/src/crystal/venue/reconcile.rs:181, crates/venues/src/perpl/venue/reconcile.rs:367). The fatal sweep and the next startup cancel resting orders, but through the same endpoint (crates/venues/src/crystal/mod.rs:50, crates/venues/src/crystal/mod.rs:68). The documented `RPC_URL` uses HTTPS (docs/quickstart.md:124), and the HTTP client checks TLS certificates. The Crystal page says that no funded order has been placed through the adapter yet (docs/venues/order-entry/crystal.md:185).
 
-**Recommendation.** Add a reconciliation on a timer: read the base balance, subtract the target base quantity, and compare the result with the strategy position. Set `Stopped` mode and cancel the orders when the difference is larger than a tolerance. Let the operator set a second endpoint for the startup reads (market parameters, resting orders, balances) and for this reconciliation, and refuse to start when the endpoints disagree. Put the expected token addresses and decimals in the config and compare them with the chain. Read logs with `eth_getBlockReceipts` and check them against the header `logsBloom`, as the proposed channel does. Refuse a plain HTTP `RPC_URL` unless the host is loopback.
+**Recommendation.** 1. Pin the units. Add the expected token decimals and scale factor to `CrystalVenueConfig`, and the expected price and lot decimals to `PerplVenueConfig`, or compare them with the `market_definition` of the recorded segments. Make `CrystalMarketParams::fetch` and `PerplMarketParams::fetch` refuse a different chain answer. 2. Add a reconciliation on a timer in the strategy process: read the account with `BalanceReader::read`, calculate the position as `venue_starting_positions` does, compare it with the strategy position, and set `Stopped` mode and cancel the orders when the difference is larger than a tolerance. 3. Let the operator set a second independent endpoint for the startup reads (market parameters, resting orders, balances) and for this reconciliation, and refuse to start when the endpoints disagree. 4. In Perpl forwarded mode, make `apply_forward_reports` compare the fills and order states in the API order updates with the chain events. 5. Make `rpc_url` in crates/venues/src/evm/fees.rs refuse a plain HTTP `RPC_URL` unless the host is loopback. 6. Tell operators in the order entry docs that the endpoint has this level of trust. A `logsBloom` check against a header from the same endpoint finds only incomplete answers from an honest endpoint, so it is not a primary control.
 
-**Verification.** 3 of 3 verifier checks confirm the weakness. 3 reviewers reported it independently. Correction from a verifier: 1. Impact of false decimals: only sell orders become larger. For a buy, `resting_size` returns the quote amount, and the false scale factor cancels the false decimals (crates/venues/src/crystal/abi.rs:86, crates/venues/src/crystal/abi.rs:99). The account base balance bounds the sell size on the chain. The repository does not contain the router contract, thus I cannot confirm the router behavior when the balance is too small (a revert is probable). 2. Fund loss is not direct. The endpoint cannot sign. A loss occurs only when a market participant (possibly the same attacker) trades against orders that the strategy prices or sizes from the false position. On this spot venue, the venue balances of the account bound that loss. Hedges on other venues add exposure up to the limits of those venues. 3. A false fill stops the tracking of an order only when its `remaining` is 0 (crates/venues/src/crystal/venue/reconcile.rs:201). A false partial fill changes the position but keeps the order tracked. 4. "No component cancels them" is true during the run. The fatal sweep and the next startup do read the resting orders and cancel them (crates/venues/src/crystal/mod.rs:68, crates/venues/src/crystal/mod.rs:50), but through the same endpoint. 5. The network-path attacker needs a non-default configuration. The documentation gives an HTTPS endpoint as the default (docs/quickstart.md:124), and the HTTP client checks TLS certificates. That part of the attack path is medium at most. The missing scheme check is correct (crates/venues/src/evm/fees.rs:31). 6. Add to the locations: crates/venues/src/crystal/abi.rs:76 (raw size conversion), crates/venues/src/crystal/abi.rs:42 (the only bounds on chain parameters), crates/runtime/src/crystal.rs:56 (single endpoint for the parameter fetch), and crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:477 (the one account read, at startup). 7. The recommendation is sound. The bloom check that it refers to exists in crates/market_data/src/onchain/proposed_logs.rs:99. A bloom check does not help against an endpoint that also controls the header answer, thus the second endpoint and the timed balance reconciliation are the primary controls. Correction from a verifier: 1. Attack path step 2. `raw_base` multiplies by ten to the power of the false base decimals, not by the scale factor (crates/venues/src/crystal/abi.rs:76). With the values in the finding, only sell orders become larger. A buy order keeps its true collateral, because `resting_size` divides by the false scale factor (crates/venues/src/crystal/abi.rs:84-99). To make buy orders larger, the endpoint increases the quote decimals and decreases the scale factor. The factor is always a power of ten. The real transaction succeeds only if the wallet holds that quantity of base. If it does not, the transaction reverts and the strategy gets a rejection. Thus a factor of 10 is more probable than 100. The fee is also false: `fee_quote` becomes a large rebate (crates/venues/src/crystal/venue/reconcile.rs:191-195), thus PnL and drawdown look better than they are. 2. Attack path step 4, additions. `apply` does not check the low 41 bits of the pointer. An `OrdersUpdated` log with kind 0 or 1 and no pending action sets the order to not live and emits `Expired`, with no price check and no size check (crates/venues/src/crystal/venue/reconcile.rs:150-157). This is an easier method to make the adapter stop tracking a resting order. The parent hash check is only a self-consistency check, because the transport does not verify the header (crates/venues/src/evm/transport.rs:609). 3. Impact. "No component cancels them" is correct during the run. Shutdown cancels only tracked orders. The fatal sweep and the next startup read `getAllOrdersByCloid` through the same endpoint (crates/venues/src/crystal/mod.rs:50-57, crates/venues/src/crystal/mod.rs:61-78). They cancel these orders only if the endpoint answers correctly at that time. The effect on other venues needs a strategy with more than one venue. 4. Attacker. The network path variant needs a plain HTTP `RPC_URL`. The quick start uses an HTTPS URL (docs/quickstart.md:124). That variant is a non-default configuration, thus medium for that variant only. The document also says that no funded order has been placed through the adapter yet (docs/venues/order-entry/crystal.md:185). 5. Recommendation. A `logsBloom` check against a header from the same endpoint does not stop a malicious endpoint, because the endpoint can make the header. That check finds only incomplete answers from an honest endpoint. The effective controls are the second endpoint, the position reconciliation through it, and the expected decimals and scale factor in the config. 6. Adjacent observation, not a claim of this finding. With no fee caps set, which is the default, the fee of each transaction comes from `eth_gasPrice` of the same endpoint, with only a u64 bound (crates/venues/src/evm/fees.rs:134, crates/venues/src/evm/fees.rs:159-161). Make sure that a different finding includes this. Correction from a verifier: 1. Impact bound: the attack does not drain funds directly. The endpoint cannot sign, and each transaction calls only the configured router with value 0 (crates/venues/src/evm/transport.rs:757). The loss occurs through trading: a false position, false hedges, orders that the adapter no longer tracks, and sell orders larger than the caps. The balances that the account holds for the venue bound the loss. 2. The false-decimals step changes only sell orders. The buy quote size and the raw price stay the same (crates/venues/src/crystal/abi.rs:56, crates/venues/src/crystal/abi.rs:86). The oversize sell order rests at the price that the strategy selected, thus the damage is inventory beyond the limits and wrong accounting, not a sale at a bad price. The factor is a power of 10. The repository does not contain the router contract, thus it does not show if the router refuses a sell order larger than the account balance. The statement of 100 times is an upper example, not a proven result. 3. The network-path attacker needs a non-default condition: an `RPC_URL` with plain HTTP. The repository defaults use HTTPS (.env.example:1, docs/quickstart.md:124), and the client checks certificates. Rate this sub-path medium. The missing scheme check is a hardening gap. 4. Exposure today: docs/venues/order-entry/crystal.md:185 says `no funded order has been placed through the adapter yet`. The Crystal adapter is production code, but the documentation says it has not traded funds. The risk applies to future use, including external developers after the release. 5. Scope: the log and receipt weakness is in the shared on-chain transport (crates/venues/src/evm/transport.rs:635), not only in Crystal. Other venues on that transport have the same trust in the endpoint. 6. A malicious endpoint can always refuse or delay transactions, and no client check prevents that. With true data, the pending timeout stops the venue (crates/venues/src/evm/transport.rs:546). The finding adds forged data, which hides the fault and prevents that stop. The fatal-error sweep and the startup cancel also read the order list through the same endpoint (crates/venues/src/crystal/rpc.rs:175), thus they do not help against this attacker. 7. Recommendation priority: expected token addresses and decimals in the config, and a balance comparison on a timer, give the largest reduction for the smallest change. A second endpoint is an option for operators.
+**Verification.** Three verifiers examined the Crystal path and all three confirmed it at high. They corrected these points: only sell orders become larger with false decimals, the endpoint cannot move funds directly, a false partial fill keeps the order tracked, and the plain HTTP network path is medium. No verifier examined the Perpl path; the writer of this entry read the cited Perpl lines, and the code shows the same single-endpoint pattern.
 
 <a id="chn-02"></a>
-### CHN-02 · High · On-chain order entry signs the gas price that the RPC node reports, and no default fee cap exists
+### CHN-02 · High · KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
-- Components: EVM fees and transaction signing (crates/venues/src/evm/fees.rs, RpcTransport::send, Kuru sign_transaction)
-- Locations: `crates/venues/src/evm/fees.rs:134`, `crates/venues/src/evm/fees.rs:159`, `crates/venues/src/evm/fees.rs:148`, `crates/venues/src/evm/transport.rs:749`, `crates/venues/src/kuru/mod.rs:1465`, `crates/venues/src/evm/gas_spent.rs:19`, `crates/runtime/src/onchain.rs:9`, `docs/operations/live-strategies.md:174`
+- Components: KURU2 receipt conversion and receipt poller (crates/venues/src/kuru/mod.rs, crates/venues/src/kuru/sync_send.rs); KURU2 receipt reader (crates/venues/src/kuru/v2/receipt.rs); KURU2 startup slot read (crates/venues/src/kuru/v2/startup.rs); Held fills of the account (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs); Starting position (crates/runtime/src/venue_position.rs)
+- Locations: `crates/venues/src/kuru/mod.rs:1596`, `crates/venues/src/kuru/mod.rs:1518`, `crates/venues/src/kuru/sync_send.rs:112`, `crates/venues/src/kuru/v2/receipt.rs:83`, `crates/venues/src/kuru/v2/receipt.rs:330`, `crates/venues/src/kuru/v2/startup.rs:285`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:177`, `crates/runtime/src/venue_position.rs:47`
 
-**Attacker.** A malicious or compromised RPC endpoint. Also an attacker on the network path when RPC_URL uses http.
+The KURU2 adapter makes order events from each receipt that the endpoint in `RPC_URL` returns. It copies the status, the transaction hash, and the logs with no validation, and the startup slot read and the balance read use the same endpoint. A hostile endpoint can thus forge fills, hide fills, report a successful transaction as reverted, and prevent the startup cancels. During a run, no code compares the slots or the balances with the strategy position.
 
-**Preconditions.** MAX_FEE_PER_GAS_WEI and MAX_PRIORITY_FEE_PER_GAS_WEI are not set. This is the documented default. The venue pays its own gas: Crystal, Perpl with direct order entry, or KURU2 with order_entry direct.
+**Attacker.** A malicious or compromised RPC node or RPC provider that the operator uses as `RPC_URL`. An attacker on the network path is a second case, but only when `RPC_URL` is a plain HTTP address. That case is a non-default configuration and is medium.
+
+**Preconditions.** A KURU2 strategy uses the endpoint for receipts and startup reads. Kuru Relay order entry, which is the default, and direct order entry both read receipts from `RPC_URL`. With Kuru Relay, the endpoint does not carry the transactions and can only give false answers. With direct order entry, it can also hold back a transaction.
 
 **Attack path.**
 
-1. GasFees::start reads eth_gasPrice. refresh_gas_price reads it again each second (fees.rs:139-157).
-2. The attacker answers eth_gasPrice with a large value P. fetch_gas_price accepts each value that fits in u64 (fees.rs:159-162).
-3. GasFees::current returns (P, P) when the two caps are not set (fees.rs:134).
-4. RpcTransport::send signs the transaction with max_fee_per_gas = P and max_priority_fee_per_gas = P (transport.rs:749-766). KuruRpcTransactionClient::sign_transaction does the same (kuru/mod.rs:1465-1476).
-5. Monad charges gas_limit \* min(max_fee, base_fee + priority_fee). With the two values equal to P, the charge is gas_limit \* P. The gas limits are constants from 250,000 to 1,500,000.
-6. The attacker sets P near (native balance / gas_limit). One order transaction then spends almost all the native balance of the wallet.
+1. The strategy sends a placement. A direct send uses the answer of `eth_sendRawTransactionSync` as the receipt (crates/venues/src/evm/sync_send.rs:292, crates/venues/src/kuru/sync_send.rs:112). A send with no answer, and each Kuru Relay send, read `eth_getTransactionReceipt` from the same endpoint (crates/venues/src/kuru/mod.rs:1518).
+2. The endpoint returns a receipt with status `0x1` and one `TradesPacked` log from the market address. The log holds a record with the operation index of the leg and a fill size that is not larger than the order quantity.
+3. `into_kuru_receipt` copies the status, the hash, and the logs (crates/venues/src/kuru/mod.rs:1592, crates/venues/src/kuru/mod.rs:1596). `read_receipt` filters only on the market address and puts the record into the fills of the leg (crates/venues/src/kuru/v2/receipt.rs:43, crates/venues/src/kuru/v2/receipt.rs:111).
+4. `leg_events` emits `Accepted` and `Filled` (crates/venues/src/kuru/v2/receipt.rs:234). `filled_event` takes the price and the quantity from the record (crates/venues/src/kuru/v2/receipt.rs:140).
+5. The order manager checks only positive finite values, the fill ID, the side, and the remaining quantity (crates/execution/src/transitions.rs:129, crates/execution/src/transitions.rs:163). The strategy position and PnL change, but no trade occurred.
+6. The endpoint repeats the false fill on each new placement. The position limits and the quote skew use the false position, and the strategy sends real orders from it.
+7. Variant, false revert: the endpoint gives status `0x0` for a transaction that succeeded. Each leg gets a reject (crates/venues/src/kuru/v2/receipt.rs:330) and the slot of a new placement becomes free. The order rests with no order record. A later fill of it from the live stream is dropped after 30 s with a log line only (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:182).
+8. Variant, hidden fill: the endpoint removes the `TradesPacked` log of an IOC. The leg gets `Accepted` and `Expired`, and the position does not change (crates/venues/src/kuru/v2/receipt.rs:254).
+9. Variant, startup: the endpoint answers 0 to each `getOrderId` call, so startup sends no cancel (crates/venues/src/kuru/v2/startup.rs:300, crates/venues/src/resting_at_startup.rs:76). The balance read for the starting position uses the same endpoint (crates/runtime/src/venue_position.rs:47).
 
-**Impact.** The wallet loses its native balance as fees. The part above the base fee is the priority fee, which the block producer receives. The attacker gets the funds if the attacker produces the block or cooperates with the producer. After the loss the wallet cannot pay gas for cancels, so resting orders stay on the book. No cumulative limit exists, so a real fee spike on the network also has no cost limit.
+**Impact.** The attacker sets the position that the strategy acts on. The position limits and the PnL monitor use false numbers, and real orders follow from them. A forged fill is limited to the side and the remainder of one sent order, but the price and the fee in it have no limit, and the error adds up across orders. Orders can rest with no order record until a later placement uses the same slot or until a sweep through an honest endpoint. The attacker gets no key and moves no funds directly. The loss occurs through real orders on a false position, and the account balances in the market are the limit of the loss.
 
 **Evidence.**
 
-- `crates/venues/src/evm/fees.rs:134`: `` `(None, None) => (gas_price(), gas_price()),` crates/venues/src/evm/fees.rs:160-161 `let wei = rpc.hex_u128("eth_gasPrice", json!([]))?;` and `u64::try_from(wei).map_err(|_| EvmError::new(format!("gas price {wei} exceeds u64")))` crates/venues/src/evm/transport.rs:749 `let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();` crates/venues/src/evm/fees.rs:7 `//! Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`. Either` docs/operations/live-strategies.md:170 `- An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a` docs/operations/live-strategies.md:174 `- Neither set: pay the network gas price (`eth_gasPrice`, refreshed every` crates/venues/src/evm/gas_spent.rs:19 `pub(crate) fn charge(&self, gas_limit: u64, effective_gas_price: Option<&str>) {` (a total for telemetry; no limit reads it) ``
+- `crates/venues/src/kuru/mod.rs:1596`: `success: self.status == "0x1",` The receipt status from the endpoint decides between fills and rejects, with no check.
+- `crates/venues/src/kuru/mod.rs:1518`: `.nullable::<KuruRpcTransactionReceipt>("eth_getTransactionReceipt", json!([tx_hash]))?;` The receipt poller reads from the same `RPC_URL` client.
+- `crates/venues/src/kuru/v2/receipt.rs:111`: `result.fills.push((fill, share));` Each `TradesPacked` record of the receipt becomes a fill of the leg.
+- `crates/venues/src/kuru/v2/receipt.rs:336`: `RejectReason::Reverted(revert::REVERTED_REASON.to_owned()),` A receipt with a false status gives a reject for each leg.
+- `crates/venues/src/kuru/v2/startup.rs:300`: `if order_id != 0 {` A zero answer for each slot makes startup find no resting order.
+- `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:182`: `"KURU2 dropping fill {} of our order {}: no acceptance named it within {}s",` A fill of the account that no order record names is dropped with a log line. The position drift becomes permanent here.
 
-**Existing mitigations.** FeeCaps supplies optional caps. FeeCaps::validate rejects a max fee of 0 and a priority fee above the max fee (fees.rs:68-84). With only the priority fee set, the charge follows the real base fee. Gas limits are constants and do not come from eth_estimateGas (crystal/abi.rs:161-164, perpl/abi.rs:70-73). The transaction value is always 0 (transport.rs:764). GasSpent counts the spend for telemetry only.
+**Existing mitigations.** The receipt reader ignores logs from other addresses (crates/venues/src/kuru/v2/receipt.rs:43). The order manager refuses a fill with the wrong side or above the order remainder, and ignores a repeated fill ID (crates/execution/src/transitions.rs:139, crates/execution/src/transitions.rs:157, crates/execution/src/transitions.rs:163). A cancel that is refused as already filled, with no fill in 60 s, starts a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:490). The live submit reject policy stops the strategy after 6 rejects in 10 s or 25 unexpected rejects in sequence (crates/strategy/src/submit_reject_policy.rs:74, crates/strategy/src/submit_reject_policy.rs:52), so the false revert variant cannot continue for a long time. A later placement takes the lowest free slot and replaces an order that rests there (crates/venues/src/kuru/v2/slots.rs:59). Startup reads the slots again after its cancels, but through the same endpoint. The documented `RPC_URL` uses HTTPS (docs/quickstart.md:124).
 
-**Recommendation.** Make a max fee cap mandatory for each venue that pays gas, or apply a conservative built-in ceiling when no cap is set. Do not use the full RPC gas price as the priority fee. Refuse a gas price that is many times the last accepted value. Add a gas budget for each run that stops the venue when the spend is above it.
+**Recommendation.** 1. Add a reconciliation on a timer in the strategy process. Read `getOrderId` for the 62 slots, as `RestingSlots::resting_orders` does, and the AccountCore balances with `BalanceReader::read`. Compare them with the slot book and the strategy position, and stop the strategy on a difference. Use a second independent endpoint for these reads. 2. In `KuruLiveSafetyVenue::hold_fills`, make a fill of the account that no order record names after `KURU2_HELD_FILL_NS` a fatal error. The live stream is an independent source when its recorder does not use the same endpoint. 3. In `read_receipt` and `leg_events`, make an undecodable market log, or a successful receipt with no result for a leg, a fatal error. 4. Make `rpc_url` in crates/venues/src/evm/fees.rs refuse a plain HTTP `RPC_URL` unless the host is loopback. 5. A comparison of the receipt hash with the locally computed hash finds only a defective endpoint. A hostile endpoint can return the correct hash, so do not use that comparison as the control.
 
-**Verification.** 6 of 6 verifier checks confirm the weakness. 8 reviewers reported it independently. Correction from a verifier: 1. Attack path, step 6. The words "one order transaction" are not always correct. The attacker does not select the next action, and the gas limit depends on the action: Crystal 250,000 to 600,000 (crates/venues/src/crystal/abi.rs:161), Perpl 300,000 to 1,500,000 (crates/venues/src/perpl/abi.rs:70). When P is above balance / gas_limit, the node refuses the send and the venue stops (crates/venues/src/evm/transport.rs:494). The repository does not show the balance rules of the chain, so I cannot verify the single-transaction case. The result does not change: a small number of transactions spend the balance. 2. Gas limits. The KURU2 direct limits are not constants. The defaults are 420,000 plus 100,000 for each order, and 600,000 for an IOC (crates/venues/src/kuru/v2/mod.rs:66, kuru/v2/mod.rs:141). The operator can change them in the venue config and in the environment (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:89). The endpoint cannot change them. 3. Preconditions. KURU2 direct also reads caps from the venue config (kuru_live.rs:108). The documented direct example sets `max_priority_fee_per_gas_gwei: 2` (docs/venues/order-entry/kuru2.md:226). A developer who copies it gets the branch at crates/venues/src/evm/fees.rs:133, where the charge follows the real base fee. Crystal and direct Perpl have no config field and no such example. These two venues are open by default. KURU2 through Kuru Relay and forwarded Perpl sign no transaction with these fees (transport.rs:743). 4. Impact. The statement about cancels is correct, but it is not an added capability. The stated attacker receives each raw transaction and can already drop cancels. One more fact supports the statement: after a refused send, `RpcTransport::send` returns the latched fault (transport.rs:740). Thus the sweep after a fatal error cannot send its cancels through the same transport (crates/venues/src/crystal/mod.rs:61, crates/venues/src/crystal/rpc.rs:204). This fact is outside this finding. 5. Recommendation. A mandatory max fee cap alone is not sufficient. With `MAX_FEE_PER_GAS_WEI` alone, the code signs the two fees as min(P, cap) (fees.rs:129). The endpoint can then make each transaction pay the full cap. Bound the priority fee with a value that does not come from the endpoint. Keep the built-in ceiling and the gas budget for each run. Read the budget from a source that the endpoint does not control, because the receipt price and the balance come from the same endpoint. 6. Locations to add: crates/venues/src/evm/fees.rs:129, crates/venues/src/evm/sync_send.rs:292, crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:108, crates/runtime/src/bin/algo_mm_bot/live.rs:1036. Correction from a verifier: The severity and the main attack path stay as reported. These are small corrections. 1. Preconditions: add that Perpl `direct` is the default (crates/config/src/lib.rs:727-728, docs/venues/order-entry/perpl.md:8) and that Crystal always pays its own gas. Thus the default configuration is exposed on these two venues. KURU2 `direct` is not the default (crates/config/src/lib.rs:212 names `relay` as the default). 2. Attack path step 5: the gas limits are constants only for Crystal and Perpl. For KURU2 `direct`, the venue config and the environment set them, and a packed call uses 420,000 plus 100,000 for each order (crates/venues/src/kuru/v2/mod.rs:66-68 and 133-143). A large packed call can be above 1,500,000. 3. Attack path step 6: the claim that one transaction spends almost all the balance agrees with the formula in fees.rs:7. Other Monad balance rules are not in the repository, so I cannot confirm that one transaction is always sufficient. A lower value of P on many transactions gives the same result. 4. Existing mitigations: add that KURU2 `direct` also reads caps from `venue.max_fee_per_gas_gwei` and `venue.max_priority_fee_per_gas_gwei` (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:108-124). The documented KURU2 example sets only the priority fee (docs/venues/order-entry/kuru2.md:226). That mode is safe from a false gas price (fees.rs:133). Crystal and Perpl have no config field for caps; only the two environment variables apply. 5. Attacker: the network path variant needs an `http://` value in `RPC_URL`. The code has no scheme check (crates/venues/src/evm/rpc.rs:123-129). The documented examples use `https://` (docs/quickstart.md:124). That variant is a non-default configuration, so it is medium. 6. Impact: add that the operator telemetry comes from the same endpoint. The gas total uses the receipt field `effectiveGasPrice` (crates/venues/src/evm/transport.rs:713-714), and the MON balance uses `eth_getBalance` on `RPC_URL` (crates/venues/src/wallet_balances.rs:280, crates/runtime/src/wallet_telemetry.rs:241). Thus the endpoint can hide the loss from the Live Viewer. Also say that the loss is limited to the native balance; trading inventory is not reachable on this path. 7. Recommendation: a check against the last accepted value is not sufficient alone, because the endpoint can increase the value in small steps each second. Put these two controls first: a fixed default priority fee, which makes the charge follow the real base fee (fees.rs:133), and an absolute maximum fee. Keep the gas budget for each run, but calculate it from the signed maximum fee and not from RPC data. 8. Locations: add crates/venues/src/evm/fees.rs:153 (the store with no check), crates/venues/src/evm/transport.rs:330 and crates/venues/src/kuru/mod.rs:1378 (the two `GasFees::start` calls), and crates/config/src/lib.rs:727 (the Perpl default). Correction from a verifier: Severity: medium, not high. The loss is limited to the native gas balance of the signer wallet. Trading funds, collateral, and keys are not reachable through this path. Preconditions: for KURU2 with `order_entry` `direct`, the venue config fields `max_fee_per_gas_gwei` and `max_priority_fee_per_gas_gwei` must also be unset (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:108-124). The documented KURU2 `direct` example sets the priority fee (docs/venues/order-entry/kuru2.md:226), which is the safe branch. The realistic affected defaults are Crystal and Perpl with `direct` order entry. Attack path, step 6: the gas limit changes with the action (cancel 250,000, limit 350,000, IOC 600,000 on Crystal). The attacker must set P for the largest gas limit that the bot will send, or the node refuses the transaction for insufficient balance. One transaction then spends a large part of the balance, not always almost all of it. Impact: say that the attacker gain depends on block production, which the repository does not show. Say that the network-path attacker needs a non-default `http` RPC_URL, because the documented default is https (docs/quickstart.md:124). Remove the stuck-order point as a separate impact, or mark it as not incremental. Locations: all eight locations are correct. Add crates/runtime/src/perpl.rs:124 (the Perpl read of the caps) and crates/venues/src/evm/rpc.rs:124 (no URL scheme check). Recommendation: keep it. The lowest-cost fix is a built-in ceiling on `gas_price()` in the `(None, None)` and `(None, Some)` branches of `GasFees::current`, plus a priority fee that is not the full RPC gas price.
+**Verification.** Three verifiers examined the weakness and all three confirmed it at high. They corrected these points: a hash comparison does not stop this attacker, an order with no order record stays only until its slot is used again, a forged fill is limited to the remainder of one order, and the plain HTTP network path is medium. They added the hidden IOC fill and the dropped live stream fill.
 
 <a id="chn-03"></a>
-### CHN-03 · High · Order entry takes the market scales from one RPC endpoint and applies the order caps before it scales the order
+### CHN-03 · High · KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source
 
-- Severity: High (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: KURU2 order entry: startup reads (fetch_kuru2_params), order caps (GuardedKuruExecutionClient), price and size encoding
-- Locations: `crates/venues/src/kuru/v2/startup.rs:29`, `crates/venues/src/kuru/v2/startup.rs:109`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:135`, `crates/venues/src/kuru/mod.rs:484`, `crates/venues/src/kuru/mod.rs:1693`, `crates/venues/src/kuru/v2/mod.rs:302`, `crates/venues/src/kuru/v2/mod.rs:326`, `crates/venues/src/kuru/v2/receipt.rs:140`
+- Severity: High. Status: Verified. Category: trust-in-external-data.
+- Components: KURU2 startup reads (`fetch_kuru2_params`, crates/venues/src/kuru/v2/startup.rs); KURU2 tick check (`check_kuru2_tick_size`, crates/runtime/src/bin/algo_mm_bot/kuru_live.rs); Order caps (`GuardedKuruExecutionClient`, crates/venues/src/kuru/mod.rs); KURU2 price and size encoders and receipt reader (crates/venues/src/kuru/v2)
+- Locations: `crates/venues/src/kuru/v2/startup.rs:29`, `crates/venues/src/kuru/v2/startup.rs:33`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:135`, `crates/venues/src/kuru/mod.rs:485`, `crates/venues/src/kuru/v2/mod.rs:302`, `crates/venues/src/kuru/v2/mod.rs:326`, `crates/venues/src/kuru/mod.rs:1693`, `crates/venues/src/kuru/v2/receipt.rs:140`
 
-**Attacker.** A malicious or compromised RPC endpoint (the endpoint in RPC_URL), or an attacker on the network path when RPC_URL uses http. The same party also rests orders in the KURU2 market.
+At startup, `fetch_kuru2_params` reads the price scale, the size scale, the tick, and the minimum notional of the market from the endpoint in `RPC_URL`. No config value, market definition, or second endpoint confirms them. A hostile endpoint returns false scales, and the strategy process then signs orders with a price and a size that are different from the values that the strategy selected and that the order caps checked. Receipt fills use the same false scales, so the recorded position does not show the error.
 
-**Preconditions.** The strategy process starts and reads the market through the hostile endpoint. Relay order entry and direct order entry are both affected. Direct fund loss needs an order that can trade on arrival (an Aggressor IOC, or a Quoter order without post_only), or an empty opposite side of the book.
+**Attacker.** A malicious or compromised RPC node or RPC provider that the operator uses as `RPC_URL`. The attacker gets the funds only if the attacker also rests orders in the KURU2 market. An attacker on the network path is a second case, but only when `RPC_URL` is a plain HTTP address. That case is a non-default configuration and is medium.
+
+**Preconditions.** A KURU2 strategy process starts and reads the market through the hostile endpoint. One forged answer at startup is sufficient. Kuru Relay order entry and direct order entry are both affected. An immediate trade needs an order that can take liquidity: an Aggressor IOC, or a Quoter order without `post_only`, which is the default (crates/config/src/actor_config.rs:211).
 
 **Attack path.**
 
-1. At startup, `fetch_kuru2_params` reads `getMarketParams()` through `client.rpc.eth_call` (crates/venues/src/kuru/v2/startup.rs:18-36). It keeps `price_precision`, `size_precision`, `tick_size` and `min_quote_notional`. No second source confirms these values.
-2. The endpoint returns a `size_precision` that is 1000 times the true value, or a `price_precision` that is 10 times the true value.
-3. `check_kuru2_tick_size` (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:128-144) only requires that `venue.tick_size * price_precision / tick_size` is a whole number of 1 or more. A whole multiple of the true precision passes.
-4. The strategy sends an order. `GuardedKuruExecutionClient::check_order` (crates/venues/src/kuru/mod.rs:477-487) compares the unscaled price and quantity with the caps.
-5. `raw_price` and `raw_size` (crates/venues/src/kuru/v2/mod.rs:302 and 326, crates/venues/src/kuru/mod.rs:1693) multiply by the false precision. The signed call has a size 1000 times the cap, or a price 10 times the intended price.
-6. `filled_event` (crates/venues/src/kuru/v2/receipt.rs:140-141) divides the receipt fills by the same false precision. The strategy records fills of normal size. Position limits do not stop the next order.
-7. The orders of the attacker rest at prices far from the market. They trade against the orders of the strategy.
+1. The operator starts a KURU2 strategy. `kuru2_live_venue` calls `fetch_kuru2_params` and then `check_kuru2_tick_size` (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:56, crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:62).
+2. `fetch_kuru2_params` reads `getMarketParams()` through `client.rpc.eth_call` and keeps the price scale, the size scale, the tick, and the minimum notional (crates/venues/src/kuru/v2/startup.rs:29, crates/venues/src/kuru/v2/startup.rs:33). The only check on the answers is the market state (crates/venues/src/kuru/v2/startup.rs:48).
+3. The endpoint returns a false scale, for example a price scale and a size scale that are each 10 times the true value. It answers all other calls correctly.
+4. `check_kuru2_tick_size` compares the configured tick with the price scale and the chain tick (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:135). The endpoint supplies the two chain values, so the check has no independent input and passes.
+5. The strategy sends an order. `check_order` compares the unscaled price and quantity with the caps (crates/venues/src/kuru/mod.rs:485).
+6. `raw_price` and `raw_size` multiply by the false scales (crates/venues/src/kuru/v2/mod.rs:302, crates/venues/src/kuru/v2/mod.rs:326, crates/venues/src/kuru/mod.rs:1693). `ensure_min_notional` uses the same scales (crates/venues/src/kuru/v2/mod.rs:352). The signed order has 10 times the size and a limit price 10 times the intended price.
+7. A bid at that price is marketable. The adapter sets the post-only flag only when the request asks for it (crates/venues/src/kuru/v2/mod.rs:398), so a default Quoter bid trades on arrival through the resting asks.
+8. `filled_event` divides the receipt fills by the same false scales (crates/venues/src/kuru/v2/receipt.rs:140). The strategy records a fill of normal size, so the position limits do not stop the next order.
 
-**Impact.** The caps `max_order_quantity` and `max_order_quote_notional` do not limit the on-chain order. An order can trade up to the AccountCore balance of the account at prices far from the market. The recorded position is wrong by the same factor, so position limits do not stop the subsequent orders.
+**Impact.** The price and size of each signed order are wrong by the factor that the endpoint selects. The caps `max_order_quantity` and `max_order_quote_notional` do not limit the on-chain order. The position is wrong for fills from receipts. The account pays for trades at bad prices, up to the AccountCore balance of the one account that the strategy trades. The loss amount depends on the account balance and the book depth, because nearer resting orders fill first. The signing key and other accounts are not at risk.
 
 **Evidence.**
 
-- `crates/venues/src/kuru/v2/startup.rs:29`: `` `let data = call(views::GET_MARKET_PARAMS, &[])?;` crates/venues/src/kuru/v2/startup.rs:33 `let size_precision = market.size_precision;` crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:135-137 `let raw = tick_size * params.price_precision as f64;` `let ticks = raw / context.tick_size as f64;` `if (ticks - ticks.round()).abs() > 1e-9 || ticks.round() < 1.0 {` crates/venues/src/kuru/mod.rs:485 `.check("Kuru", action, internal_order_id, price, base_quantity)` crates/venues/src/kuru/v2/mod.rs:302 `let scaled = price * params.price_precision as f64;` crates/venues/src/kuru/mod.rs:1693 `let scaled = value * precision as f64;` crates/venues/src/kuru/v2/receipt.rs:140-141 `price: f64::from(fill.price) / params.price_precision as f64,` `quantity: fill.fill_size as f64 / params.size_precision as f64,` ``
+- `crates/venues/src/kuru/v2/startup.rs:29`: `let data = call(views::GET_MARKET_PARAMS, &[])?;` The scales come from one `eth_call` answer of the endpoint in `RPC_URL`.
+- `crates/venues/src/kuru/v2/startup.rs:33`: `let size_precision = market.size_precision;` The size scale is kept with no range check and no comparison.
+- `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:137`: `if (ticks - ticks.round()).abs() > 1e-9 || ticks.round() < 1.0 {` The only startup check on the scales. The price scale and the chain tick in it come from the endpoint.
+- `crates/venues/src/kuru/mod.rs:485`: `.check("Kuru", action, internal_order_id, price, base_quantity)` The caps see the unscaled price and quantity.
+- `crates/venues/src/kuru/v2/mod.rs:302`: `let scaled = price * params.price_precision as f64;` The signed raw price uses the scale from the endpoint.
+- `crates/venues/src/kuru/v2/receipt.rs:141`: `quantity: fill.fill_size as f64 / params.size_precision as f64,` Receipt fills use the same false scale, so the recorded quantity looks normal.
 
-**Existing mitigations.** `check_kuru2_tick_size` refuses a tick that is not a whole multiple (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:137). The venue does not rest a post_only order that crosses. The contract refuses an order that the account cannot fund. A maker fill from the live stream that is larger than the order remainder stops the strategy (crates/execution/src/transitions.rs:163), but only after the fill. The recorder validates the same views (crates/venues/src/kuru2/definition.rs:88-119), but order entry does not use that code.
+**Existing mitigations.** The raw price must fit in a u32 and be a multiple of the tick that the endpoint reports (crates/venues/src/kuru/v2/mod.rs:304, crates/venues/src/kuru/v2/mod.rs:313). Maker fills come from the live stream with the scales of the recorder (crates/runtime/src/lib.rs:188), and the order manager refuses a fill that is larger than the order remainder (crates/execution/src/transitions.rs:163). This control acts only after the fill and does not cover taker fills from a receipt. With `post_only: true`, a false price scale does not cause an immediate trade, but a false size scale still rests an order above the caps. The documented `RPC_URL` uses HTTPS (docs/quickstart.md:124). The endpoint supplies the scales only at startup.
 
-**Recommendation.** Pin `price_precision`, `size_precision`, the tick and the token addresses in the runtime config or in a checked-in market definition. Refuse to start when the chain answer is different. Read the views from a second independent endpoint and compare the answers. Apply the caps to the raw price and size that the call carries. Compare the price and size in the live record of the receipt with the order.
+**Recommendation.** Pin the scales. Add the expected price scale, size scale, and chain tick to the KURU2 venue block of the runtime config, or read them from a checked-in market definition, and make `fetch_kuru2_params` refuse to start when the chain answer is different. As an alternative, compare the answers with a second independent endpoint, or with the `market_definition` of recorded segments when the recorder reads a different endpoint. Do not use the recorder check in crates/venues/src/kuru2/definition.rs as the only fix, because it reads the same type of endpoint data. After the scales are pinned, also apply the caps to the raw price and size in `GuardedKuruExecutionClient`. Make `rpc_url` in crates/venues/src/evm/fees.rs refuse a plain HTTP `RPC_URL` unless the host is loopback.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Verification is not complete.
+**Verification.** Three verifiers examined the weakness and all three confirmed it at high. They corrected the root cause: the defect is the unconfirmed scales, not the sequence of the cap check, and the caps are optional. They also corrected the impact: only receipt fills use the false scales, and the AccountCore balance of one account is the limit of the loss. One verifier traced a maker overfill error to a graceful shutdown; a second verifier did not confirm that stop.
 
 <a id="chn-04"></a>
-### CHN-04 · High · Receipts and chain reads from one RPC endpoint set fills, order state and startup cancels with no check and no later reconciliation
+### CHN-04 · High · The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent
 
-- Severity: High (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: KURU2 receipt handling (direct sends and the receipt poller) and startup reads
-- Locations: `crates/venues/src/kuru/sync_send.rs:112`, `crates/venues/src/kuru/mod.rs:1516`, `crates/venues/src/kuru/mod.rs:1592`, `crates/venues/src/kuru/mod.rs:1596`, `crates/venues/src/kuru/mod.rs:1604`, `crates/venues/src/kuru/v2/receipt.rs:47`, `crates/venues/src/kuru/v2/receipt.rs:83`, `crates/venues/src/kuru/v2/receipt.rs:330`
+- Severity: High. Status: Verified. Category: trust-in-external-data.
+- Components: KURU2 Relay order entry (crates/venues/src/kuru/v2/relay.rs, relay_send.rs, receipt.rs); Kuru receipt poller (crates/venues/src/kuru/mod.rs); KURU2 maker fill matching (crates/runtime/src/lib.rs)
+- Locations: `crates/venues/src/kuru/v2/relay.rs:270`, `crates/venues/src/kuru/v2/relay_send.rs:353`, `crates/venues/src/kuru/mod.rs:1603`, `crates/venues/src/kuru/v2/receipt.rs:43`, `crates/venues/src/kuru/v2/receipt.rs:68`, `crates/venues/src/kuru/v2/receipt.rs:234`, `crates/venues/src/kuru/v2/relay.rs:326`, `crates/runtime/src/lib.rs:157`
 
-**Attacker.** A malicious or compromised RPC endpoint (RPC_URL), or an attacker on the network path when RPC_URL uses http.
+The KURU2 adapter takes the `txHash` of a Kuru Relay reply and reads the receipt of that hash as the result of the signed intent. No code binds the receipt to the intent: the adapter does not check the trading wallet intent log, the `accountId` topic, the `clientOrderId`, the sender, or the block time. The receipt reader files each market record and each trade under its operation index for all accounts. Thus a malicious or compromised Relay forges accepts, fills, and rejects, and the strategy then quotes and applies its position limits on a false position.
 
-**Preconditions.** The strategy process uses the endpoint for sends, receipts and startup reads. Relay order entry and direct order entry both read receipts from RPC_URL.
+**Attacker.** A malicious or compromised Kuru Relay (a venue endpoint in normal use). An attacker on the network path has the same position only when `KURU_RELAY_URL` has an `http` value, which is not the default.
+
+**Preconditions.** The KURU2 venue uses Relay order entry, which is the default (crates/venues/src/kuru/v2/startup.rs:150). The attacker controls the reply to `POST /relay`. `RPC_URL` can be honest. The attacker knows the hash of one successful transaction of a different account in the same KURU2 market, or makes such a transaction with its own account. The transaction can be old.
 
 **Attack path.**
 
-1. A direct send calls `eth_sendRawTransactionSync` (crates/venues/src/evm/sync_send.rs:290-292). `KuruSendOutcomes::finish` gets the answer as the receipt (crates/venues/src/kuru/sync_send.rs:99-124). A send with no answer and each Relay send use `eth_getTransactionReceipt` (crates/venues/src/kuru/mod.rs:1516-1518).
-2. `into_kuru_receipt` (crates/venues/src/kuru/mod.rs:1585-1609) copies `status`, `transactionHash` and `logs`. It does not compare the hash with the hash that `SignedTransaction::new` computed.
-3. `events_from_receipt` builds the order events from these fields (crates/venues/src/kuru/v2/receipt.rs:289-351). 3a. The endpoint gives status `0x0` for a transaction that succeeded. Each leg gets a reject (receipt.rs:330-340). Each slot becomes free (receipt.rs:304-308). The orders rest on chain and no order record names them. 3b. The endpoint adds `TradesPacked` records. `read_receipt` makes one `Filled` event for each record (receipt.rs:83-113, 123-146). The position changes, but no trade occurred. 3c. The endpoint removes logs. A placement gets `transaction succeeded without a result for this order` (receipt.rs:175-183). A cancel gets `order already filled` (receipt.rs:164-172).
-4. At startup the endpoint answers 0 to each `getOrderId` call (crates/venues/src/kuru/v2/startup.rs:282-304). `cancel_resting` sends no cancel. The balance read for the starting position uses the same endpoint (crates/runtime/src/venue_position.rs:47-50).
-5. During the run, no code reads the slots or the balances again to compare. `WalletMonitor` reads balances only for display (crates/runtime/src/wallet_telemetry.rs:113-148).
+1. The strategy process signs an intent and `submit_with_authorization` posts it to `/relay` (crates/venues/src/kuru/v2/relay.rs:267). The Relay reads the side, the price, and the size of each operation in the payload.
+2. The attacker does not broadcast the intent. The attacker answers with status `BROADCAST` and a `txHash` H. H is a successful transaction of a different account in the same market, whose operation 0 filled a quantity that is not larger than the order quantity.
+3. The Relay client accepts the reply and reads no other field (crates/venues/src/kuru/v2/relay.rs:268-270). `run_worker` gives H and the pending legs to the receipt poller without a check (crates/venues/src/kuru/v2/relay_send.rs:353, 375). `SubmittedKuruTransaction` does not contain the intent nonce, the `clientOrderId`, or the trading key (crates/venues/src/kuru/mod.rs:700).
+4. The poller reads the receipt of H from `RPC_URL` (crates/venues/src/kuru/mod.rs:1089). The receipt type keeps no sender and no target (crates/venues/src/kuru/mod.rs:1556), and the conversion keeps only the first topic of each log (crates/venues/src/kuru/mod.rs:1603).
+5. `bundled_intents` only counts wrapper outcome logs, so a receipt with zero or one such log passes (crates/venues/src/kuru/v2/receipt.rs:459-460).
+6. `read_receipt` filters the logs by market address only (crates/venues/src/kuru/v2/receipt.rs:43). It uses `ctx.account_id` only for the slot book and the delete sets (crates/venues/src/kuru/v2/receipt.rs:55, 84). It files each tagged record and each trade under `operation_index` for all accounts (crates/venues/src/kuru/v2/receipt.rs:68, 111).
+7. `leg_events` returns `Accepted` and one `Filled` event for each trade for a `Place` leg or an `Ioc` leg with outcome `Filled` (crates/venues/src/kuru/v2/receipt.rs:234-236, 249-252). `filled_event` takes the side from the leg, so the side check of the order manager always passes (crates/venues/src/kuru/v2/receipt.rs:135).
+8. The order manager accepts the fill because the quantity is not above the remaining quantity (crates/execution/src/transitions.rs:163). The engine adds the fill to the position (crates/strategy/src/engine.rs:766). The account on the venue does not change. The attacker can use the same H for each new intent.
+9. Other confirmed paths. If operation 0 of H rests an order of the attacker account, the `Place` leg gets `Accepted` with that foreign order ID (crates/venues/src/kuru/v2/receipt.rs:225), and `kuru2_fill_order` then matches live stream trades on that order by instrument and venue order ID only (crates/runtime/src/lib.rs:156-157). If the Relay broadcasts the real intent and returns a different hash, each `Place` leg gets a reject and each `Cancel` leg gets `OrderAlreadyFilled` while the real orders rest and the real fills get no record (crates/venues/src/kuru/v2/receipt.rs:171, 176-182). The `candidateTxHash` of a `BROADCAST_RESULT_UNKNOWN` reply goes to the same poller with no check (crates/venues/src/kuru/v2/relay.rs:326-329, crates/venues/src/kuru/v2/relay_send.rs:194-196).
 
-**Impact.** The attacker sets the position that the strategy acts on. Position limits and the PnL monitor use false numbers, and real orders follow from them. Orders can rest on chain with no order record, so no cancel names them. The difference stays until the next restart, and the restart reads the same endpoint.
+**Impact.** The attacker forges accepts, taker fills, and maker fills, or hides real fills and real resting orders. The position in the strategy then differs from the position on the venue. The strategy quotes, skews, hedges, and applies its position limits on a false position, on KURU2 and on a second venue of the same strategy. This can cause real loss. The drift stays until a restart, because the strategy counts its position from its own fills (crates/runtime/src/venue_position.rs:3) and no code compares the position with the account during a run. The attacker gets no key and cannot withdraw funds: the loss comes from the orders that the strategy sends, and the account balance and the order caps limit it.
 
 **Evidence.**
 
-- `crates/venues/src/kuru/mod.rs:1592`: `` `tx_hash: self.transaction_hash,` crates/venues/src/kuru/mod.rs:1596 `success: self.status == "0x1",` crates/venues/src/kuru/mod.rs:1604 `data: decode_hex_data(&log.data).unwrap_or_default(),` crates/venues/src/kuru/sync_send.rs:112 `let receipt = receipt.into_kuru_receipt(submit_start, submit_done, None);` crates/venues/src/kuru/v2/receipt.rs:47-52 `let Ok(updates) = decode_book_updates(&log.data) else {` ... `continue;` crates/venues/src/kuru/v2/receipt.rs:330-336 `let Some(results) = results else {` ... `RejectReason::Reverted(revert::REVERTED_REASON.to_owned()),` crates/venues/src/kuru/v2/startup.rs:300-302 `if order_id != 0 {` `occupied.push(OccupiedSlot { slot, order_id });` ``
+- `crates/venues/src/kuru/v2/relay.rs:270`: `(Some("BROADCAST"), Some(tx_hash)) => Ok(Submitted::Broadcast { tx_hash }),` The client accepts any `txHash` string of the reply. No field binds the hash to the intent.
+- `crates/venues/src/kuru/v2/relay_send.rs:353`: `Ok(submitted) => Sent::Transaction(submitted.tx_hash().to_owned()),` The worker gives the hash to the receipt poller without a check.
+- `crates/venues/src/kuru/mod.rs:1603`: `topic0: log.topics.first().cloned().unwrap_or_default(),` The receipt conversion drops the `accountId` topic and the `executor` topic of each log.
+- `crates/venues/src/kuru/v2/receipt.rs:43`: `if !log.address.eq_ignore_ascii_case(&ctx.market_address) {` The market address is the only filter on a log of the receipt.
+- `crates/venues/src/kuru/v2/receipt.rs:68`: `let result = results.entry(record.operation_index).or_default();` The reader files each tagged record under its operation index, for records of all accounts.
+- `crates/venues/src/kuru/v2/receipt.rs:234`: `Some(Outcome::Filled) => std::iter::once(accepted(tx_hash.clone()))` A `Filled` outcome in a foreign transaction gives `Accepted` and the fills of that transaction for the leg of the strategy.
 
-**Existing mitigations.** The receipt reader ignores logs from other addresses (crates/venues/src/kuru/v2/receipt.rs:43-45). The order manager refuses a fill above the order remainder or with the wrong side, and deduplicates fill IDs (crates/execution/src/transitions.rs:139-168). Startup reads the slots again after its cancels (crates/venues/src/resting_at_startup.rs:74-99), through the same endpoint. The HTTP client checks the certificate of an https URL. A cancel that gets `order already filled` and no fill in 60 s starts a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:490, 574-598).
+**Existing mitigations.** The default Relay URL uses HTTPS, so a network-path attacker needs a non-default `http` value in `KURU_RELAY_URL`. The signature of the intent binds the account, the market, the nonce, the deadline, and the operations, and the trading key holds no funds. `bundled_intents` stops the strategy when a receipt has more than one wrapper outcome log (crates/venues/src/kuru/v2/receipt.rs:456). The order manager refuses a fill above the remaining quantity, and that error causes a graceful shutdown (crates/execution/src/transitions.rs:163). The side check does not protect receipt fills, because the side comes from the leg. An order in pending fill for 60 s causes a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:490), but this limit starts only after a cancel reject with `OrderAlreadyFilled`, not after a forged `Filled` outcome. The submit reject policy stops the strategy after repeated rejects. The lost-reply path binds a transaction to an intent with the wallet log (crates/venues/src/kuru/v2/lost_intent.rs:159-165); the normal path does not use that check. None of these controls stops the main path.
 
-**Recommendation.** Compare the receipt hash with the locally computed hash. Make a receipt that has an unreadable market log, or no record for a leg, a fatal error. On a timer, read `getOrderId` for the 62 slots and the AccountCore balances, compare them with the slot book and the strategy position, and stop on a difference. Use a second independent endpoint for this reconciliation. Confirm each fill of the account against the live stream record of the same transaction. Refuse an http RPC_URL for a host that is not loopback.
+**Recommendation.** Add the intent header (nonce, `clientOrderId`, deadline) and the trading key address to `SubmittedKuruTransaction` in crates/venues/src/kuru/mod.rs. In the receipt path of crates/venues/src/kuru/v2/receipt.rs, accept a success receipt only when it contains the trading wallet intent log: log address equal to the trading key, topic `WALLET_INTENT_RAN_TOPIC0`, and the nonce and the `clientOrderId` of the intent, as `intent_log_tx` in crates/venues/src/kuru/v2/lost_intent.rs does. Keep all log topics in `KuruTransactionLog`. In `read_receipt`, use a market log only when its `accountId` topic is the configured account and its `clientOrderId` is that of the call. Do not make a reject final from a receipt that does not contain the wallet intent log: settle the call with the lost-reply read (`read_lost_intent`, `lastSeenOrderNonce` at a finalized block after the deadline), or stop with a fatal. Apply the same checks to the `candidateTxHash` of a `BROADCAST_RESULT_UNKNOWN` reply. Refuse a hash that is already pending and a hash that is not 32 bytes of hex. As a second control, compare the position of the strategy with the account base balance during the run and stop on a difference, and make a maker fill of the account that matches no order after `KURU2_HELD_FILL_NS` a fatal.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Verification is not complete.
+**Verification.** Three verifiers examined the weakness and all three confirmed the main path and the severity high. They corrected these points: the variant with a failure topic from a contract that is not the wrapper is not confirmed and is removed; the variant with one hash for two intents needs `KURU2_ADDITIONAL_TRADING_KEYS`, which is not the default; a forged maker fill needs a foreign order on the same side and a trade not above the remaining quantity; the side check and the 60 s pending fill limit do not stop a forged taker fill; and a failure receipt is not final before the deadline, so the recommendation uses the lost-reply read. The writer of this entry confirmed each quote at the cited line.
 
 <a id="chn-05"></a>
-### CHN-05 · High · The adapter reads the receipt of any transaction hash from the Relay as the result of its intent
-
-- Severity: High (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: KURU2 Relay order entry: crates/venues/src/kuru/v2/receipt.rs, relay.rs, relay_send.rs, and the receipt poller in crates/venues/src/kuru/mod.rs
-- Locations: `crates/venues/src/kuru/v2/relay.rs:268`, `crates/venues/src/kuru/v2/relay_send.rs:353`, `crates/venues/src/kuru/mod.rs:1089`, `crates/venues/src/kuru/mod.rs:1603`, `crates/venues/src/kuru/v2/receipt.rs:43`, `crates/venues/src/kuru/v2/receipt.rs:68`, `crates/venues/src/kuru/v2/receipt.rs:111`, `crates/venues/src/kuru/v2/receipt.rs:171`
-
-**Attacker.** A malicious or compromised Kuru Relay. An attacker on the network path has the same position when KURU_RELAY_URL uses http (finding 6).
-
-**Preconditions.** The venue uses order_entry relay (the default). The attacker controls the reply to POST /relay. RPC_URL can be honest. The attacker uses a transaction of a different account in the same KURU2 market, or makes one with its own account.
-
-**Attack path.**
-
-1. The strategy process signs an intent. `RelayClient::submit_with_authorization` posts it to `/relay` (crates/venues/src/kuru/v2/relay.rs:267).
-2. The attacker answers with status `BROADCAST` and a `txHash` H. H is a successful transaction of a different account in the same market.
-3. `run_worker` does not check H. It gives H and the pending legs to the receipt poller (crates/venues/src/kuru/v2/relay_send.rs:353, 375).
-4. `run_kuru_receipt_worker` reads the receipt of H from RPC_URL and calls `events_from_receipt` (crates/venues/src/kuru/mod.rs:1089, 1109). `into_kuru_receipt` keeps only the first topic of each log (crates/venues/src/kuru/mod.rs:1603).
-5. `read_receipt` uses each log of the market address. It does not compare the `accountId` topic, the `executor` topic, or the `clientOrderId` word with the call. It does not look for the intent log of the trading wallet. It files each tagged record under its operation index for all accounts (crates/venues/src/kuru/v2/receipt.rs:43, 65-73, 83-112).
-6. `leg_events` reports a `Place` leg as `Accepted` with the order ID of the other account. It reports the trades in H as fills of a `Place` leg or an `Ioc` leg. It reports a `Cancel` leg as `order already filled` (crates/venues/src/kuru/v2/receipt.rs:165-172, 224-257).
-7. The order manager records the venue order ID and the fills. `kuru2_fill_order` then matches each live stream trade to an order by venue order ID only. Each trade against the order of the other account becomes a maker fill of the strategy (crates/runtime/src/lib.rs:149-163).
-8. Variant A: the attacker broadcasts the real intent in a transaction that also emits a log with the failure topic from any contract. `relayed_intent_outcomes` matches the topic only, so `relayed_intent_failure` rejects each leg while the orders rest (crates/venues/src/kuru/v2/receipt.rs:439-449, 473-477).
-9. Variant B: with two trading keys, the attacker returns one hash for two intents. `SubmittedTracker::track` replaces the first pending entry. The first call gets no response and no fatal (crates/venues/src/kuru/mod.rs:1222-1226).
-
-**Impact.** The attacker forges accepts, taker fills, and maker fills. The position in the strategy then differs from the position on the venue. The strategy quotes, hedges, and applies its position limits on a false position. This can cause real loss on KURU2 and on a hedge venue. The attacker can also broadcast the real intent or hold it. Then real orders rest with no known venue order ID. A forged `order already filled` response stops the cancels of an order that rests.
-
-**Evidence.**
-
-- `crates/venues/src/kuru/v2/relay.rs:268`: `` `let tx_hash = reply["txHash"].as_str().map(str::to_owned);` crates/venues/src/kuru/v2/relay.rs:270 `(Some("BROADCAST"), Some(tx_hash)) => Ok(Submitted::Broadcast { tx_hash }),` crates/venues/src/kuru/v2/relay_send.rs:353 `Ok(submitted) => Sent::Transaction(submitted.tx_hash().to_owned()),` crates/venues/src/kuru/mod.rs:1603 `topic0: log.topics.first().cloned().unwrap_or_default(),` crates/venues/src/kuru/v2/receipt.rs:43 `if !log.address.eq_ignore_ascii_case(&ctx.market_address) {` (the only filter on a market log) crates/venues/src/kuru/v2/receipt.rs:68 `let result = results.entry(record.operation_index).or_default();` crates/venues/src/kuru/v2/receipt.rs:71 `BookRecordKind::Live => result.rested = Some(record),` crates/venues/src/kuru/v2/receipt.rs:111 `result.fills.push((fill, share));` crates/venues/src/kuru/v2/receipt.rs:225 `Some(rested) => std::iter::once(accepted(rested.order_id.to_string()))` crates/venues/src/kuru/v2/receipt.rs:171 `false => leg.rejected(timestamp, RejectReason::OrderAlreadyFilled, tx_hash),` crates/venues/src/kuru2/packed.rs:14 `BookUpdatesPacked(uint40 indexed accountId, address indexed executor, bytes32 clientOrderId, bytes packedUpdates)` (the log contains the data that can bind it to the call) crates/runtime/src/lib.rs:157 `&& order.venue_order_id.as_ref() == Some(venue_order_id)` crates/venues/src/kuru/v2/tests.rs:485 `let mut data = vec![0x11; 32];` with crates/venues/src/kuru/v2/tests.rs:1213: a receipt with a different clientOrderId and no account topic gives `Accepted`. ``
-
-**Existing mitigations.** TLS with public roots protects the default Relay URL from a network attacker. `bundled_intents` stops the strategy when a receipt has more than one wrapper outcome log (crates/venues/src/kuru/v2/receipt.rs:456). The order manager refuses a fill above the remaining quantity or on the wrong side (crates/execution/src/transitions.rs:157-168). An order in pending fill for 60 s causes a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:490). The startup cancel and the shutdown sweep read the order slots from the chain, so a false hash cannot hide a failed cancel there. The lost-reply path binds a transaction to an intent with the wallet log (crates/venues/src/kuru/v2/lost_intent.rs:159-165). The normal path does not use that check.
-
-**Recommendation.** Accept a receipt for an intent only when it contains the intent log of the trading wallet: log address equal to the trading key, topic `WALLET_INTENT_RAN_TOPIC0`, and the nonce and the `clientOrderId` of the intent. Accept a wrapper failure only for that intent and only from the known wrapper address. Keep all log topics. Use a market log only when its `accountId` topic is the configured account and its `clientOrderId` is the `clientOrderId` of the call. Compare `user_id` and `slot_idx` of a rested record with the leg. Refuse a hash that is already pending and a hash that is not 32 bytes of hex. If the receipt does not contain the intent, settle the call from the chain as a lost reply, or stop with a fatal.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Verification is not complete.
-
-<a id="chn-06"></a>
-### CHN-06 · Medium · A Relay error code equal to the internal SIGNING_CLOSED marker makes the worker drop a sent call silently
+### CHN-05 · Medium · A Kuru Relay error code equal to the internal SIGNING_CLOSED marker makes the send worker drop a sent call with no event
 
 - Severity: Medium. Status: Verified. Category: input-validation.
-- Components: KURU2 Relay send worker: crates/venues/src/kuru/v2/relay_send.rs, relay.rs, shutdown.rs
-- Locations: `crates/venues/src/kuru/v2/relay.rs:302`, `crates/venues/src/kuru/v2/shutdown.rs:24`, `crates/venues/src/kuru/v2/relay_send.rs:355`, `crates/venues/src/kuru/v2/relay_send.rs:359`
+- Components: KURU2 Relay send worker (crates/venues/src/kuru/v2/relay_send.rs); Kuru Relay client (crates/venues/src/kuru/v2/relay.rs); Signing gate marker (crates/venues/src/kuru/v2/shutdown.rs)
+- Locations: `crates/venues/src/kuru/v2/relay_send.rs:355`, `crates/venues/src/kuru/v2/relay_send.rs:359`, `crates/venues/src/kuru/v2/relay.rs:302`, `crates/venues/src/kuru/v2/shutdown.rs:24`, `crates/venues/src/kuru/v2/relay_send.rs:178`, `crates/venues/src/kuru/v2/relay_send.rs:204`
 
-**Attacker.** A malicious or compromised Kuru Relay, or an attacker on the network path when KURU_RELAY_URL uses http.
+The Kuru Relay client copies the `code` string of a refusal reply into `RelayError.code`. The send worker uses the same field and the string `SIGNING_CLOSED` as its local marker for an intent that the signing gate did not sign. A Relay that answers a signed intent with this code makes the worker skip the call: no event, no fatal error, and no receipt poll. The orders of the call stay in pending submit or pending cancel, and the Relay can still broadcast the signed intent.
 
-**Preconditions.** The venue uses order_entry relay. The attacker controls the body of a refusal reply to POST /relay.
+**Attacker.** A malicious or compromised Kuru Relay. An attacker on the network path qualifies only when an operator sets `KURU_RELAY_URL` to an http URL.
+
+**Preconditions.** The KURU2 venue uses `order_entry` `relay`, which is the default (docs/architecture/kuru-relay.md:277). The attacker controls the body of a refusal reply to the Relay request.
 
 **Attack path.**
 
-1. `Kuru2Relay::submit` signs the intent and posts it (crates/venues/src/kuru/v2/relay_send.rs:186-191).
-2. The attacker receives the signed intent. It answers with a refusal body that has `status` REJECTED, `code` SIGNING_CLOSED, and `retryable` false.
-3. `RelayClient::post` copies the `code` string of the reply into `RelayError.code` (crates/venues/src/kuru/v2/relay.rs:302).
-4. `submit` returns the error because it is not retryable (crates/venues/src/kuru/v2/relay_send.rs:204-205).
-5. `run_worker` compares the code with the internal marker of the signing gate and runs `continue` (crates/venues/src/kuru/v2/relay_send.rs:355-360). It sends no event, no fatal, and no settle of the order slots.
-6. The attacker broadcasts the intent or does not.
+1. `Kuru2Relay::submit` signs the intent and posts it to the Relay (crates/venues/src/kuru/v2/relay_send.rs:186, crates/venues/src/kuru/v2/relay_send.rs:191).
+2. The attacker receives the signed intent and answers with a refusal body that has `status` REJECTED, `code` SIGNING_CLOSED, and `retryable` false.
+3. `RelayClient::post` treats the reply as a refusal (crates/venues/src/kuru/v2/relay.rs:296) and copies the remote `code` string into `RelayError.code` (crates/venues/src/kuru/v2/relay.rs:302). No allowlist filters the code.
+4. `submit` returns the error because it is not retryable (crates/venues/src/kuru/v2/relay_send.rs:204).
+5. `run_worker` compares the code with the local marker and runs `continue` (crates/venues/src/kuru/v2/relay_send.rs:355, crates/venues/src/kuru/v2/relay_send.rs:359). This arm is before `resolve_failed_send` (crates/venues/src/kuru/v2/relay_send.rs:361), so the worker sends no event and no fatal error.
+6. The attacker broadcasts the intent inside its 10 s deadline (crates/venues/src/kuru/v2/relay_send.rs:34), or does not.
 
-**Impact.** The orders of the call stay in pending submit or pending cancel with no response. The Quoter waits for an order in pending submit, so that side stops. The order slots of the call stay reserved. If the attacker broadcasts the intent, the orders rest on the book with no venue order ID in the strategy. The strategy cannot cancel them, and their fills are dropped (finding 4). No fatal stops the strategy. The 30 s receipt timeout and the lost-reply logic do not run for this call.
+**Impact.** The orders of the call stay in pending submit or pending cancel with no response. The Quoter does not act on a side that has an order in pending submit (crates/actors/src/quoter.rs:248), so that side stops. The order slots of the call stay reserved, because only a settle releases them (crates/venues/src/kuru/v2/slots.rs:85). If the attacker broadcasts the intent, the orders rest on the book with no venue order ID in the strategy, so the strategy cannot cancel them. The runtime drops a fill of such an order after 30 s with only a log line (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:182), so the position drifts. No fatal error stops the strategy, and the log line says that the shutdown sweep began, which misleads the operator. The exposure is limited to the orders of the calls that the attacker answers this way. The Relay cannot forge an intent, and no key or direct fund transfer is possible.
 
 **Evidence.**
 
-- `crates/venues/src/kuru/v2/relay.rs:302`: `` `code: value["code"].as_str().unwrap_or("HTTP_ERROR").to_owned(),` crates/venues/src/kuru/v2/shutdown.rs:24 `pub(super) const SIGNING_CLOSED: &str = "SIGNING_CLOSED";` crates/venues/src/kuru/v2/relay_send.rs:354 `// Shutting down: the call was never signed, so nothing went out.` crates/venues/src/kuru/v2/relay_send.rs:355 `Err(error) if error.code == SIGNING_CLOSED => {` crates/venues/src/kuru/v2/relay_send.rs:359 `continue;` ``
+- `crates/venues/src/kuru/v2/relay.rs:302`: `code: value["code"].as_str().unwrap_or("HTTP_ERROR").to_owned(),` The error code comes from the remote reply with no filter.
+- `crates/venues/src/kuru/v2/shutdown.rs:24`: `pub(super) const SIGNING_CLOSED: &str = "SIGNING_CLOSED";` The local marker is a string in the same namespace as the remote codes.
+- `crates/venues/src/kuru/v2/relay_send.rs:178`: `code: SIGNING_CLOSED.to_owned(),` The signing gate makes its local refusal as a `RelayError` with this code. No field tells a local error from a remote error.
+- `crates/venues/src/kuru/v2/relay_send.rs:354`: `// Shutting down: the call was never signed, so nothing went out.` The worker assumes that the code proves that nothing went out. A remote reply breaks this assumption.
+- `crates/venues/src/kuru/v2/relay_send.rs:355`: `Err(error) if error.code == SIGNING_CLOSED => {` Local control flow depends on a string that the Relay can set.
+- `crates/venues/src/kuru/v2/relay_send.rs:359`: `continue;` The worker drops the call with no event, no fatal error, and no receipt poll.
 
-**Existing mitigations.** TLS on the default URL limits the attacker to the Relay. The shutdown sweep cancels each occupied slot when an operator stops the strategy. None found for the strategy while it runs.
+**Existing mitigations.** The default Relay URLs use https (crates/venues/src/kuru/v2/relay.rs:20), which limits the attacker to the Relay. Each intent has a 10 s deadline. Each other refusal code goes to `resolve_failed_send`, which gives a fatal error or a chain read. The shutdown sweep and the next startup cancel each occupied slot. No control covers the strategy while it runs.
 
-**Recommendation.** Do not use a remote code string for local control flow. Return a typed local error when the signing gate refuses, for example an enum variant that a reply cannot make. Build `RelayError` from a reply only with codes from an allowlist. Map an unknown code to a lost reply (settle from the chain) or to a fatal.
+**Recommendation.** Do not use a remote code string for local control flow. In `Kuru2Relay::submit` (crates/venues/src/kuru/v2/relay_send.rs:176), return a typed local error when the signing gate refuses, for example an enum variant or a field that `RelayClient::post` cannot set, and match that type in `run_worker` (crates/venues/src/kuru/v2/relay_send.rs:355). In `RelayClient::post` (crates/venues/src/kuru/v2/relay.rs:302), accept only codes from an allowlist of Relay codes, and map each other code, which includes the local codes `SIGNING_CLOSED`, `TRANSPORT`, and `CONNECT`, to a lost reply that settles from the chain or to a fatal error.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness.
+**Verification.** Two verifiers examined the weakness, traced the full path in the code, and confirmed it at medium with high confidence and no corrections. One verifier added that a refusal of the login requests with the same code also drops the call with no response, although no intent goes out in that case.
+
+<a id="chn-06"></a>
+### CHN-06 · Medium · A stored transport fault blocks the sweep of resting orders that follows a fatal error on Crystal and on Perpl direct order entry
+
+- Severity: Medium. Status: Verified. Category: risk-control-bypass.
+- Components: RpcTransport fault handling (crates/venues/src/evm/transport.rs); Order-entry worker stop and sweep (crates/venues/src/evm/live.rs); Crystal fatal sweep (crates/venues/src/crystal/mod.rs, crates/venues/src/crystal/rpc.rs); Perpl direct fatal sweep (crates/venues/src/perpl/mod.rs, crates/venues/src/perpl/rpc.rs)
+- Locations: `crates/venues/src/evm/transport.rs:740`, `crates/venues/src/evm/transport.rs:503`, `crates/venues/src/evm/transport.rs:384`, `crates/venues/src/crystal/rpc.rs:204`, `crates/venues/src/perpl/rpc.rs:353`, `crates/venues/src/evm/live.rs:179`, `crates/venues/src/crystal/mod.rs:68`, `docs/venues/order-entry/README.md:41`
+
+A refused send stores a fault in `RpcTransport`, and no code clears it. The fault stops the venue, and the worker then runs the sweep that cancels the resting orders of the account. The sweep sends its cancels through the same transport, and `send` returns the stored fault before it signs. Thus the sweep always fails for the fault class that the documentation names as a usual stop cause, and the orders stay on the book with no strategy to manage them.
+
+**Attacker.** No attacker is necessary: one RPC rate limit, connection error, or node refusal starts the condition. A market participant who trades against the orders that stay gets the benefit. An RPC endpoint or an attacker on the network path can cause one refused send, but that party can already block cancels.
+
+**Preconditions.** A Crystal venue, or a Perpl venue with direct order entry, has resting orders. One send gets an answer that the transport classifies as refused: a connection error, an HTTP status that is not a server error (for example 429), or a JSON-RPC error other than the sync send time limit. A confirmed nonce above the local sequence, or a send that cannot start, stores the same fault.
+
+**Attack path.**
+
+1. A send gets a refusal. A connection error, an HTTP status that is not a server error, and a JSON-RPC error are not marked as possibly live (crates/venues/src/evm/rpc.rs:78, crates/venues/src/evm/rpc.rs:94, crates/venues/src/evm/rpc.rs:105), and the send thread reports `SendOutcome::Refused` (crates/venues/src/evm/sync_send.rs:326).
+2. `collect_sent` stores the fault (crates/venues/src/evm/transport.rs:503). The outside sender check and a send that cannot start also store a fault (crates/venues/src/evm/transport.rs:435, crates/venues/src/evm/transport.rs:793). No code clears it.
+3. `check_health` returns the fault (crates/venues/src/crystal/venue.rs:442, crates/venues/src/perpl/venue.rs:458), and `Worker::poll` calls `stop` (crates/venues/src/evm/live.rs:278). The stopped worker answers each later request locally (crates/venues/src/evm/live.rs:213), so the shutdown cancels of the strategy are not sent.
+4. `Worker::stop` calls `sweep_after_fatal` (crates/venues/src/evm/live.rs:179). The sweep reads the resting orders and calls `send_and_await_receipts` (crates/venues/src/crystal/rpc.rs:204, crates/venues/src/perpl/rpc.rs:353).
+5. `send_and_await_receipts` calls `send` for each cancel (crates/venues/src/evm/transport.rs:384). `send` returns the stored fault before it signs (crates/venues/src/evm/transport.rs:740). The sweep runs one time only (crates/venues/src/crystal/venue.rs:111), and the worker logs `could not sweep its resting orders`.
+6. The strategy process exits. The documented unit has `Restart=no` (docs/operations/users-and-permissions.md:89). The orders stay on the book until an operator cancels them or starts the strategy again.
+7. The market price moves through the old prices, and a market participant fills the orders.
+
+**Impact.** Resting orders stay at old prices with no manager for an unlimited time. The result is a trading loss that the size of the resting orders limits, and a position that no strategy manages. The comparison table in the documentation states that the worker cancels the resting orders after a fatal error, so an operator can believe that the account is flat. A second, smaller gap exists: a transaction that got no receipt stays valid on the chain, the transport only fails the poll after the pending time limit (crates/venues/src/evm/transport.rs:546), and no component replaces it, so it can land after the sweep.
+
+**Evidence.**
+
+- `crates/venues/src/evm/transport.rs:740`: `if let Some(fault) = &self.fault {` `send` returns the stored fault on line 741, before it signs or sends.
+- `crates/venues/src/evm/transport.rs:503`: `self.fault.get_or_insert(fault);` A refused send stores the fault. No code clears it.
+- `crates/venues/src/evm/transport.rs:384`: `.map(|(data, gas_limit)| self.send(data, gas_limit))` The sweep path sends each cancel through the same `send`.
+- `crates/venues/src/crystal/rpc.rs:204`: `self.transport.send_and_await_receipts(calls)` The Crystal sweep cancels through the transport that has the fault. The Perpl direct sweep does the same at crates/venues/src/perpl/rpc.rs:353.
+- `crates/venues/src/evm/live.rs:186`: `"{} could not sweep its resting orders after its fatal error ({error}); \` The only result of the failed sweep is this log line, which tells the operator to check the account by hand.
+- `docs/venues/order-entry/crystal.md:118`: `- **Any send error the node returns**, including a nonce error, stops the` The documentation names a send error as a usual stop cause; this is the fault class for which the sweep cannot send.
+
+**Existing mitigations.** The worker logs the failed sweep and tells the operator to check the account by hand (crates/venues/src/evm/live.rs:185), and the venue pages say the same (docs/venues/order-entry/crystal.md:127). The next startup cancels the resting orders of the account (crates/venues/src/crystal/mod.rs:50). The sweep can send after a fatal error that stores no transport fault, for example a reconcile error. A test confirms that a send after a fault fails (crates/venues/src/evm/transport/tests.rs:407); the sweep test does not use the real transport, so it does not show the defect.
+
+**Recommendation.** Give `RpcTransport` a send path for the sweep that does not return the stored fault at crates/venues/src/evm/transport.rs:740 when the fault is a refused send. Before the sweep sends, read `eth_getTransactionCount` again and reset the local nonce sequence. In `Worker::stop` (crates/venues/src/evm/live.rs:177), try the sweep again for a limited time when it fails. For each transaction that has no receipt, send a replacement with the same nonce and a higher fee, for example a cancel. Add a test of `sweep_after_fatal` that uses the real `RpcTransport` after a refused send. Until the fix, correct docs/venues/order-entry/README.md:41 and the Crystal and Perpl pages to say that the sweep does not run after a send error.
+
+**Verification.** Two verifiers examined the Crystal path and confirmed it at medium with no change to the claims. They added that the primary case is a fault with no attacker, that the sweep works only after a fatal error that stores no transport fault, and that the late-transaction gap is a secondary case. The Perpl direct path comes from members with no verdict; the writer of this entry confirmed in the code that it uses the same `send_and_await_receipts` function.
 
 <a id="chn-07"></a>
-### CHN-07 · Medium · A stored transport fault blocks the sweep of resting orders that follows a fatal error
+### CHN-07 · Medium · On-chain order entry signs the gas price that the RPC endpoint reports as the maximum fee and as the priority fee, and no default fee cap exists
 
-- Severity: Medium. Status: Verified. Category: risk-control-bypass.
-- Components: Fatal sweep of the Crystal venue (`crystal/mod.rs`, `crystal/rpc.rs`) on the shared transport
-- Locations: `crates/venues/src/evm/transport.rs:740`, `crates/venues/src/evm/transport.rs:384`, `crates/venues/src/evm/transport.rs:503`, `crates/venues/src/evm/transport.rs:435`, `crates/venues/src/evm/transport.rs:793`, `crates/venues/src/crystal/rpc.rs:204`, `crates/venues/src/crystal/mod.rs:68`, `crates/venues/src/evm/live.rs:179`
+- Severity: Medium. Status: Verified. Category: trust-in-external-data.
+- Components: EVM fee selection (crates/venues/src/evm/fees.rs); RpcTransport::send (Crystal and Perpl direct order entry); KuruRpcTransactionClient::sign_transaction (KURU2 direct order entry); Secrets table in docs/operations/live-strategies.md
+- Locations: `crates/venues/src/evm/fees.rs:134`, `crates/venues/src/evm/fees.rs:161`, `crates/venues/src/evm/fees.rs:153`, `crates/venues/src/evm/fees.rs:129`, `crates/venues/src/evm/transport.rs:749`, `crates/venues/src/kuru/mod.rs:1465`, `crates/runtime/src/onchain.rs:38`, `docs/operations/live-strategies.md:170`
 
-**Attacker.** No attacker is necessary: an RPC rate limit, a connection error, a fee change, or a nonce error starts the condition. An RPC endpoint, or an attacker on the network path (for example with one TCP reset when the client connects), can cause one refused send at will. A market participant then trades against the orders that stay on the book.
+When no fee cap is set, `GasFees::current` returns the `eth_gasPrice` answer of the RPC endpoint as `max_fee_per_gas` and as `max_priority_fee_per_gas`. The only limit on the answer is the `u64` range, and the two caps are optional. The documentation gives the key and `RPC_URL` as the complete secrets for an on-chain Strategy. A hostile endpoint thus sets the fee that each signed transaction pays, and no gas budget stops the spend.
 
-**Preconditions.** The strategy has resting orders. One send gets an answer that the transport classifies as refused: a connection error, an HTTP 4xx status, or a JSON-RPC error other than the sync timeout (crates/venues/src/evm/rpc.rs:78, crates/venues/src/evm/rpc.rs:94, crates/venues/src/evm/sync_send.rs:318). Or the confirmed nonce passes the local sequence.
+**Attacker.** A malicious or compromised RPC endpoint behind `RPC_URL`. An attacker on the network path has the same position only when `RPC_URL` uses the `http` scheme, which is not the documented default.
+
+**Preconditions.** The venue pays its own gas: Crystal, Perpl with `order_entry` `direct` (the Perpl default), or KURU2 with `order_entry` `direct` (not the KURU2 default). `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI` are not set. For KURU2 `direct`, the venue config keys `max_fee_per_gas_gwei` and `max_priority_fee_per_gas_gwei` are also not set. With `MAX_FEE_PER_GAS_WEI` alone, the endpoint can still make each transaction pay the full cap.
 
 **Attack path.**
 
-1. The send thread reports `SendOutcome::Refused`. `collect_sent` stores a fault: `self.fault.get_or_insert(fault)` (crates/venues/src/evm/transport.rs:503). `check_outside_sender` and a send that cannot start also store a fault (crates/venues/src/evm/transport.rs:435, crates/venues/src/evm/transport.rs:793).
-2. `CrystalExecutionVenue::check_health` returns the fault (crates/venues/src/crystal/venue.rs:442). `Worker::poll` calls `self.stop(fatal)` (crates/venues/src/evm/live.rs:277). The strategy process starts its shutdown, and the venue refuses the shutdown cancels (docs/venues/order-entry/crystal.md:123).
-3. `Worker::stop` calls `sweep_after_fatal` (crates/venues/src/evm/live.rs:179). The sweep reads the resting orders and calls `RestingCloids::cancel`, which calls `send_and_await_receipts` (crates/venues/src/crystal/mod.rs:68, crates/venues/src/crystal/rpc.rs:204).
-4. `send_and_await_receipts` calls `self.send` for each cancel (crates/venues/src/evm/transport.rs:384). `send` returns the stored fault before it signs (crates/venues/src/evm/transport.rs:740). The sweep returns this error, and the worker logs `could not sweep its resting orders`.
-5. The strategy process exits. The documented unit has `Restart=no` (docs/operations/users-and-permissions.md:89). The orders stay on the book until an operator starts the strategy again or cancels them by hand.
-6. A second gap: a transaction that got no receipt stays valid on the chain. The transport only waits for it and then fails each poll (crates/venues/src/evm/transport.rs:546). No component replaces it or gives it a time limit, thus it can land after the sweep and after the process exits.
+1. The operator starts a Crystal Strategy, or a Perpl Strategy with direct order entry, with only the private key and `RPC_URL` in the secrets file. `FeeCaps::from_env` then gives no cap (crates/runtime/src/onchain.rs:38).
+2. `GasFees::start` reads `eth_gasPrice` from the endpoint. `refresh_gas_price` reads it again each second and stores each answer without a comparison (crates/venues/src/evm/fees.rs:148, crates/venues/src/evm/fees.rs:153).
+3. The endpoint answers with a large price P. `fetch_gas_price` accepts each value that fits in `u64`, which is approximately 18.4 native tokens for each gas unit (crates/venues/src/evm/fees.rs:161).
+4. `GasFees::current` returns (P, P) when no cap is set (crates/venues/src/evm/fees.rs:134).
+5. `RpcTransport::send` puts P in the two fee fields, signs the transaction, and sends it to the same endpoint with `eth_sendRawTransactionSync` (crates/venues/src/evm/transport.rs:749, crates/venues/src/evm/transport.rs:767, crates/venues/src/evm/sync_send.rs:292). `KuruRpcTransactionClient::sign_transaction` does the same for KURU2 direct order entry (crates/venues/src/kuru/mod.rs:1465).
+6. The fee formula in the repository gives a charge of gas_limit x P (crates/venues/src/evm/fees.rs:7). The endpoint selects P for the gas limit of the next action: 250,000 to 600,000 on Crystal and 300,000 to 1,500,000 on Perpl (crates/venues/src/crystal/abi.rs:161, crates/venues/src/perpl/abi.rs:70).
+7. If P is too high for the balance, the node refuses the send and the venue stops. A lower P empties the native balance in a small number of transactions, because each send reads the cache again.
 
-**Impact.** The control that the docs give for this case does not operate: the comparison table says that the worker cancels the resting orders (docs/venues/order-entry/README.md:41). Resting orders stay at old prices with no manager for an unlimited time, and market participants fill them when the price moves through them. This is a direct trading loss, limited by the size of the resting orders and of the late transactions. The faults that cause it are the faults that the docs name as usual stop causes (docs/venues/order-entry/crystal.md:118).
+**Impact.** The signing wallet loses its native balance (the gas balance) as fees. The loss limit is that native balance: each transaction has value 0 (crates/venues/src/evm/transport.rs:764), and this path does not reach trading funds in venue contracts or tokens, or keys. The attacker gets the funds only if the attacker produces the block or cooperates with the producer. The repository does not show who receives the priority fee. The gas total in the strategy status uses the receipt field `effectiveGasPrice` from the same endpoint (crates/venues/src/evm/transport.rs:714), so the endpoint can hide the spend. No cumulative limit exists, so a real fee spike on the network also has no cost limit. A wallet with no gas cannot pay for cancels, but this endpoint can already drop cancels, so that is not an added capability.
 
 **Evidence.**
 
-- `crates/venues/src/evm/transport.rs:740-741`: `` `if let Some(fault) = &self.fault { return Err(fault.clone());` crates/venues/src/evm/transport.rs:384: `.map(|(data, gas_limit)| self.send(data, gas_limit))` crates/venues/src/evm/transport.rs:494-503: `SendOutcome::Refused(refusal) => { self.pending.remove(&hash); ... self.fault.get_or_insert(fault); }` crates/venues/src/crystal/rpc.rs:204: `self.transport.send_and_await_receipts(calls)` crates/venues/src/evm/transport/tests.rs:406-407: `// Later sends stop without touching the node.` `assert!(client.send(vec![2], 300_000).is_err());` docs/venues/order-entry/README.md:41 (Crystal column): 'Cancelled by the worker from the account's own transactions' ``
+- `crates/venues/src/evm/fees.rs:134`: `(None, None) => (gas_price(), gas_price()),` With no cap, the reported price is the maximum fee and the priority fee.
+- `crates/venues/src/evm/fees.rs:161`: `u64::try_from(wei).map_err(|_| EvmError::new(format!("gas price {wei} exceeds u64")))` The `u64` range is the only limit on the `eth_gasPrice` answer.
+- `crates/venues/src/evm/fees.rs:153`: `Ok(wei) => cache.store(wei, Ordering::Relaxed),` The refresh thread stores each new answer with no comparison to the last value or to a ceiling.
+- `crates/venues/src/evm/transport.rs:749`: `let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();` The Crystal and Perpl transport signs each transaction with these values. No code compares them with a limit.
+- `crates/venues/src/evm/fees.rs:7`: `` //! Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`. Either `` With the two fees equal to P, the charge is gas_limit x P.
+- `docs/operations/live-strategies.md:170`: `` - An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a `` The documented minimum setup has no fee cap. Lines 167 and 168 show the two cap variables as not required.
 
-**Existing mitigations.** The next startup cancels the cloid orders of the account and refuses to start if orders stay (crates/venues/src/resting_at_startup.rs:74). The sweep can send after a reconcile error, because the transport then has no fault. The worker logs the failed sweep and tells the operator to check the account (crates/venues/src/evm/live.rs:185).
+**Existing mitigations.** Two caps give fixed fees that ignore the RPC gas price (crates/venues/src/evm/fees.rs:126). A priority fee cap alone keeps the charge at the real base fee plus the fixed tip (crates/venues/src/evm/fees.rs:133), and the documented KURU2 `direct` example sets one (docs/venues/order-entry/kuru2.md:226). A maximum fee alone limits each transaction to the cap (crates/venues/src/evm/fees.rs:130). `FeeCaps::validate` refuses a zero maximum fee and a priority fee above the maximum fee (crates/venues/src/evm/fees.rs:68). The Crystal and Perpl gas limits are constants. KURU2 through Kuru Relay and Perpl with forwarded order entry sign no transaction with these fees (crates/venues/src/evm/transport.rs:743). `GasSpent` counts the spend for the status only (crates/runtime/src/bin/algo_mm_bot/live.rs:1036). The Crystal and Perpl venue configs have no fee cap key; only the two environment variables apply.
 
-**Recommendation.** Let the sweep send after a fault. For the sweep, set the fault aside, read the nonce again from the chain, and send the cancels with new nonces. For each transaction that has no receipt, send a replacement with the same nonce and a higher fee, for example a cancel. Try the sweep again for a limited time when it fails. Until then, correct the docs.
+**Recommendation.** In `GasFees::current` (crates/venues/src/evm/fees.rs:129-134), do not use the RPC gas price as the priority fee. Use a fixed small default priority fee in the `(None, None)` branch and in the `(Some(max_fee), None)` branch, so that the charge follows the real base fee. Apply a built-in absolute ceiling to `gas_price()`. Refuse `--live` on a venue that pays gas when no maximum fee is set, at the point that reads `FeeCaps::from_env` (crates/runtime/src/onchain.rs:38), and add a `max_fee_per_gas_gwei` key to the Crystal and Perpl venue configs as KURU2 has. Add a gas budget for each run that stops the venue; calculate it from the signed maximum fee times the gas limit, not from receipt or balance data of the endpoint. Do not rely on a comparison with the last accepted price alone, because the first value comes from the same endpoint and a slow increase passes. Add the cap to the minimum secrets in docs/operations/live-strategies.md, docs/venues/order-entry/crystal.md:166, and docs/venues/order-entry/perpl.md:257.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 3 reviewers reported it independently. Correction from a verifier: Small notes. They do not change the verdict. 1. crystal.md:127-129 does tell the operator to check the account by hand after a failed sweep. The defect is that the sweep always fails for the fault class that is the most usual stop cause, while README.md:41 states that the worker cancels the orders. 2. The sweep can send only after a fatal error that sets no transport fault: a reconcile error (venue.rs:219) or a duplicate hash (venue.rs:255). The stop for 20 failed polls also sets no fault, but see crystal-order-entry-2. 3. An attacker on the network path who can reset connections can also block all cancels, so the control gives little against that attacker. The primary case is a fault with no attacker. 4. The second gap (a late transaction that lands after the sweep) is a secondary case. It needs a transaction that stays valid for more than the pending time limit.
+**Verification.** Six verifier verdicts on three members confirmed the path from the `eth_gasPrice` answer to the signature, and none found a blocking check. Three verdicts kept high and three gave medium; this entry takes medium, because the code does not settle the disputed points (the size of the gas balance and who receives the priority fee). The verifiers removed the claim that Crystal trading balances are in the native balance, limited the default exposure to Crystal and Perpl `direct`, corrected the one-transaction claim to a small number of transactions, and added that a maximum fee cap alone is not a sufficient fix.
 
 <a id="chn-08"></a>
-### CHN-08 · Medium · One exchange transaction with an oversized request field stops every forwarded-mode Perpl venue
+### CHN-08 · Medium · One exchange transaction with an oversized request field stops each forwarded-mode Perpl venue
 
 - Severity: Medium. Status: Verified. Category: denial-of-service.
-- Components: Perpl order entry, forwarded mode: event decoder and receipt reconcile
-- Locations: `crates/venues/src/perpl/events.rs:237`, `crates/venues/src/perpl/events.rs:239`, `crates/venues/src/perpl/events.rs:243`, `crates/venues/src/perpl/abi.rs:197`, `crates/venues/src/perpl/venue/reconcile.rs:153`, `crates/venues/src/perpl/venue.rs:252`, `crates/venues/src/perpl/rpc.rs:427`, `crates/venues/src/perpl/events.rs:198`
+- Components: Perpl order entry, forwarded mode: event decoder (crates/venues/src/perpl/events.rs); Perpl receipt reconcile (crates/venues/src/perpl/venue/reconcile.rs); Shared on-chain order entry worker (crates/venues/src/evm/live.rs)
+- Locations: `crates/venues/src/perpl/events.rs:239`, `crates/venues/src/perpl/events.rs:237`, `crates/venues/src/perpl/abi.rs:197`, `crates/venues/src/perpl/venue/reconcile.rs:153`, `crates/venues/src/perpl/venue/reconcile.rs:200`, `crates/venues/src/perpl/venue.rs:252`, `crates/venues/src/perpl/rpc.rs:427`, `crates/venues/src/evm/live.rs:278`
 
-**Attacker.** A market participant with a Perpl account. No other position is necessary.
+A forwarded-mode Perpl venue reads the order request logs of all accounts, and it decodes each log before it compares the account. The decoder returns an error when a request field is larger than `u64` or `u128`, and the venue makes that error a fatal. The exchange writes the request log from the values of the caller before it validates them, so one transaction from a market participant stops each forwarded-mode strategy. The Perpl recorder saturates the same fields for this reason, but order entry does not.
 
-**Preconditions.** A strategy runs with order_entry forwarded. The attacker can send one execOrders transaction to the exchange.
+**Attacker.** A market participant who can send one `execOrders` transaction to the Perpl exchange. No other position is necessary.
+
+**Preconditions.** A strategy runs a Perpl venue with `order_entry` `forwarded`. This mode is not the default: `Direct` has `#[default]` (crates/config/src/lib.rs:727-728). The mode is documented and one config field enables it. The exchange contract is not in the repository. The repository shows a mined log with an oversized value only for `orderDescId` (crates/market_data/src/perpl/tests.rs:185-186). The other fields follow from the recorder comment.
 
 **Attack path.**
 
-1. The attacker sends execOrders from his own wallet with revertOnFail false. One request has orderDescId 2^64. A perpId or orderId of 2^64, or a price or lot of 2^128, has the same effect.
-2. The exchange writes the OrderRequest log before it validates the request. The recorder code states this (crates/market_data/src/perpl/mod.rs:315).
-3. A forwarded venue asks for every order event of every account (crates/venues/src/perpl/rpc.rs:427, crates/venues/src/perpl/events.rs:198). RpcTransport::poll_once returns the transaction as a receipt.
-4. reconcile::apply decodes every log before it looks at the account (crates/venues/src/perpl/venue/reconcile.rs:153). decode reads the request fields with read_u64 and read_u128, which return an error for a larger value (crates/venues/src/perpl/events.rs:237, crates/venues/src/perpl/abi.rs:197).
-5. try_poll puts the error in health (crates/venues/src/perpl/venue.rs:252). The worker calls stop (crates/venues/src/evm/live.rs:278). The strategy stops and the venue sweeps its orders.
-6. The attacker sends the transaction again after each restart.
+1. The attacker sends `execOrders` from an account of the attacker. One request has an `orderDescId` of 2^64 or more. The call uses `uint256` for these fields (crates/venues/src/perpl/abi.rs:194).
+2. The exchange writes the request log before it validates the request. The recorder code states this (crates/market_data/src/perpl/mod.rs:315).
+3. A forwarded venue uses a log filter with every order event topic, which includes the requests of other accounts (crates/venues/src/perpl/rpc.rs:427, crates/venues/src/perpl/events.rs:198). The transport returns the transaction of the attacker as a receipt.
+4. `apply` decodes each log before it reads the account (crates/venues/src/perpl/venue/reconcile.rs:153). The account check comes later (crates/venues/src/perpl/venue/reconcile.rs:200).
+5. `decode` reads the request fields with `read_u64` and `read_u128` (crates/venues/src/perpl/events.rs:237-244). `read_u64` returns the error "Perpl ABI integer exceeds u64" (crates/venues/src/perpl/abi.rs:197).
+6. `try_poll` stores the error in `health` (crates/venues/src/perpl/venue.rs:252). The worker calls `self.stop(fatal)` (crates/venues/src/evm/live.rs:278). The strategy gets a fatal and the venue sweeps its resting orders.
+7. The attacker sends the transaction again after each restart.
 
-**Impact.** Each transaction stops all forwarded-mode strategies on Perpl. The cost for the attacker is the gas of one transaction. Each strategy keeps its open position, with no quotes, until an operator starts it again. Direct mode is not affected, because its filter has only maker fills and removals.
+**Impact.** Each transaction stops all forwarded-mode strategies on Perpl. The cost for the attacker is the gas of one transaction. Each strategy keeps its open perpetual position, with no quotes, until an operator starts it again. No funds move and no key leaks. Direct mode is not affected, because its filter has only maker fills and removals (crates/venues/src/perpl/events.rs:184-191).
 
 **Evidence.**
 
-- `crates/venues/src/perpl/events.rs:239`: `` `desc_id: u64_at(2)?,` (also :237 `perp_id: u64_at(0)?,`, :240 `order_id: u64_at(3)?,`, :243 `price: u128_at(5)?,`, :244 `lot: u128_at(6)?,`). crates/venues/src/perpl/abi.rs:197 `word_to_u64(word).ok_or_else(|| error("Perpl ABI integer exceeds u64"))`. crates/venues/src/perpl/venue/reconcile.rs:153 `if let Some(event) = decode(log, cx.exchange)? {`. crates/venues/src/perpl/venue.rs:252 `self.health = Some(e);`. crates/venues/src/perpl/rpc.rs:427 `LogTopics(vec![all_topics()])`. crates/market_data/src/perpl/mod.rs:315 `/// verbatim: the exchange emits the request log before validating it, and` and :322 `Ok(word_to_biguint(word)?.to_u64().unwrap_or(u64::MAX))` (the recorder saturates the same fields, because one transaction stopped it). The test at crates/venues/src/perpl/tests/forwarded.rs:140 shows that a request log of another account goes through decode. ``
+- `crates/venues/src/perpl/events.rs:239`: `desc_id: u64_at(2)?,` The decoder reads the caller-chosen request fields strictly. Lines 237, 238, 240, 243, and 244 do the same for `perp_id`, `account_id`, `order_id`, `price`, and `lot`.
+- `crates/venues/src/perpl/abi.rs:197`: `word_to_u64(word).ok_or_else(|| error("Perpl ABI integer exceeds u64"))` A value above `u64` is an error, not a saturated value.
+- `crates/venues/src/perpl/venue/reconcile.rs:153`: `if let Some(event) = decode(log, cx.exchange)? {` The decode error of a log from any account leaves `apply` with `?`.
+- `crates/venues/src/perpl/venue/reconcile.rs:200`: `if account_id != cx.account_id {` The account check occurs only after all logs of the receipt are decoded.
+- `crates/venues/src/perpl/venue.rs:252`: `self.health = Some(e);` The error latches the venue as not healthy. `check_health` returns it and the worker stops the venue.
+- `crates/market_data/src/perpl/mod.rs:315`: `/// verbatim: the exchange emits the request log before validating it, and` The recorder documents the premise. `caller_word_to_u64` at line 321 saturates the same fields, because a decode failure lets a caller stop recording with one transaction.
 
-**Existing mitigations.** None found in order entry. The recorder has the correction for the same data (crates/market_data/src/perpl/mod.rs:321). The sweep after the fatal error cancels the resting orders, because the API stays available.
+**Existing mitigations.** Order entry has no mitigation for this input. The recorder has the correction for the same data (crates/market_data/src/perpl/mod.rs:321-322). The sweep after the fatal cancels the resting orders (crates/venues/src/evm/live.rs:177-179). Forwarded mode is not the default, and the documentation says that the forwarded adapter has not yet traded live (docs/venues/order-entry/perpl.md:324-325).
 
-**Recommendation.** Make the decode of a request log tolerant. Read the account ID first and skip the log when it is not this account. Saturate or skip the other caller fields, as caller_word_to_u64 does in the recorder. Do not make a decode failure of a log from another account a fatal error. Add a test with a request log from another account that has orderDescId 2^64.
+**Recommendation.** In `decode` (crates/venues/src/perpl/events.rs:236-245), read the fields of `Kind::Request` and `Kind::RequestV2` with a saturating read, as `caller_word_to_u64` does in crates/market_data/src/perpl/mod.rs:321. Read `account_id` in the same tolerant manner, so that a request of another account still decodes and still ends the current scope in `apply` (crates/venues/src/perpl/venue/reconcile.rs:199). For a request of this account, let the comparison with the pending request refuse a saturated value. Do not make a decode failure of a log from another account a fatal. Add a test in crates/venues/src/perpl/tests/forwarded.rs with a request log from another account that has an `orderDescId` of 2^64.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness.
+**Verification.** Two verifiers examined the full path and both confirmed it at medium with no correction to the claim. They noted that forwarded mode is not the default, that the repository shows an oversized value on the chain only for `orderDescId`, and that the test line with a request log of another account is crates/venues/src/perpl/tests/forwarded.rs:139.
 
 <a id="chn-09"></a>
-### CHN-09 · Medium · RPC and venue REST responses have no size limit, and gzip responses expand automatically
-
-- Severity: Medium. Status: Verified. Category: denial-of-service.
-- Components: JSON-RPC client and balance reader (crates/venues/src/evm/rpc.rs, crates/venues/src/wallet_balances.rs)
-- Locations: `crates/venues/src/evm/rpc.rs:85`, `Cargo.toml:68`, `crates/venues/src/wallet_balances.rs:98`, `crates/venues/src/wallet_balances.rs:117`, `crates/venues/src/wallet_balances.rs:139`, `docs/operations/users-and-permissions.md:89`
-
-**Attacker.** A malicious or compromised RPC endpoint. An attacker on the network path when RPC_URL uses http. For the balance reads, a malicious venue REST API.
-
-**Preconditions.** The strategy process calls the endpoint in normal operation. No other condition is necessary.
-
-**Attack path.**
-
-1. Each JSON-RPC call reads the full body with response.text() (rpc.rs:85). No code checks the length.
-2. The workspace enables the reqwest gzip feature (Cargo.toml:68). The client then expands a gzip body automatically.
-3. The attacker answers one request with a small gzip body that expands to many gigabytes. Good targets are the gas price refresh each second and each poll read.
-4. The timeouts limit the time of the transfer, not the size. The process memory grows until the kernel stops the process or other processes on the host.
-5. BalanceReader::read has the same pattern with Response::json (wallet_balances.rs:98, 117, 139).
-
-**Impact.** The strategy process stops with no graceful shutdown. No cancel goes to any venue of that strategy. The documented strategy unit has no memory limit, so recorders and other strategies on the same host can also fail.
-
-**Evidence.**
-
-- `crates/venues/src/evm/rpc.rs:85`: `` `let body = response.text().map_err(|e| {` Cargo.toml:68 `reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }` crates/venues/src/wallet_balances.rs:98 `.and_then(reqwest::blocking::Response::json)` docs/operations/users-and-permissions.md:72-95: the strategy unit has `Restart=no` (line 89) and no MemoryMax line. ``
-
-**Existing mitigations.** Timeouts exist: 20 s for transport reads (transport.rs:36), 10 s for sends (sync_send.rs:34), and 5 s for balance reads (wallet_balances.rs:81). TLS protects the path when the URL uses https.
-
-**Recommendation.** Read each body with a byte limit of some megabytes and stop when the body is larger. Disable automatic gzip, or limit the expanded size. Add MemoryMax to the strategy unit.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: 1. Impact: 'No cancel goes to any venue of that strategy' adds little for the on-chain venue, because the malicious RPC already controls those cancels. State the added impact as: no graceful shutdown, thus no cancel to the other venues of a multi-venue strategy, and startup of the next run does the cleanup only after an operator restart. 2. Impact: the failure of recorders and other strategies on the host is possible but not certain. The kernel normally stops the process with the largest memory use, which is the strategy process. Use 'can fail' with this qualification. 3. Preconditions: the gas price refresh is a target only when a fee cap is not set (the default). The path attacker case needs an http `RPC_URL`, which is a non-default operator choice. For the venue REST case, the attacker is the venue API host, which already has stronger attacks. 4. Existing mitigations: add that the KURU2 client sets no timeout of its own (crates/venues/src/kuru/mod.rs:1373) and relies on the library default. 5. Recommendation: add that the repository already has the pattern for a unit memory limit (src/algo_trading/deployment/services.py:458); apply it to the strategy unit template in docs/operations/users-and-permissions.md. The severity is at the low end of medium; low is defensible if the reviewer counts only the added impact over the RPC precondition. Correction from a verifier: Small points only. 1. The KURU2 client has no explicit timeout: `JsonRpc::new(config.rpc_url, None)` (crates/venues/src/kuru/mod.rs:1373). Only the default timeout of the HTTP library applies there. 2. The gas price refresh target exists only when a fee cap is not set (`if caps.is_fixed() { None }`, crates/venues/src/evm/fees.rs:104-108). The poll reads are always available as a target. 3. Add rpc.rs:93 and rpc.rs:98 to the locations: the error text keeps a second copy of the body. Add to the recommendation: cut the body to a short length in error text. 4. State the new impact more exactly. A malicious RPC can already keep the orders of its venue on the book. The new impact is a stop by SIGKILL of the full strategy process, no cancels on the other venues of a multi-venue strategy, no restart (`Restart=no`), and memory pressure on the other processes of the host. The stop of other processes is possible, not sure.
-
-<a id="chn-10"></a>
-### CHN-10 · Medium · The limit on consecutive poll failures cannot trip when polling reads run on the reader thread
+### CHN-09 · Medium · The limit on consecutive poll failures cannot trip when polling reads run on the reader thread
 
 - Severity: Medium. Status: Verified. Category: risk-control-bypass.
-- Components: Shared on-chain worker and transport (`evm::live`, `evm::transport`), as Crystal order entry uses them; Perpl uses the same code
-- Locations: `crates/venues/src/evm/live.rs:258`, `crates/venues/src/evm/live.rs:268`, `crates/venues/src/evm/live.rs:109`, `crates/venues/src/evm/transport.rs:813`, `crates/venues/src/evm/transport.rs:817`, `crates/venues/src/evm/transport/reader.rs:108`, `crates/venues/src/crystal/venue.rs:200`, `docs/venues/order-entry/crystal.md:121`
+- Components: Shared on-chain order-entry worker (crates/venues/src/evm/live.rs); RpcTransport polling and its Reader (crates/venues/src/evm/transport.rs, crates/venues/src/evm/transport/reader.rs); Crystal and Perpl order entry, which use this worker
+- Locations: `crates/venues/src/evm/live.rs:258`, `crates/venues/src/evm/live.rs:268`, `crates/venues/src/evm/transport.rs:817`, `crates/venues/src/evm/transport.rs:813`, `crates/venues/src/evm/transport/reader.rs:108`, `crates/venues/src/evm/live.rs:109`, `crates/venues/src/crystal/venue.rs:200`, `docs/venues/order-entry/crystal.md:121`
 
-**Attacker.** No attacker is necessary: a chain fault or an RPC fault starts the condition. An RPC endpoint, or an attacker on the network path who drops read requests, can start it at will. A market participant then trades against orders that stay at old prices.
+The on-chain order-entry worker stops the venue after 20 consecutive failed polls. The worker always starts the reader thread, and each poll that waits for an RPC answer returns success, which sets the failure count to 0. Each failed poll has a minimum of one waiting run before it, so the count goes 0, 1, 0, 1 and the stop never runs. A persistent poll error thus leaves a Crystal or Perpl strategy online with no fills and no acknowledgements from the venue, and its resting orders stay on the book.
 
-**Preconditions.** A Crystal strategy trades. A poll error occurs that does not go away. Examples: `chain reorganization; reconciliation required` after an abandoned proposal that held logs of the account, `pending transaction timed out` after a transaction that gets no receipt in 30 s, `late ... receipt behind event cursor`, or an endpoint that does not answer reads.
+**Attacker.** No attacker is necessary. A chain reorganization, a transaction with no receipt, or an RPC read fault starts the condition. A market participant who trades against the resting orders at old prices gets the benefit. A malicious RPC endpoint gets little more from this defect, because it can already hide logs with false answers.
+
+**Preconditions.** A Crystal or Perpl strategy trades in live mode. A poll error occurs that does not go away and that does not set a transport fault. Examples are the error for a chain reorganization, the error for a pending transaction that has no receipt after the pending time limit, and the error for a late receipt behind the event cursor.
 
 **Attack path.**
 
-1. `spawn_live_venue` always starts the reader thread: `venue.read_off_thread()?` (crates/venues/src/evm/live.rs:109).
-2. With a reader, the first run of each poll has no answer for its first read. `Reader::read` sets `waiting` and returns `None` (crates/venues/src/evm/transport/reader.rs:108). `RpcTransport::poll` then returns `Ok(Vec::new())` (crates/venues/src/evm/transport.rs:813, crates/venues/src/evm/transport.rs:817).
-3. `CrystalExecutionVenue::try_poll` passes this result (crates/venues/src/crystal/venue.rs:200). `Worker::poll` counts it as a good poll and sets `self.poll_failures = 0` (crates/venues/src/evm/live.rs:258).
-4. The answer arrives, and the next run returns the error. `Worker::poll` sets `poll_failures` to 1 (crates/venues/src/evm/live.rs:262). `reader.finish()` removes the answers (crates/venues/src/evm/transport.rs:819, crates/venues/src/evm/transport/reader.rs:140).
-5. The next poll starts at step 2 again. The count goes 0, 1, 0, 1 and never gets to `max_consecutive_poll_failures` (20). The stop at crates/venues/src/evm/live.rs:268 never runs.
-6. The transport keeps its cursor and returns no receipt and no fill. `check_health` stays `Ok`, because the transport has no fault and the venue has no reconcile error. The strategy continues to send orders.
+1. `spawn_live_venue` always starts the reader thread with `venue.read_off_thread()?` (crates/venues/src/evm/live.rs:109). Crystal and Perpl both start through this function (crates/venues/src/crystal/live.rs:25, crates/venues/src/perpl/live.rs:25).
+2. The first read of each new poll has no answer. `Reader::read` sets `waiting` and returns `None` (crates/venues/src/evm/transport/reader.rs:108).
+3. `RpcTransport::poll` sees `take_waiting()` and returns `Ok(Vec::new())` (crates/venues/src/evm/transport.rs:813, crates/venues/src/evm/transport.rs:817).
+4. The venue passes this result (crates/venues/src/crystal/venue.rs:200). `Worker::poll` counts it as a good poll and sets `poll_failures` to 0 (crates/venues/src/evm/live.rs:258).
+5. The answer arrives. The next run returns the real error, and `Worker::poll` sets `poll_failures` to 1 (crates/venues/src/evm/live.rs:262).
+6. `Reader::finish` clears the answers (crates/venues/src/evm/transport/reader.rs:140). The next poll starts with a waiting run again.
+7. The count never gets above 1. The comparison with `max_consecutive_poll_failures` (crates/venues/src/evm/live.rs:268) is never true for a limit of 2 or more. The default is 20 (crates/venues/src/evm/live.rs:50).
+8. The persistent errors only return `Err` (crates/venues/src/evm/transport.rs:548, crates/venues/src/evm/transport.rs:564, crates/venues/src/evm/transport.rs:585). They set no transport fault, so `check_health` stays `Ok` (crates/venues/src/crystal/venue.rs:442).
 
-**Impact.** The fail-stop does not operate. After a persistent poll error, the venue gives no acceptance and no fill, but the strategy stays in its strategy mode and the process stays online. Fills on resting orders do not get to the position or to the PnL limits. Each tracked order accepts one more request; then its pending action never ends. Orders stay on the book at old prices. No fatal error occurs, thus the worker does not cancel the resting orders. Only the log line `crystal poll failed (1 in a row)` shows the condition. The docs give about one abandoned proposal each 2.4 days on mainnet (docs/reference/market-data-spec/onchain-engine.md:181), and order entry reports blocks with no confirmations (docs/venues/order-entry/crystal.md:86).
+**Impact.** The fail-stop does not operate. The venue reports no fatal error and the worker does not cancel the resting orders. While the error persists, polling returns no events, so the strategy gets no acceptance and no fill from that venue. Fills on resting orders do not get to the position or to the limits that use it, and orders stay on the book at old prices. The only sign is a repeated log line that says the poll failed 1 time in a row. The impact is bounded by the resting orders and their unseen fills until an operator stops the strategy.
 
 **Evidence.**
 
-- `crates/venues/src/evm/live.rs:257-259`: `` `Ok(events) => { self.poll_failures = 0; self.output.emit_all(events); }` crates/venues/src/evm/live.rs:268: `if self.poll_failures >= self.settings.max_consecutive_poll_failures {` crates/venues/src/evm/transport.rs:813-817: `if reader.take_waiting() { ... self.behind = true; return Ok(Vec::new()); }` crates/venues/src/evm/transport/tests.rs:665-666: `assert!(polled.is_err()); assert_eq!(waits, 1);` and crates/venues/src/evm/transport/tests.rs:578: `assert!(polled.unwrap().is_empty());` (each failed poll has one waiting run before it, and the waiting run returns `Ok`) crates/venues/src/evm/live.rs:40-43: `/// Consecutive failed polls tolerated before the venue reports fatal. ... the bound keeps a dead RPC from going unnoticed.` docs/venues/order-entry/crystal.md:121-122: '**A failed poll is retried**; 20 consecutive failures stop the order-entry worker with an execution error.' ``
+- `crates/venues/src/evm/live.rs:258`: `self.poll_failures = 0;` Each `Ok` result of a poll resets the count. A waiting run also returns `Ok`.
+- `crates/venues/src/evm/live.rs:268`: `if self.poll_failures >= self.settings.max_consecutive_poll_failures {` The stop needs the count to get to the limit. The count never gets above 1.
+- `crates/venues/src/evm/transport.rs:817`: `return Ok(Vec::new());` A poll run that waits for an RPC answer returns success with no receipts.
+- `crates/venues/src/evm/transport/reader.rs:108`: `self.waiting = true;` A read with no answer marks the run as waiting. This occurs for the first read of each new poll.
+- `crates/venues/src/evm/live.rs:109`: `venue.read_off_thread()?;` The live worker always starts the reader thread, so the waiting run is always there in production.
+- `docs/venues/order-entry/crystal.md:121`: `- **A failed poll is retried**; 20 consecutive failures stop the order-entry` The documentation promises the stop that the code cannot do.
 
-**Existing mitigations.** A transport fault (a refused send, or a nonce that a different sender used) still stops the venue through `check_health` (crates/venues/src/evm/live.rs:277). A reconcile error still stops it (crates/venues/src/crystal/venue.rs:219). The count operates only for a transport with no reader. The tests use such a mock (crates/venues/src/crystal/live/tests.rs:165), thus they do not show the defect.
+**Existing mitigations.** A transport fault still stops the venue through `check_health` (crates/venues/src/evm/live.rs:277). A refused send sets such a fault, so an endpoint that fails all requests is usually caught when it also receives the sends. A reconcile error also stops the venue (crates/venues/src/crystal/venue.rs:219). A stopped reader thread fails the poll with no waiting run (crates/venues/src/evm/transport/reader.rs:120). The test of the limit uses a mock transport with no reader (crates/venues/src/crystal/live/tests.rs:165), so it does not show the defect.
 
-**Recommendation.** Do not count a waiting poll as a good poll. Let the transport report `waiting` apart from `completed`, and reset `poll_failures` only when a poll completes. Add a time limit: stop the venue when no poll completes for a set number of seconds. Add a test with the real `RpcTransport`, `read_off_thread`, and a read that always fails.
+**Recommendation.** In `RpcTransport::poll` (crates/venues/src/evm/transport.rs:808), report the waiting state apart from a completed poll, for example with a separate result variant. In `Worker::poll` (crates/venues/src/evm/live.rs:254), set `poll_failures` to 0 only when a poll completes. Add a time limit to `LiveSettings`: call `self.stop` when no poll completes in a set number of seconds. Add a worker test that uses the real `RpcTransport` with `read_off_thread` and an endpoint whose read always fails.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: Two small notes. They do not change the verdict. 1. The example of an endpoint that does not answer reads is weaker when sends use the same endpoint: a refused send sets a transport fault and stops the venue through `check_health` (transport.rs:494-503, live.rs:277). The examples of the reorganization error and of the pending transaction time limit are sufficient. 2. A malicious RPC endpoint can already hide fills with false answers, so the control gives little against that attacker. The primary case is a fault with no attacker.
+**Verification.** Two verifiers examined one member, traced each step in the code, and confirmed it at medium with high confidence. The second member has no verdict, but it describes the same defect and the code supports it. The verifiers corrected two points: an endpoint that does not answer reads is a weak example when sends use the same endpoint, and a malicious RPC endpoint gets little from this defect, so the primary case is a fault with no attacker.
+
+<a id="chn-10"></a>
+### CHN-10 · Medium · The strategy process drops a KURU2 maker fill that is lost, late, or matches no order, and does not reconcile the position with the account
+
+- Severity: Medium. Status: Verified. Category: trust-in-external-data.
+- Components: KURU2 passive fill derivation (crates/runtime/src/lib.rs); KuruLiveSafetyVenue::hold_fills (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs); MultiLiveVenue::on_market_data_packet (crates/runtime/src/bin/algo_mm_bot/multi_venue.rs); Order manager retention (crates/execution/src/manager.rs); On-chain recorder live publish (crates/market_data/src/onchain/engine.rs)
+- Locations: `crates/runtime/src/lib.rs:160`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:177`, `crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:405`, `crates/runtime/src/lib.rs:218`, `crates/execution/src/manager.rs:21`, `crates/runtime/src/bin/algo_mm_bot.rs:1752`, `crates/market_data/src/onchain/engine.rs:657`, `docs/architecture/prod-strategy-architecture.md:310`
+
+KURU2 maker fills come only from trade updates on the live stream, which Core NATS delivers on a best-effort basis with no redelivery. A fill in a lost envelope, a fill in a block that a restarted recorder does not publish, and a fill that matches no order in the order manager do not reach the position. An unmatched fill of the account is dropped with one stderr line, and the strategy continues. No code compares the position with the account after startup, so the position, the position limits, and the PnL use a wrong number until the next start.
+
+**Attacker.** The primary cause is a fault with no attacker: a Core NATS drop, a recorder restart, or a recorder stall. A market participant who trades against an order of the account gets the benefit of the wrong position. A local user or a compromised service account that can flood the NATS server on the host can cause the loss, but that party can also publish forged trade updates, which is a stronger attack.
+
+**Preconditions.** The Strategy trades KURU2. A trade partly fills a resting order of the strategy. The envelope with that trade is lost, or the recorder restarts during the block of the trade, or the trade arrives after the order manager removes the order, or the order manager has no open or `Canceled` order with that venue order ID.
+
+**Attack path.**
+
+1. A KURU2 order of the strategy rests. A market participant partly fills it on the chain.
+2. Lost envelope: Core NATS drops the envelope with the trade. `FeedSequences::observe` reports the gap, the strategy process cancels its open orders, and the feed is held for 10 s (crates/runtime/src/bin/algo_mm_bot.rs:1533, crates/runtime/src/bin/algo_mm_bot.rs:1752). The cancel receipt gives `CancelAccepted` with no remaining quantity (crates/venues/src/kuru/v2/receipt.rs:166). The order is `Canceled` with no fill, and no source sends the trade again.
+3. Recorder restart: the on-chain recorder does not publish catch-up blocks on the live stream (crates/market_data/src/onchain/engine.rs:657). A publisher session change with no missing sequence does not hold the feed (crates/runtime/src/bin/algo_mm_bot.rs:1727). A partial fill in a block of the restart interval never arrives, and no gap is reported.
+4. Late trade: the recorder stalls and continues in the same run. After the feed silence limit the strategy process cancels all orders, and the order manager removes each canceled order after 120 s (crates/execution/src/manager.rs:21). The recorder then publishes the old trade, and `kuru2_fill_order` finds no order (crates/runtime/src/lib.rs:160).
+5. `kuru2_unmatched_own_fills` returns the fill and `hold_fills` holds it (crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:405). `hold_fills` drops it when a later packet has a fill of the account and the fill is older than 30 s. The only record is one `eprintln!` line (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:181).
+6. The strategy continues to quote with a position that does not include the fill.
+
+**Impact.** The position, the position limits, the skew, the PnL, and the drawdown use a wrong number until the next start. The account has an exposure that the strategy does not know. Each event is limited to the remaining quantity of one order, but events can add. The lost-envelope path writes an error line for the gap in the strategy log; the wrong position itself has no error. Startup reads the base balance of the account, so a restart corrects the drift.
+
+**Evidence.**
+
+- `docs/architecture/prod-strategy-architecture.md:310`: `- There is no separate fill polling. The live stream follows finalized blocks,` The live stream is the only source of KURU2 maker fills.
+- `crates/runtime/src/lib.rs:162`: `.or_else(|| named().find(|order| order.status == OrderStatus::Canceled))` A fill matches only an open or `Canceled` order that the order manager still holds. An `Expired` order does not match, although the order manager accepts a fill for it (crates/execution/src/transitions.rs:143).
+- `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:182`: `"KURU2 dropping fill {} of our order {}: no acceptance named it within {}s",` An unmatched fill of the account is dropped with a stderr line. No strategy log entry and no stop follow.
+- `crates/execution/src/manager.rs:21`: `pub const PRUNED_ORDER_RETENTION_NS: Timestamp = 120 * 1_000_000_000;` A canceled order leaves the order manager after 120 s; a later fill for it matches no order.
+- `crates/runtime/src/bin/algo_mm_bot.rs:1636`: `/// envelope, so a jump means Core NATS dropped something: best effort, with no` The comment continues with 'redelivery' on line 1637: a lost envelope is not sent again.
+- `crates/market_data/src/onchain/engine.rs:657`: `if self.live && !output.live.is_empty() {` Only a block that goes out live is published; a catch-up block after a restart is not.
+
+**Existing mitigations.** For a full fill, a cancel that the venue rejects as already filled puts the order in `PendingFill`, and after 60 s without the fill the strategy process starts a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:490). This does not cover a partial fill. A fill for a canceled order counts while the order manager holds the order (crates/execution/src/transitions.rs:222). A held fill is applied when a later acceptance names its order (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:196). Startup reads the position from the account (crates/runtime/src/venue_position.rs:35). The documented NATS server listens on the loopback address only (docs/operations/nats-server.md:3). The wallet telemetry shows the account balances to the operator, but the strategy does not compare them.
+
+**Recommendation.** Change `hold_fills` (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:177) to return each fill that passes `KURU2_HELD_FILL_NS`, and make that a fatal error with a strategy log entry, as AGENTS.md:225 requires for a fill that no order explains. Run the age check on each loop pass, not only when a later packet has a fill of the account. Let `kuru2_fill_order` (crates/runtime/src/lib.rs:160) also match an `Expired` order. Compare the KURU2 position with the account base balance at regular intervals, after each feed gap, and after each publisher session change, with the same read that startup uses, and stop on a difference. After a gap or a session change, read the trades of the account for the lost blocks from the chain.
+
+**Verification.** Two verifiers examined the lost and late fill paths and confirmed them at medium. They corrected the attacker to a fault with no attacker as the primary case, added the recorder restart path, and added that `hold_fills` runs only when a later packet has a fill of the account and that the gap itself is logged. The two other members have no verdict; the writer of this entry confirmed their statements about the dropped unmatched fill and the `Expired` status in the code, and removed the claim that no later step corrects the drift.
 
 <a id="chn-11"></a>
 ### CHN-11 · Medium · Crystal fill accounting compares f64 quantities with no tolerance, so a fill that is valid in raw units can stop the venue
@@ -406,97 +493,121 @@ The Crystal adapter checks each fill with exact integers and then checks it agai
 **Verification.** Two verifiers examined the weakness, and each confirmed the code path, both arithmetic examples, and the medium severity. They corrected the entry as follows: the taker path depends on a venue contract rule that the repository does not show, the exposure is on the sell side with an 18-decimal base token only, a repeat needs an operator restart, and the IOC defect is the proven case. The writer of this entry reproduced both examples and the IOC rate with a standard-library model. The verifiers did not trace the strategy code after the worker stops, and the repository does not show how many Trade logs the venue emits for one IOC.
 
 <a id="chn-12"></a>
-### CHN-12 · Medium · The adapter reads a failed copy of an intent (NonceTooLow) as a final reject, and it resends an intent on the word of the Relay
+### CHN-12 · Medium · RPC, Kuru Relay, and venue REST clients read response bodies with no size limit, and gzip bodies expand automatically
 
-- Severity: Medium. Status: Verified. Category: trust-in-external-data.
-- Components: KURU2 Relay order entry: crates/venues/src/kuru/v2/receipt.rs, relay_send.rs, relay.rs, and crates/venues/src/kuru/revert.rs
-- Locations: `crates/venues/src/kuru/v2/receipt.rs:327`, `crates/venues/src/kuru/revert.rs:165`, `crates/venues/src/kuru/v2/relay.rs:307`, `crates/venues/src/kuru/v2/relay_send.rs:204`, `docs/architecture/kuru-relay.md:253`
+- Severity: Medium. Status: Verified. Category: denial-of-service.
+- Components: JSON-RPC client (crates/venues/src/evm/rpc.rs); Balance reader (crates/venues/src/wallet_balances.rs); Kuru Relay client (crates/venues/src/kuru/v2/relay.rs); Venue REST clients (crates/venues/src/live_session.rs, crates/venues/src/lighter/live/rest.rs); Recorder RPC client (crates/market_data/src/evm_rpc.rs); Strategy unit template (docs/operations/users-and-permissions.md)
+- Locations: `crates/venues/src/evm/rpc.rs:85`, `Cargo.toml:68`, `crates/venues/src/evm/rpc.rs:98`, `crates/venues/src/evm/rpc.rs:93`, `crates/venues/src/wallet_balances.rs:98`, `crates/venues/src/kuru/v2/relay.rs:292`, `crates/market_data/src/evm_rpc.rs:201`, `docs/operations/users-and-permissions.md:89`
 
-**Attacker.** A malicious or compromised Kuru Relay. A Relay that broadcasts one intent two times through two sponsor accounts has the same effect. A party that copies the signed intent from a pending transaction has the same effect if the trading wallet accepts a call from all senders (not confirmed).
+Each JSON-RPC call reads the full response body into memory, and no code checks the length. The workspace enables the gzip feature of the HTTP library and no client disables it, so a small compressed reply expands automatically. The timeouts limit time, not size. A malicious endpoint can thus make the strategy process use memory until the kernel stops it, with no graceful shutdown, and the documented strategy unit has no memory limit.
 
-**Preconditions.** The venue uses order_entry relay. Two transactions carry the same intent. The copy that the Relay reports lands second.
+**Attacker.** A malicious or compromised RPC endpoint, Kuru Relay, or venue REST API that the process calls in normal use. An attacker on the network path qualifies only when an operator sets an http URL, which is not the default.
+
+**Preconditions.** The strategy process or a recorder sends requests to the endpoint in normal operation. The poll reads are always a target. The gas price refresh each second is a target only when a fee cap is not fixed. The writer of this entry did not measure how many bytes a client can expand inside the timeouts.
 
 **Attack path.**
 
-1. The worker posts the signed intent I (crates/venues/src/kuru/v2/relay_send.rs:191).
-2. The attacker broadcasts I in transaction T1. Then it broadcasts I again in T2. As an alternative, it answers a refusal with `retryable` true, and the worker sends the same signed intent again (crates/venues/src/kuru/v2/relay.rs:307; crates/venues/src/kuru/v2/relay_send.rs:204-214). That send gives T2.
-3. T1 runs first. Its orders rest and its cancels run. T2 fails with `NonceTooLow()`.
-4. The attacker answers `BROADCAST` with the hash of T2.
-5. `events_from_receipt` rejects each leg of the call (crates/venues/src/kuru/v2/receipt.rs:321-340). Only `StaleAuthorizationEpoch` makes a fatal (crates/venues/src/kuru/revert.rs:156-176).
-6. The strategy continues. The slot map shows the slots as free. The orders from T1 rest with no venue order ID in the strategy.
+1. The process sends a request, for example a poll read or the gas price refresh (crates/venues/src/evm/fees.rs:152).
+2. The attacker answers with a small gzip body that expands to many gigabytes.
+3. The gzip feature is on (Cargo.toml:68) and the client builder sets only a timeout (crates/venues/src/evm/rpc.rs:123), so the client expands the body automatically.
+4. `response.text()` holds the full expanded body in memory (crates/venues/src/evm/rpc.rs:85). The error paths copy the body one more time into the error text (crates/venues/src/evm/rpc.rs:93, crates/venues/src/evm/rpc.rs:98).
+5. The timeout limits the time of the transfer and not its size. The process memory grows until the kernel stops the process.
+6. The same pattern is in the balance reader (crates/venues/src/wallet_balances.rs:98, crates/venues/src/wallet_balances.rs:117, crates/venues/src/wallet_balances.rs:139), the Kuru Relay client (crates/venues/src/kuru/v2/relay.rs:292), the venue REST clients (crates/venues/src/live_session.rs:194, crates/venues/src/lighter/live/rest.rs:59), and the recorder RPC client (crates/market_data/src/evm_rpc.rs:201).
 
-**Impact.** Orders rest that the strategy does not know. Their maker fills are dropped after 30 s (finding 4), so the position drifts with no fatal. A cancel leg reads as rolled back although the cancel ran. The next cancel of that order then reads `order already filled`, and the strategy stops after 60 s.
+**Impact.** The kernel stops the strategy process with no graceful shutdown. A multi-venue strategy then sends no cancel to its other venues, and its orders stay on the book until an operator restarts it, because the unit has `Restart=no`. Other processes on the host see memory pressure and can fail, but the kernel normally stops the process with the largest memory use. The added impact for the on-chain venue of the malicious RPC endpoint is small, because that endpoint can already drop the cancels for its chain. No key or fund transfer is possible through this path.
 
 **Evidence.**
 
-- `crates/venues/src/kuru/v2/receipt.rs:327`: `` `.map(|leg| rolled_back(leg, RejectReason::Reverted(reason.clone())))` crates/venues/src/kuru/revert.rs:165 `reason.message().ends_with("StaleAuthorizationEpoch()")` (the only intent failure that makes a fatal) crates/venues/src/kuru/v2/relay.rs:307 `retryable: value["retryable"].as_bool().unwrap_or(false),` crates/venues/src/kuru/v2/relay_send.rs:204 `if !error.retryable || retries >= MAX_RETRIES || expired {` docs/architecture/kuru-relay.md:253-254 "Whichever lands second fails with `NonceTooLow`, and if that is the one being polled, an order that rests reads as rejected." ``
+- `crates/venues/src/evm/rpc.rs:85`: `let body = response.text().map_err(|e| {` The client reads the full body with no length check.
+- `Cargo.toml:68`: `reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }` The gzip feature is on for the workspace. No client in crates/ disables it.
+- `crates/venues/src/evm/rpc.rs:98`: `.map_err(|e| error(format!("rpc {method} decode failed: {e}: {body}"), true))?;` The error text holds a second copy of the full body.
+- `crates/venues/src/wallet_balances.rs:98`: `.and_then(reqwest::blocking::Response::json)` The balance reader in the strategy process reads a venue REST reply with no size limit.
+- `docs/operations/users-and-permissions.md:89`: `Restart=no` The documented strategy unit (lines 72 to 95) does not restart and has no MemoryMax line.
+- `src/algo_trading/deployment/services.py:458`: `f"MemoryMax={VIEWER_MEMORY_MAX}",` The repository already has the pattern for a unit memory limit, but only for the Live Viewer unit.
 
-**Existing mitigations.** The worker does not resend after a timeout or a dropped connection (crates/venues/src/kuru/v2/relay.rs:69-99). Each trading key keeps one intent in flight (crates/venues/src/kuru/v2/relay_send.rs:390-392). The submit reject policy stops the strategy after 6 unexpected rejects in 10 s or 25 in a row (crates/strategy/src/submit_reject_policy.rs:48-54, 74-76). A later placement in the same slot replaces the unknown order. The shutdown sweep cancels each occupied slot.
+**Existing mitigations.** Timeouts limit the time of each transfer: 20 s for transport reads (crates/venues/src/evm/transport.rs:36), 10 s for sends (crates/venues/src/evm/sync_send.rs:34), 5 s for balance reads (crates/venues/src/wallet_balances.rs:81), and 5 s for the Kuru Relay (crates/venues/src/kuru/v2/relay.rs:22). The KURU2 RPC client passes no timeout (crates/venues/src/kuru/mod.rs:1373), so only the default of the HTTP library applies there. TLS protects the path when the URL uses https. The Live Viewer unit has a memory limit, but the strategy unit does not.
 
-**Recommendation.** When an intent fails with `NonceTooLow`, do not reject its legs immediately. With one intent in flight for each key, this error shows that the wallet ran this nonce or a higher nonce. Settle the call as `lost_intent.rs` does: find the wallet log with the nonce and the `clientOrderId` at a finalized block, and answer from that receipt. Make a fatal if the read cannot tell. After a resend that follows a `retryable` refusal, confirm from the chain that only one copy ran.
+**Recommendation.** In `post_json_rpc` (crates/venues/src/evm/rpc.rs:85), read the body through a reader with a byte limit of some megabytes and return an error when the body is larger. Apply the same limit in `BalanceReader::read`, `RelayClient::post`, the venue REST clients, and crates/market_data/src/evm_rpc.rs. Disable automatic gzip on each client builder, or count the expanded bytes against the limit. Cut the body to a short length in the error text at crates/venues/src/evm/rpc.rs:93 and crates/venues/src/evm/rpc.rs:98. Add a `MemoryMax` line to the strategy unit template in docs/operations/users-and-permissions.md, as src/algo_trading/deployment/services.py:458 does for the Live Viewer.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: 1. Attacker. The third variant (a party that copies the signed intent from a pending transaction) cannot be decided from the repository. The trading wallet contract is not in the repository. Keep only the Relay variants as confirmed. 2. Root cause and recommendation. The receipt path does not bind the hash from the Relay to the signed intent. Only crates/venues/src/kuru/v2/lost_intent.rs:161-162 compares the wallet log with the nonce and the `clientOrderId`. `events_from_receipt` and `bundled_intents` do not (crates/venues/src/kuru/v2/receipt.rs:289-351, 456-467). Thus the NonceTooLow case is one instance. A Relay can give the hash of any transaction. Related observation, outside this finding and not traced to the end: `read_receipt` records the outcome, the rested order, and the taker fills of each operation index with no account filter (crates/venues/src/kuru/v2/receipt.rs:65-73, 102-112). Add to the recommendation: before the adapter reads a receipt, it must find the wallet log with the nonce and the `clientOrderId` of the signed intent in that receipt. If the log is absent, settle the call from the chain or make a fatal. 3. I did not confirm how the reject policy classifies a `Reverted` reject. The count of 6 in 10 s or 25 in a row applies only if the class is unexpected. Correction from a verifier: 1. Attack path: the `retryable` resend gives a malicious Relay no new capability, because the Relay holds the signed intent and can broadcast two copies without help. The resend matters for a faulty Relay that marks a refusal retryable after it scheduled a broadcast. Make the NonceTooLow handling the primary item of the title. 2. Impact, missing case: an IOC uses the `wallet.execute_batch` intent (crates/venues/src/kuru/v2/mod.rs:606-613). The adapter reads taker fills only from the receipt (crates/venues/src/kuru/v2/receipt.rs:12-13 and :341-346), and the held-fill path takes only maker fills (crates/runtime/src/lib.rs:227-228 `if trade.maker_account_id == account_id`). If the first copy of an IOC fills and the polled copy fails with `NonceTooLow()`, the strategy reads the IOC as rejected and loses the taker fill. The position drifts immediately, with no 30 s hold and no later event. An actor that sends the IOC again increases the drift until the reject policy stops the strategy. 3. Impact, limit: for a resting order, the next placement in the lowest free slot replaces the unknown order, so the exposure time is usually short (the same-intent cooldown is 5 s). 4. The third attacker (a party that copies the intent from a pending transaction) is not verifiable from the repository. The trading wallet contract is not in the repository. Record it as an open question, not as an attacker. 5. Recommendation: keep the proposal to settle a `NonceTooLow()` failure from the chain as `lost_intent.rs` does. Apply it to IOC intents also.
+**Verification.** Two verifiers examined one member and confirmed the unbounded read and the automatic gzip expansion at medium, at the low end of that level, with medium confidence because no one measured the expansion inside the timeouts. They corrected the impact: the new effect is a stop with no graceful shutdown and no cancels on the other venues of a multi-venue strategy, and the failure of other processes on the host is possible, not certain. The second member has no verdict; the writer of this entry confirmed its additional client locations in the code.
 
 <a id="chn-13"></a>
-### CHN-13 · Medium · The strategy process drops a KURU2 maker fill that is lost or matches no order, and does not reconcile the position
+### CHN-13 · Medium · The KURU2 Relay adapter reads a failed copy of an intent (NonceTooLow) as a final reject, because it does not bind the Relay transaction hash to the signed intent
 
 - Severity: Medium. Status: Verified. Category: trust-in-external-data.
-- Components: KURU2 fill derivation in the runtime library and MultiLiveVenue::on_market_data_packet
-- Locations: `crates/runtime/src/lib.rs:59`, `crates/runtime/src/lib.rs:160`, `crates/runtime/src/lib.rs:218`, `crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:405`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:19`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:181`, `crates/execution/src/manager.rs:21`, `crates/runtime/src/bin/algo_mm_bot.rs:1533`
+- Components: KURU2 Relay order entry (crates/venues/src/kuru/v2/receipt.rs, relay.rs, relay_send.rs); KURU2 revert classification (crates/venues/src/kuru/revert.rs); KURU2 held maker fills (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs)
+- Locations: `crates/venues/src/kuru/v2/receipt.rs:327`, `crates/venues/src/kuru/revert.rs:165`, `crates/venues/src/kuru/v2/relay.rs:270`, `crates/venues/src/kuru/v2/relay.rs:307`, `crates/venues/src/kuru/v2/relay_send.rs:204`, `crates/venues/src/kuru/v2/lost_intent.rs:161`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:179`, `docs/architecture/kuru-relay.md:253`
 
-**Attacker.** A party that can cause loss or delay on the live stream: a NATS publisher that floods the server, or a malicious RPC node that delays the recorder. A second key that trades the same KURU2 account. The fault also occurs without an attacker: a recorder outage, or a resync on the proposed channel.
+The receipt worker polls the transaction hash that the Relay returns, and `events_from_receipt` rejects each leg of the call when that transaction has an intent failure. When two transactions carry the same signed intent, the second fails with `NonceTooLow()`. If the Relay reports the second hash, the strategy reads orders that rest, cancels that ran, or an IOC that filled as rejected. Only `StaleAuthorizationEpoch()` makes a fatal, so the strategy continues with a wrong order state and a wrong position.
 
-**Preconditions.** The strategy trades KURU2. A trade partly fills an order of the strategy. The envelope with that trade is lost, or arrives after the order manager removes the order, or matches no order.
+**Attacker.** A malicious, compromised, or faulty Kuru Relay. A Relay that broadcasts one intent two times has this effect. A faulty Relay that marks a refusal `retryable` after it scheduled a broadcast has the same effect, because the worker then sends the same signed intent again.
 
-**Attack path.** Order X rests. A trade partly fills X on the chain. 2a. Core NATS drops the envelope. FeedSequences::observe finds the gap, cancels all orders, and holds the feed for 10 s (algo_mm_bot.rs:1533, 1752-1767). The cancel of the remainder is successful. X is Canceled with a filled quantity of 0. No source sends the trade again. 2b. The recorder stops for more than approximately 3.5 minutes. After 90 s of silence the strategy process cancels all orders. The order manager removes each canceled order after 120 s (crates/execution/src/manager.rs:21, 334-347). The recorder then publishes the old trade. kuru2_fill_order finds no order (lib.rs:154-162). kuru2_unmatched_own_fills returns the fill (lib.rs:223-237). hold_fills drops it after 30 s with one stderr line (kuru_live.rs:177-191). 3. The strategy continues with a wrong position.
-
-**Impact.** The position, the position limits, the skew, the PnL, and the drawdown use a wrong number until the next start. The account has an exposure that the strategy does not know. The strategy log and the status show no error.
-
-**Evidence.**
-
-- `docs/architecture/prod-strategy-architecture.md:310`: `` `- There is no separate fill polling.` ``
-- `crates/runtime/src/lib.rs:160-162`: `` `named().find(|order| order.is_open()).or_else(|| named().find(|order| order.status == OrderStatus::Canceled))` ``
-- `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:181-183`: `` `eprintln!( "KURU2 dropping fill {} of our order {}: no acceptance named it within {}s",` ``
-- `crates/execution/src/manager.rs:21`: `` `pub const PRUNED_ORDER_RETENTION_NS: Timestamp = 120 * 1_000_000_000;` ``
-- `crates/runtime/src/bin/algo_mm_bot.rs:1636-1638`: `` `/// envelope, so a jump means Core NATS dropped something: best effort, with no redelivery. The book is then missing an update and nothing resyncs it` ``
-
-**Existing mitigations.** For a full fill, the cancel reject as already filled puts the order in PendingFill. After 60 s without the fill, the strategy process starts a graceful shutdown (crates/runtime/src/bin/algo_mm_bot/live.rs:490, 574-598). A fill for a canceled order counts for 120 s (crates/execution/src/transitions.rs:222-248). Startup reads the position from the account. The wallet telemetry reads the account balances each 30 s but the strategy does not compare them.
-
-**Recommendation.** Compare the KURU2 position with the account balances at regular intervals and after each gap, and stop on a difference. Make a fill of the account that matches no order a fatal error with a strategy log entry, not a dropped line. After a gap, read the trades of the lost blocks from the chain.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. 3 reviewers reported it independently. Correction from a verifier: Correct the attacker description. The documented NATS server listens on 127.0.0.1:4222 (docs/operations/nats-server.md:3, :54, :63). Thus the flood path needs a local account or a compromised service account on the host. A party that can publish to NATS can also publish forged KURU2 trade updates directly, which is a stronger attack than a lost fill. The realistic causes are faults with no attacker: a Core NATS drop, a recorder outage, or a recorder restart (docs/architecture/feed-validity.md:340 says a restarted recorder `drops whatever arrived while it was down without skipping a sequence`). The second key on the same account already has trading authority, so it is not an attacker case. Add one detail to step 2b: `hold_fills` runs only when a later packet has a fill of the account (multi_venue.rs:398-406), so the drop message can come much later than 30 s. Add one partial detection control: the wallet telemetry shows the account balances to the operator, but the strategy does not compare them. The severity stays medium. Correction from a verifier: 1. Add a third path that needs no attacker. After a recorder restart, the on-chain engine does not publish the catch-up blocks on the live stream (crates/market_data/src/onchain/engine.rs:650-656 `if self.live && !output.live.is_empty()`; crates/market_data/src/onchain/engine_tests.rs:856 `"catch-up is not published"`). A session change with no missing sequence does not hold the feed (algo_mm_bot.rs:1727-1744). A partial fill in a block of the restart interval thus never arrives, with no gap report. 2. Path 2b as written (`The recorder then publishes the old trade`) applies to a recorder that stalls and continues in the same run, not to a recorder that restarts. 3. `hold_fills` runs only when a later packet has a fill of the account (multi_venue.rs:398-406). The drop line prints then, not at 30 s. Until then the fill stays held and is not applied. 4. The gap of path 2a is not silent: the strategy log gets an error line for the lost messages (algo_mm_bot.rs:1526). Only the wrong position is silent. 5. Attacker: a party that can publish on the NATS server can do more than cause loss. Treat the NATS flood as a secondary case. The primary case is a fault (Core NATS loss, recorder restart or stall). The second-key case is an operator configuration error: the dropped fill is not a fill of an order of the strategy.
-
-<a id="chn-14"></a>
-### CHN-14 · Medium · The transport accepts an empty eth_getLogs answer for a block behind the head, and a forwarded venue has no second check
-
-- Severity: Medium. Status: Verified. Category: trust-in-external-data.
-- Components: Shared on-chain transport, as Perpl forwarded and direct order entry use it
-- Locations: `crates/venues/src/evm/transport.rs:650`, `crates/venues/src/evm/transport.rs:642`, `crates/venues/src/evm/transport.rs:589`, `crates/venues/src/evm/transport/tests.rs:213`, `crates/venues/src/perpl/venue/forwarding.rs:370`, `crates/venues/src/perpl/venue/forwarding.rs:378`, `crates/venues/src/perpl/venue/reconcile.rs:367`
-
-**Attacker.** An RPC provider whose nodes do not agree. No malice is necessary. A malicious RPC node can cause the same result on purpose.
-
-**Preconditions.** RPC_URL points to a set of nodes behind a load balancer. One node is two or more blocks behind the node that gave the head. That node answers an empty list for a block hash that it does not have. The code comment and a transport test say that nodes do this.
+**Preconditions.** The KURU2 venue uses `order_entry` `relay`, which is the default (crates/config/src/lib.rs:212). Two transactions carry the same signed intent. The Relay reports the hash of the copy that lands second.
 
 **Attack path.**
 
-1. poll_once reads the head from node A (crates/venues/src/evm/transport.rs:589).
-2. For the block before the head, a node that has the block gives the header. Node B, which does not have the block, gives an empty log list.
-3. The guard refuses an empty answer only when the block is the head, or when a receipt of this account has a log that the filter matches (crates/venues/src/evm/transport.rs:650). A forwarded venue has no receipts of its own. The transport counts the block as loaded with no events.
-4. The block had the request log and the OrderPlaced log of a forwarded request. The request stays pending. When loaded_through reaches its last block, settle_forwarded rejects it as not sent (crates/venues/src/perpl/venue/forwarding.rs:370).
-5. The order rests on the book. The strategy received a rejection and places a second order.
-6. A later fill of the first order stops the venue (crates/venues/src/perpl/venue/reconcile.rs:367). The strategy does not count that fill. In direct mode, the same loss hides a fill of a resting order by another user, and nothing stops the venue.
+1. The worker signs an intent and posts it to the Relay (crates/venues/src/kuru/v2/relay_send.rs:191).
+2. The Relay broadcasts the intent in two transactions. As an alternative, the Relay answers a refusal with `retryable` true (crates/venues/src/kuru/v2/relay.rs:307), and the worker sends the same signed payload again, a maximum of `MAX_RETRIES` times (crates/venues/src/kuru/v2/relay_send.rs:204).
+3. The first transaction runs. Its orders rest, its cancels run, or its IOC fills. The second transaction fails with `NonceTooLow()`.
+4. The Relay answers `BROADCAST` with the hash of the second transaction (crates/venues/src/kuru/v2/relay.rs:270). The receipt worker polls only that hash (crates/venues/src/kuru/v2/relay_send.rs:353).
+5. `events_from_receipt` settles the slots of the call and returns a `Reverted` reject for each leg (crates/venues/src/kuru/v2/receipt.rs:304-329).
+6. `stale_authorization` finds no `StaleAuthorizationEpoch()` text, so no fatal occurs (crates/venues/src/kuru/revert.rs:165). The strategy continues. The slot map shows the slots as free, and the orders of the first transaction rest with no venue order ID in the strategy.
 
-**Impact.** An order rests that no strategy manages. The position is wrong by the size of that order until the next restart. In direct mode the position can drift with no error.
+**Impact.** Orders rest that the strategy does not know. The bot holds the maker fills of such an order and drops them after 30 s (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:179), so the position drifts with no fatal. For an IOC, the adapter reads taker fills only from the receipt, and the held-fill path takes only maker fills (crates/runtime/src/lib.rs:228). Thus the strategy loses the taker fill immediately, and an actor that sends the IOC again increases the drift. A cancel that ran reads as rolled back. The next cancel of that order reads `OrderAlreadyFilled` (crates/venues/src/kuru/v2/receipt.rs:171), and the strategy requests a shutdown after 60 s (crates/runtime/src/bin/algo_mm_bot/live.rs:490). The drift is bounded by the size of the affected calls.
 
 **Evidence.**
 
-- `crates/venues/src/evm/transport.rs:642`: `` says 'A node answers `[]` for a block hash it does not have, so an empty answer is only trusted once the block is behind the head'. crates/venues/src/evm/transport.rs:650 `if logs.is_empty() && (block >= head || ours_logged) {`. crates/venues/src/evm/transport/tests.rs:213-214 says that a node which answers `[]` for a block with our receipt 'has not caught up, however far behind the head the block is'. crates/venues/src/perpl/venue/forwarding.rs:370 `.filter(|(_, pending)| pending.last_block.is_some_and(|last| last <= loaded))`. crates/venues/src/perpl/venue/reconcile.rs:367 `.ok_or_else(|| error("Perpl fill of an order this venue does not hold"))?;`. ``
+- `crates/venues/src/kuru/v2/receipt.rs:327`: `.map(|leg| rolled_back(leg, RejectReason::Reverted(reason.clone())))` Each leg of a call with an intent failure becomes a final reject. No check finds out if a different transaction ran the same intent.
+- `crates/venues/src/kuru/revert.rs:165`: `reason.message().ends_with("StaleAuthorizationEpoch()")` This is the only intent failure that makes a fatal.
+- `crates/venues/src/kuru/revert.rs:321`: `assert!(stale_authorization(&[other], "0xaa").is_none());` The unit test asserts that `NonceTooLow()` is not fatal (`other` is built at line 320 with `NonceTooLow()`).
+- `crates/venues/src/kuru/v2/relay.rs:270`: `(Some("BROADCAST"), Some(tx_hash)) => Ok(Submitted::Broadcast { tx_hash }),` The adapter takes the transaction hash from the reply of the Relay with no check against the signed intent.
+- `crates/venues/src/kuru/v2/relay_send.rs:204`: `if !error.retryable || retries >= MAX_RETRIES || expired {` The worker sends the same signed payload again when the Relay says `retryable` (the flag comes from the reply at crates/venues/src/kuru/v2/relay.rs:307).
+- `docs/architecture/kuru-relay.md:253`: `` Whichever lands second fails with `NonceTooLow`, and if that is the one `` The documentation states the hazard. Line 254 continues: "being polled, an order that rests reads as rejected."
 
-**Existing mitigations.** The transport does not accept an empty answer for the head block. It checks the parent hash of each block and the block hash of each log. In direct mode, a receipt of this account with a matching log makes the transport read the block again.
+**Existing mitigations.** The worker does not resend after a timeout or a connection that fails after it was set up (crates/venues/src/kuru/v2/relay.rs:88-99). Each trading key keeps one intent in flight (crates/venues/src/kuru/v2/relay_send.rs:390-392). A `Reverted` reject is an unexpected reject (crates/execution/src/reject.rs:92), and the submit reject policy stops the strategy at 6 rejects in 10 s or 25 in a row (crates/strategy/src/submit_reject_policy.rs:52, 74-76). The next placement in the freed slot replaces the unknown order, because each op binds `ANY_ORDER_ID` (crates/venues/src/kuru/v2/intent.rs:136). Thus the exposure time of a resting order is usually short. These mitigations limit the impact. They do not block the path.
 
-**Recommendation.** Accept an empty log answer only when the block header agrees: read logsBloom from the header and read the logs again when the bloom has the exchange address. In forwarded mode, also keep a request pending when the API reports that its order is open, and stop the venue on that difference.
+**Recommendation.** Before `events_from_receipt` reads a receipt, find the wallet log that has the nonce and the `clientOrderId` of the signed intent in that receipt, as `intent_log_tx` does in crates/venues/src/kuru/v2/lost_intent.rs:159-165. If the log is absent, or if the intent failure is `NonceTooLow()`, do not reject the legs. Settle the call from the chain as `lost_intent.rs` does, and answer from the receipt of the transaction that ran the intent. Make a fatal when the read cannot tell, next to the `revert::stale_authorization` call in the receipt poll worker (crates/venues/src/kuru/mod.rs:1114). Apply the same rule to IOC intents. After a resend that follows a `retryable` refusal, confirm from the chain that only one copy ran.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: Attack path, step 6: add that the stop on the fill also starts the sweep of resting orders, and that the next startup reads the position from the account. If no fill occurs, the order stays on the book after shutdown, because shutdown cancels only the orders that the venue holds. The next startup cancels it. Direct mode: 'nothing stops the venue' is too strong. A lost fill leaves an order marked live. If the exchange gives the same order number to a later order of this account, the venue stops with 'Perpl placed an order under a number this venue holds' (crates/venues/src/perpl/venue/reconcile.rs:277-280). This check depends on chance. Without it, the position drifts with no error, as the finding says. Preconditions: add that forwarded mode is not the default (`Direct` is `#[default]` at crates/config/src/lib.rs:727-728), and that docs/quickstart.md:124 points `RPC_URL` to a public endpoint, which makes nodes that disagree realistic. Attacker: keep the provider fault as the primary case. Remove the weight on the malicious RPC node, because that attacker can forge logs directly. Locations: all seven locations are correct. Recommendation: keep it. As a smaller change, the transport can also refuse an empty answer until a second read agrees, or until the block is a fixed number of blocks behind the newest head in `self.head`. Correction from a verifier: 1. The silent loss of a maker fill is not only a direct-mode problem. In forwarded mode, a MakerFilled or removal log of a tracked resting order in the missed block is also lost with no error. The order stays live in the venue state and the position drifts. 2. A missed block in forwarded mode can also hold a cancel or change request. The venue then rejects the cancel as NotSent while the order is off the book. 3. The malicious RPC node case adds nothing to this finding. The transport does not authenticate logs, so such a node can also forge or remove logs in a block that is not empty. The specific weakness is the case of honest nodes that do not agree. 4. Add crates/market_data/src/onchain/proposed_logs.rs:3 to the evidence. It documents the node behavior with a mainnet measurement and shows the logsBloom check that the recommendation asks for. 5. After the venue stops on the unknown fill, the fatal sweep of the forwarded venue cancels the resting orders of the account through the API (crates/venues/src/perpl/mod.rs:162-180). This limits the time that the unmanaged order rests after the stop. It does not correct the uncounted fill.
+**Verification.** Two verifiers examined the weakness, and both confirmed it at medium with changes. They made the missing binding between the Relay hash and the signed intent the root cause, added the lost taker fill of an IOC, and limited the exposure time by the slot reuse. They removed the attacker who copies a signed intent from a pending transaction, because the trading wallet contract is not in the repository.
+
+<a id="chn-14"></a>
+### CHN-14 · Medium · The on-chain order entry transport accepts an empty eth_getLogs answer for a block behind the head, so a venue can lose order events with no error
+
+- Severity: Medium. Status: Verified. Category: trust-in-external-data.
+- Components: Shared on-chain transport (crates/venues/src/evm/transport.rs); Perpl order entry, forwarded and direct mode (crates/venues/src/perpl/venue/forwarding.rs, reconcile.rs); Crystal order entry (crates/venues/src/crystal/rpc.rs)
+- Locations: `crates/venues/src/evm/transport.rs:650`, `crates/venues/src/evm/transport.rs:642`, `crates/venues/src/evm/transport.rs:589`, `crates/venues/src/evm/transport.rs:637`, `crates/venues/src/perpl/venue/forwarding.rs:370`, `crates/venues/src/perpl/venue/forwarding.rs:378`, `crates/venues/src/perpl/venue/reconcile.rs:367`, `crates/market_data/src/onchain/proposed_logs.rs:3`
+
+`poll_once` reads the head, each block header, and the logs of each block in separate RPC requests, which a load balancer can send to different nodes. A node answers an empty list for a block hash that it does not have. The transport refuses an empty answer only for the head block, or when a receipt of this account has a matching log. For each other block it accepts the empty answer and moves its cursor, so the events of that block are lost. A forwarded-mode Perpl venue has no receipts of its own and no second check, so it rejects a request whose order rests on the book.
+
+**Attacker.** An RPC provider whose load-balanced nodes do not agree. No malice is necessary. A malicious RPC node gets no new capability from this weakness, because the transport does not authenticate logs.
+
+**Preconditions.** `RPC_URL` points to a set of nodes behind a load balancer. The quick start points it to a public endpoint (docs/quickstart.md:124). The node that answers `eth_getLogs` does not have a block that is one or more blocks behind the head that a different node reported. The account has no receipt with a matching log in that block. The strongest path needs Perpl `order_entry` `forwarded`, which is not the default (crates/config/src/lib.rs:727-728). The repository measures the empty answer only for proposed blocks. It has no measurement for blocks behind the head.
+
+**Attack path.**
+
+1. `poll_once` reads the head with `eth_blockNumber` (crates/venues/src/evm/transport.rs:589).
+2. For a block below the head, a node that has the block answers the header request. A node that does not have the block answers `eth_getLogs` by block hash with an empty list (crates/venues/src/evm/transport.rs:635-638).
+3. The guard refuses an empty answer only when the block is the head or when a receipt of this account has a matching log (crates/venues/src/evm/transport.rs:650). A forwarded venue sends no transaction, so it has no receipts. The transport records the block as loaded with no events and moves `next_block` (crates/venues/src/evm/transport.rs:702, 719).
+4. The block had the request log and the placement log of a forwarded request. The request stays pending. When `loaded_through` reaches its last block, `settle_forwarded` removes it and reports `RejectReason::NotSent` (crates/venues/src/perpl/venue/forwarding.rs:370-386).
+5. The order rests on the book. The strategy received a reject and places a second order.
+6. A later maker fill of the first order stops the venue with "Perpl fill of an order this venue does not hold" (crates/venues/src/perpl/venue/reconcile.rs:367). The strategy does not count that fill. The stop starts the sweep of the resting orders, and the next startup reads the position from the account.
+
+**Impact.** In forwarded mode, an order rests that no strategy manages, with a size that the order size limit bounds. Its fill is not counted, and the position is wrong until the venue stops or restarts. If no fill occurs, the order stays on the book until the next startup cancels it. A missed block can also hold a cancel or change request, which the venue then rejects as not sent although it ran. In forwarded mode and in direct mode, a maker fill or a removal of a tracked resting order in the missed block is lost with no error, and the position drifts. In direct mode a later reuse of the order number can stop the venue (crates/venues/src/perpl/venue/reconcile.rs:277-280), but that check depends on chance. Crystal order entry reads its order events through the same transport (crates/venues/src/crystal/rpc.rs:121), so a fill by another user in such a block can be lost in the same manner.
+
+**Evidence.**
+
+- `crates/venues/src/evm/transport.rs:650`: `if logs.is_empty() && (block >= head || ours_logged) {` The only guard on an empty answer. A block below the head with no matching receipt of this account passes.
+- `crates/venues/src/evm/transport.rs:642`: `` // A node answers `[]` for a block hash it does not have, so an empty `` The code states the node behavior. Lines 643-644 state that the empty answer is trusted when the block is behind the head.
+- `crates/venues/src/evm/transport/tests.rs:213`: `` /// Our own receipt has logs in a block, so a node answering `[]` for it has not `` Line 214 continues: "caught up, however far behind the head the block is." The code thus knows that distance from the head is not proof.
+- `crates/venues/src/perpl/venue/forwarding.rs:370`: `.filter(|(_, pending)| pending.last_block.is_some_and(|last| last <= loaded))` A pending forwarded request expires when the loaded cursor passes its last block. An API order report with an order ID only records the ID (lines 299-304). It does not keep the request pending.
+- `crates/venues/src/perpl/venue/reconcile.rs:367`: `.ok_or_else(|| error("Perpl fill of an order this venue does not hold"))?;` A later fill of the lost order is a fatal, and the events of that receipt are dropped.
+- `crates/market_data/src/onchain/proposed_logs.rs:7`: `//! against mainnet, 6-17% of proposed blocks came back empty that way while` The recorder measured the empty answer on proposed blocks and uses `eth_getBlockReceipts` with a `logsBloom` check for this reason. The order entry transport has no such check.
+
+**Existing mitigations.** The transport does not accept an empty answer for the head block. It reads a block again when a receipt of this account has a log that the filter matches (crates/venues/src/evm/transport.rs:645-652). It retries on a null header (crates/venues/src/evm/transport.rs:604-607). It checks the parent hash of each block and the block hash of each log, but these checks do not detect an empty answer. After the forwarded venue stops on the unknown fill, its fatal sweep cancels the resting orders of the account through the API (crates/venues/src/perpl/mod.rs:162-180).
+
+**Recommendation.** In `poll_once` (crates/venues/src/evm/transport.rs:635-653), accept an empty log answer only when the block header agrees. Read `logsBloom` from the header that the loop already has, and read the logs again when the bloom has the contract address and a filter topic. As an alternative, read the logs with `eth_getBlockReceipts` by block hash and compare the receipt blooms with the header `logsBloom`, as crates/market_data/src/onchain/proposed_logs.rs does. A smaller change is to refuse an empty answer until a second read agrees, or until the block is a fixed number of blocks behind `self.head`. In `settle_forwarded` (crates/venues/src/perpl/venue/forwarding.rs:366-387), keep a request pending when the API reported an order ID for it, and stop the venue on that difference.
+
+**Verification.** Two verifiers examined the Perpl member and both confirmed it at medium with changes. They added the silent loss of maker fills and of cancel or change requests in forwarded mode, the sweep after the stop, and the chance check in direct mode, and they removed the weight on the malicious RPC node. No verifier examined the Crystal member. The writer of this entry confirmed only that Crystal uses the same transport and the same guard.
 
 <a id="chn-15"></a>
 ### CHN-15 · Low · KURU2 order entry does not validate the market parameters that it reads; a zero or very large value causes a panic or a hang
@@ -559,24 +670,7 @@ The JSON-RPC client reads the full response body with no size limit and copies i
 **Verification.** One verifier examined the weakness and confirmed it at low severity with high confidence. The verifier added the memory impact of a gzip body and the node error message path, required a size limit at the read, and made the API key leak conditional on a gateway that repeats the path. A second report of the same weakness has no verdict, and the code supports its statements.
 
 <a id="chn-18"></a>
-### CHN-18 · Low · The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt
-
-- Severity: Low. Status: Verified. Category: denial-of-service.
-- Components: Crystal venue state (`venue.rs`, `venue/reconcile.rs`)
-- Locations: `crates/venues/src/crystal/venue.rs:206`, `crates/venues/src/crystal/venue.rs:336`, `crates/venues/src/crystal/venue.rs:416`, `crates/venues/src/crystal/venue.rs:295`, `crates/venues/src/crystal/venue/reconcile.rs:313`
-
-**Impact.** Memory use, the time for each receipt, and the time for each submit grow with the number of orders that the process sent. After a long run the worker thread reports events late and sends orders late. A memory limit can kill the process; then no sweep runs and the orders stay on the book.
-
-**Evidence.**
-
-- `crates/venues/src/crystal/venue.rs:205-206`: `` `for receipt in receipts { let mut staged = self.state.clone();` crates/venues/src/crystal/venue.rs:336: `self.state.orders.insert(` (the file has no `remove` and no `retain` for `state.orders`) crates/venues/src/crystal/venue/reconcile.rs:310-313: `let mut owners = state.orders.iter().filter(|(id, order)| order.cloid == cloid && (order.live || pending_id == Some(*id)))` ``
-
-**Recommendation.** Remove an order when it has a terminal state and no pending action. Keep an index from cloid to the resting order. Apply a receipt with an undo log, or copy only the entries that the receipt changes.
-
-**Verification.** 1 of 1 verifier checks confirm the weakness. Correction from a verifier: Small precision only. The cloid search at crates/venues/src/crystal/venue.rs:292-304 usually costs one scan of all orders for each submit. It costs up to 1023 scans only when many cloids are in use. The pending map is small, thus its inner scan is not important.
-
-<a id="chn-19"></a>
-### CHN-19 · Low · The JSON-RPC client and other configurable endpoints accept plain-text schemes, and the client follows redirects and uses a constant request id
+### CHN-18 · Low · The JSON-RPC client and other configurable endpoints accept plain-text schemes, and the client follows redirects and uses a constant request id
 
 - Severity: Low. Status: Verified. Category: network-transport.
 - Components: JsonRpc client (crates/venues/src/evm/rpc.rs); RPC_URL input (crates/venues/src/evm/fees.rs); Kuru Relay client (crates/venues/src/kuru/v2/relay.rs); Recorder websocket, ClickHouse, and Databento clients (crates/market_data)
@@ -595,8 +689,8 @@ rpc_url returns the RPC_URL value with no scheme check, and JsonRpc::new builds 
 
 **Verification.** One verifier examined the JSON-RPC client and confirmed it at low severity with high confidence and no correction; the verifier read the pinned reqwest defaults for redirects and the Referer header. The report on the other endpoints has no verdict; the writer of this entry confirmed the cited relay, websocket, ClickHouse, and Databento lines.
 
-<a id="chn-20"></a>
-### CHN-20 · Low · The check of a forwarded request log does not include leverage or the last execution block, and covers post-only and IOC only by their effects
+<a id="chn-19"></a>
+### CHN-19 · Low · The check of a forwarded request log does not include leverage or the last execution block, and covers post-only and IOC only by their effects
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: Perpl order entry, forwarded mode: request log check
@@ -615,8 +709,8 @@ In forwarded mode, the order frame is JSON without a signature, and the venue AP
 
 **Verification.** One verifier examined the weakness and confirmed the missing comparison and the severity low. The verifier corrected the impact: only the leverage and the last execution block have no cover, because the flags are detected by their effects in most cases, and added the location of the unsigned send.
 
-<a id="chn-21"></a>
-### CHN-21 · Low · The forwarded sweep after a fatal error numbers its cancels below the last forwarded request ID of the account
+<a id="chn-20"></a>
+### CHN-20 · Low · The forwarded sweep after a fatal error numbers its cancels below the last forwarded request ID of the account
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Perpl order entry, forwarded mode: sweep after a fatal error
@@ -635,8 +729,8 @@ In forwarded mode, the sweep after a fatal error numbers its cancels from next_d
 
 **Verification.** One verifier examined the weakness and confirmed all quotes, the trigger, and the severity low. The verifier corrected the precondition (the second request ID must be at or above the next ID of the venue, for any client), added the case in which the sweep succeeds, and added two locations. The repository does not confirm the exact refusal reason that the API reports for the cancel; each refusal leaves the order on the book.
 
-<a id="chn-22"></a>
-### CHN-22 · Low · A send that does not reach a node leaves a nonce gap that no code fills
+<a id="chn-21"></a>
+### CHN-21 · Low · A send that does not reach a node leaves a nonce gap that no code fills
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: SyncSender (crates/venues/src/evm/sync_send.rs); RpcTransport pending transactions for Crystal and Perpl (crates/venues/src/evm/transport.rs)
@@ -655,8 +749,8 @@ When a send fails after the connection opens and the one resend also fails, Sync
 
 **Verification.** One verifier examined the weakness and confirmed it at low severity. The verifier corrected the precondition (a failure to connect does not cause the gap), explained why the timeout is not fatal in live mode, added the possible restart effect, and limited the component to the Crystal and Perpl transport.
 
-<a id="chn-23"></a>
-### CHN-23 · Low · Account reads at startup and in the sweep use the latest block on each call and are not pinned to one block
+<a id="chn-22"></a>
+### CHN-22 · Low · Account reads at startup and in the sweep use the latest block on each call and are not pinned to one block
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: BalanceReader (crates/venues/src/wallet_balances.rs); venue_starting_positions (crates/runtime/src/venue_position.rs); JsonRpc::eth_call (crates/venues/src/evm/rpc.rs); Startup cancels and sweep (crates/venues/src/resting_at_startup.rs)
@@ -675,8 +769,8 @@ Each eth_call reads at the latest block of the node that answers, and no caller 
 
 **Verification.** One verifier examined the KURU2 balance path and confirmed it at low severity with no correction. The verifier found that the probability is small and that a malicious endpoint gets no new capability. The Crystal balance path and the sweep path come from a report with no verdict; the writer of this entry confirmed only the cited lines.
 
-<a id="chn-24"></a>
-### CHN-24 · Low · Direct order transactions have no execution deadline, so a delayed transaction stays valid
+<a id="chn-23"></a>
+### CHN-23 · Low · Direct order transactions have no execution deadline, so a delayed transaction stays valid
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Perpl direct order entry (crates/venues/src/perpl/abi.rs); Crystal order entry (crates/venues/src/crystal/abi.rs); Startup nonce check (crates/venues/src/evm/nonce.rs)
@@ -695,8 +789,8 @@ A direct Perpl order sets lastExecutionBlock to 0, and the Crystal order calls h
 
 **Verification.** One verifier examined the weakness and confirmed all quotes, the attack path, and the low severity, with no correction. The verifier could not confirm the contract semantics of lastExecutionBlock or the transaction pool behavior of the chain from the repository. A second report of the same weakness has no verdict, and the code supports its statements.
 
-<a id="chn-25"></a>
-### CHN-25 · Low · In relay mode each KURU2 cancel goes through the Relay, so an unreachable Relay leaves the orders resting
+<a id="chn-24"></a>
+### CHN-24 · Low · In relay mode each KURU2 cancel goes through the Relay, so an unreachable Relay leaves the orders resting
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: KURU2 Relay send (crates/venues/src/kuru/v2/relay_send.rs); KURU2 shutdown sweep and startup cancel (crates/venues/src/kuru/v2/startup.rs, crates/venues/src/resting_at_startup.rs)
@@ -715,8 +809,8 @@ With `order_entry: relay`, each cancel, including the shutdown sweep, is a signe
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with changes. The verifier corrected the error class: only a refused or reset connection or a name-resolution failure gives the immediate fatal, and a silent drop most probably gives a timeout that goes through the lost-reply path, which the verifier did not run to confirm.
 
-<a id="chn-26"></a>
-### CHN-26 · Low · KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction
+<a id="chn-25"></a>
+### CHN-25 · Low · KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: KURU2 direct sends; KURU2 receipt poller; algo_mm_bot graceful shutdown
@@ -735,8 +829,8 @@ With `venue.order_entry` set to `direct`, a signed KURU2 transaction has no dead
 
 **Verification.** One verifier examined the weakness and confirmed each quote and each mitigation with no corrections. The verifier kept the severity at low because the setting is not the default, the documentation states the limit, and a hostile RPC endpoint can already withhold each cancel.
 
-<a id="chn-27"></a>
-### CHN-27 · Low · KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports
+<a id="chn-26"></a>
+### CHN-26 · Low · KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KuruRpcTransactionClient (crates/venues/src/kuru/mod.rs); KURU2 Kuru Relay order entry (crates/venues/src/kuru/v2/relay_send.rs); kuru2_onboard (crates/venues/src/kuru/v2/onboard.rs, crates/runtime/src/bin/kuru2_onboard.rs)
@@ -755,25 +849,28 @@ When KURU_CHAIN_ID is not set (the default), KuruRpcTransactionClient::try_new a
 
 **Verification.** Three verifiers examined the weakness and all confirmed the missing chain ID check. Two gave low and one gave medium; this entry uses low, because the gas loss needs the non-default direct mode and a key with funds on a second chain. The verifiers removed the claim of mainnet orders from a testnet session, limited the kuru2_onboard and Kuru Relay exposure to a swap between chains 143 and 10143, and corrected the impact to a gas fee that the attacker receives only as block producer.
 
-<a id="chn-28"></a>
-### CHN-28 · Low · The Crystal adapter ignores order events and fills of the account that agree with no tracked order
+<a id="chn-27"></a>
+### CHN-27 · Low · The Crystal adapter ignores order events and fills of the account that agree with no tracked order
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
-- Components: Crystal reconcile and startup cancels
-- Locations: `crates/venues/src/crystal/venue/reconcile.rs:115`, `crates/venues/src/crystal/venue/reconcile.rs:170`, `crates/venues/src/crystal/venue/reconcile.rs:220`, `crates/venues/src/crystal/venue/reconcile.rs:307`, `crates/venues/src/crystal/rpc.rs:176`, `crates/venues/src/crystal/venue.rs:44`
+- Components: Crystal order entry adapter (crates/venues/src/crystal/venue/reconcile.rs); Crystal startup order read (crates/venues/src/crystal/rpc.rs)
+- Locations: `crates/venues/src/crystal/venue/reconcile.rs:170`, `crates/venues/src/crystal/venue/reconcile.rs:115`, `crates/venues/src/crystal/venue/reconcile.rs:220`, `crates/venues/src/crystal/venue/reconcile.rs:307`, `crates/venues/src/crystal/rpc.rs:176`, `crates/venues/src/crystal/venue.rs:44`
 
-**Impact.** The position goes away from the account balance with no signal, until the next startup. The repository rule for trading venues says that a fill that the strategy did not place is fatal (AGENTS.md:225). The Perpl adapter stops on a request of the account that it did not send (crates/venues/src/perpl/tests.rs:812).
+`apply` drops each `OrdersUpdated`, `Fill`, and `Trade` log of the account that agrees with no tracked order, with no event and no error, because `cloid_owner` returns `None` for cloid 0 and for a cloid that no tracked order has. Startup lists only cloid orders with `getAllOrdersByCloid`, thus an order of the account without a cloid can stay on the book and a taker can fill it. The base balance then changes while the strategy position does not, until the next start; AGENTS.md:225 says that a fill the strategy did not place is fatal, and the Perpl adapter stops in the equivalent case (crates/venues/src/perpl/tests.rs:815).
+
+**Impact.** The strategy position goes away from the account balance with no signal until the next start. Risk limits and quotes then use a wrong position. No direct theft occurs.
 
 **Evidence.**
 
-- `crates/venues/src/crystal/venue/reconcile.rs:170-172`: `` `let Some(id) = cloid_owner(state, cloid, None)? else { continue; };` crates/venues/src/crystal/venue/reconcile.rs:307-308: `if cloid == 0 { return Ok(None);` crates/venues/src/crystal/rpc.rs:176: `getAllOrdersByCloid(address,uint256)` is the only order list that startup reads crates/venues/src/crystal/venue.rs:44: `/// Use a dedicated account with no pre-existing orders.` ``
+- `crates/venues/src/crystal/venue/reconcile.rs:170`: `let Some(id) = cloid_owner(state, cloid, None)? else {` The `Fill` branch continues with the next event when no tracked order has the cloid. The `Order` branch at line 115 and the `Trade` branch at line 220 do the same.
+- `crates/venues/src/crystal/rpc.rs:176`: `"getAllOrdersByCloid(address,uint256)",` This call is the only order list that startup reads. An order without a cloid is not in it.
 
-**Recommendation.** Make each `OrdersUpdated`, `Fill`, and `Trade` log of the account that agrees with no tracked order a fatal error, as Perpl does for unknown requests. At startup, also read the orders of the account that have no cloid, and refuse to start when one rests.
+**Recommendation.** In `apply` in crates/venues/src/crystal/venue/reconcile.rs, return an error in place of `continue` when `cloid_owner` returns `None` for an `Order` or `Fill` event, and when a `Trade` event has no pending `Action::Submit`. This makes an unknown log of the account fatal, as the Perpl adapter does for an unknown request. At startup in crates/venues/src/crystal/rpc.rs, also read the orders of the account that have no cloid, and refuse to start when one rests.
 
-**Verification.** 1 of 1 verifier checks confirm the weakness. Correction from a verifier: No change to the claim or the severity. Notes on precision: 1. The precondition 'an order from a transaction of an earlier run that lands late' is mostly covered, because startup refuses an account with pending transactions (crates/venues/src/evm/transport.rs:229 and :257). It stays possible only if the node does not report the pending transaction. 2. The precondition that refers to finding crystal-order-entry-9 is outside this check. 3. The repository does not contain the Crystal contract, thus the claim that an order with no cloid can rest for the account comes from the adapter's own terms ('cloid orders') and the schema comment, not from contract code. 4. The AGENTS.md rule is at lines 225-227, not only line 225.
+**Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier corrected the preconditions: the pending-transaction check at startup covers most late transactions of an earlier run, and the repository does not contain the contract that proves orders without a cloid can rest.
 
-<a id="chn-29"></a>
-### CHN-29 · Low · The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them
+<a id="chn-28"></a>
+### CHN-28 · Low · The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KURU2 receipt reader (crates/venues/src/kuru/v2/receipt.rs); KURU2 receipt poller
@@ -792,8 +889,8 @@ When KURU_CHAIN_ID is not set (the default), KuruRpcTransactionClient::try_new a
 
 **Verification.** One verifier examined the weakness and confirmed the code facts with changes. The verifier removed the hostile RPC endpoint as an attacker (it supplies the full receipt), limited the fatal error for two logs to the receipt poller, added the shutdown sweep as a partial mitigation, and marked the wrong-position impact as not proven.
 
-<a id="chn-30"></a>
-### CHN-30 · Low · The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock
+<a id="chn-29"></a>
+### CHN-29 · Low · The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: KURU2 startup cancel (crates/venues/src/kuru/v2/startup.rs, crates/venues/src/resting_at_startup.rs); KURU2 shutdown sweep (crates/venues/src/kuru/v2/shutdown.rs); Relay send (crates/venues/src/kuru/v2/relay_send.rs)
@@ -812,8 +909,8 @@ After a hard stop, a new run sends no cancel intent when no slot holds an order,
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with no corrections. The verifier did not check the statement that the fills of such an order are dropped, so this entry does not make that statement.
 
-<a id="chn-31"></a>
-### CHN-31 · Low · The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain
+<a id="chn-30"></a>
+### CHN-30 · Low · The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Perpl order entry event decoder (crates/venues/src/perpl/events.rs); Perpl receipt reconcile (crates/venues/src/perpl/venue/reconcile.rs); Starting position read (crates/runtime/src/venue_position.rs)
@@ -832,8 +929,8 @@ The Perpl decoder maps `OrderCancelledByLiquidator` to a plain removal, and reco
 
 **Verification.** Two verifiers examined the weakness and both confirmed the missing liquidation handler and the missing position check; one gave medium and one gave low, and this entry takes low because the precondition is itself the large loss and the added impact is bounded. One verifier removed the administrator cancel from the weakness, because that cancel does not change the position and an expiry is the correct report; the repository does not contain the exchange contract, so the logs that a liquidation writes are not confirmed.
 
-<a id="chn-32"></a>
-### CHN-32 · Low · The Relay client reads a reply of any size and decompresses gzip with no limit
+<a id="chn-31"></a>
+### CHN-31 · Low · The Relay client reads a reply of any size and decompresses gzip with no limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Kuru Relay client (crates/venues/src/kuru/v2/relay.rs); Workspace reqwest features (Cargo.toml)
@@ -852,8 +949,8 @@ The Perpl decoder maps `OrderCancelledByLiquidator` to a plain removal, and reco
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with changes. The verifier limited the control-character claim to the `message` path and stated that memory exhaustion in 5 s is probable but not proven.
 
-<a id="chn-33"></a>
-### CHN-33 · Low · With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them
+<a id="chn-32"></a>
+### CHN-32 · Low · With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KURU2 maker fills from the live stream (proposed channel); algo_mm_bot market data subscription
@@ -872,8 +969,8 @@ KURU2 maker fills come only from trades on the live stream. When `onchain_blocks
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the documentation quotes with no corrections. The verifier kept the severity at low because the setting is not the default, the natural rate is low, and the error is bounded by one order until the next restart.
 
-<a id="chn-34"></a>
-### CHN-34 · Low · Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas
+<a id="chn-33"></a>
+### CHN-33 · Low · Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: KURU2 direct gas limits (Kuru2Gas)
@@ -892,8 +989,48 @@ With direct order entry, an IOC order uses the fixed limit `gas.ioc` and a packe
 
 **Verification.** One verifier examined the weakness and confirmed the code facts with changes. The verifier added the submit reject policy as a mitigation, reduced the impact from an unlimited loop of sends to a bounded gas loss and a strategy stop, and removed the recommendation to count rejects because that control exists.
 
+<a id="chn-34"></a>
+### CHN-34 · Low · KURU2 direct order entry takes the chain ID from the RPC endpoint when `KURU_CHAIN_ID` is not set
+
+- Severity: Low. Status: Verified. Category: trust-in-external-data.
+- Components: KuruRpcTransactionClient::try_new (crates/venues/src/kuru/mod.rs)
+- Locations: `crates/venues/src/kuru/mod.rs:1376`, `crates/venues/src/kuru/mod.rs:1330`, `docs/venues/order-entry/kuru2.md:208`
+
+When `KURU_CHAIN_ID` is not set, which is the documented default, the KURU2 transaction client signs for the chain ID that the endpoint returns for `eth_chainId`. A hostile endpoint thus selects the chain for which the strategy process signs its transactions. The Crystal and Perpl transport compares `eth_chainId` with a configured chain ID (crates/venues/src/evm/transport.rs:254), but this client has no such comparison.
+
+**Impact.** The endpoint can get signed transactions that are valid on a different chain. Each transaction has value 0 and the configured target address, so the possible loss is the gas fee on that chain. The writer of this entry did not confirm which chain IDs the startup accepts.
+
+**Evidence.**
+
+- `crates/venues/src/kuru/mod.rs:1376`: `None => rpc.hex_u64("eth_chainId", json!([]))?,` The chain ID comes from the endpoint when the config has none.
+- `docs/venues/order-entry/kuru2.md:208`: `` | `KURU_CHAIN_ID` | From the RPC (`eth_chainId`) | Chain to sign for; also picks the Relay URL and Kuru deployment. | `` The documented default takes the chain ID from the RPC endpoint.
+
+**Recommendation.** In `KuruRpcTransactionClient::try_new` (crates/venues/src/kuru/mod.rs:1374), require the chain ID from the venue config or from `KURU_CHAIN_ID`, and refuse to start when `eth_chainId` gives a different value, as the Crystal and Perpl transport does.
+
+**Verification.** No verifier examined this statement; it comes from one step of a member that has no verdict. The writer of this entry confirmed only that the code takes the chain ID from the endpoint when none is configured. The impact is not confirmed.
+
 <a id="chn-35"></a>
-### CHN-35 · Info · Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API
+### CHN-35 · Low · Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed
+
+- Severity: Low. Status: Verified. Category: risk-control-bypass.
+- Components: Perpl order encoding (crates/venues/src/perpl/abi.rs); Perpl forwarded sweep (crates/venues/src/perpl/mod.rs, crates/venues/src/perpl/forward/startup.rs, crates/venues/src/perpl/forward/socket.rs)
+- Locations: `crates/venues/src/perpl/abi.rs:169`, `crates/venues/src/perpl/forward/socket.rs:135`, `crates/venues/src/perpl/forward/socket.rs:338`, `crates/venues/src/perpl/forward/startup.rs:129`, `crates/venues/src/perpl/mod.rs:168`, `docs/venues/order-entry/perpl.md:48`
+
+Each direct Perpl order is encoded with an expiry block of 0, so a resting order never leaves the book by itself. In forwarded mode, a trading socket that cannot reconnect in 60 s stores a fault, and the sweep after that fatal error sends its cancels through the same forwarder, which returns the fault. No second cancel path and no order expiry remove the orders when the strategy process stops.
+
+**Impact.** The orders stay on the book at old prices until an operator cancels them or starts the strategy again. The loss limit is the size of the resting orders.
+
+**Evidence.**
+
+- `crates/venues/src/perpl/abi.rs:169`: `uint_word(0),` The comment on line 168 reads `// expiryBlock: never.`
+- `crates/venues/src/perpl/forward/socket.rs:135`: `if let Some(fault) = self.fault() {` `WsForwarder::send` returns the stored socket fault on line 136, so the cancels of the forwarded sweep are not sent.
+
+**Recommendation.** Set a short `expiryBlock` in the Perpl order encoding (crates/venues/src/perpl/abi.rs:169) and renew it with each change, so that orders leave the book when the strategy process stops. Give `RestingForwardedOrders::cancel` (crates/venues/src/perpl/forward/startup.rs:129) a second path for the sweep, for example a new socket session. Send an alert when a sweep fails.
+
+**Verification.** No verifier examined this weakness; it comes from one member with no verdict. The writer of this entry confirmed the expiry value, the fault check in `WsForwarder::send`, and the use of the forwarder by the forwarded sweep in the code, and did not confirm the attack path from start to end.
+
+<a id="chn-36"></a>
+### CHN-36 · Info · Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: Perpl forwarded order entry (crates/venues/src/perpl/forward); Perpl runtime assembly (crates/runtime/src/perpl.rs); Config validation (crates/config/src/validation.rs)
@@ -912,25 +1049,28 @@ The config validation gives `venue.leverage` no upper limit, and `ForwardedOrder
 
 **Verification.** One verifier examined the weakness, confirmed each quote and line number, and confirmed severity info with no corrections. The verifier added that the wrap of `last_forwarded + 1` causes refused requests only.
 
-<a id="chn-36"></a>
-### CHN-36 · Info · The Crystal docs state that the adapter never placed a funded order, and some call encodings are not verified
+<a id="chn-37"></a>
+### CHN-37 · Info · The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain
 
 - Severity: Info. Status: Verified. Category: other.
-- Components: Crystal adapter as a whole (`crates/venues/src/crystal/`) and its docs
-- Locations: `docs/venues/order-entry/crystal.md:4`, `docs/venues/order-entry/crystal.md:185`, `crates/venues/src/crystal/abi.rs:157`, `crates/venues/src/crystal/abi.rs:241`
+- Components: Crystal order entry adapter (crates/venues/src/crystal/); Crystal order entry documentation (docs/venues/order-entry/crystal.md); Live config validation (crates/config/src/validation.rs)
+- Locations: `docs/venues/order-entry/crystal.md:4`, `docs/venues/order-entry/crystal.md:185`, `crates/venues/src/crystal/abi.rs:241`, `crates/venues/src/crystal/abi.rs:159`, `crates/venues/src/crystal/venue.rs:318`, `crates/config/src/validation.rs:482`, `crates/venues/src/crystal/tests.rs:63`
 
-**Impact.** The fail-closed checks limit a wrong model to a venue that stops, in most cases. A wrong IOC argument, such as a missing amount limit, can cause a taker order at a bad price. The config example does not show this condition to an external developer.
+The Crystal documentation states two times that no funded order went through the adapter, and the tests use hand-made logs and no receipt or call data from the chain. The IOC call sends three zero arguments that the code does not explain, and the IOC gas limit is not measured on Crystal. Config validation requires `post_only` only for a Quoter, thus an Aggressor on a Crystal venue can send the unmeasured IOC call; the fail-closed reconcile checks stop the venue when an event differs from the model, but they do not prevent a bad taker fill.
+
+**Impact.** A wrong model of the contract stops the venue in most cases. A wrong IOC argument can cause a taker order with a result that the operator does not expect. The repository does not contain the Crystal contract, thus the code does not show that an encoding is wrong.
 
 **Evidence.**
 
-- `docs/venues/order-entry/crystal.md:4-5`: `` 'No funded order has been placed through the adapter yet.' crates/venues/src/crystal/abi.rs:159-160: the comment says 'IOC was not measured on Crystal; it takes KURU2's one-level IOC limit.' crates/venues/src/crystal/abi.rs:241-246: `uint((2u128 << 56) | (internal << 68)), zero, uint(base_size), uint(price), zero, zero,` ``
+- `docs/venues/order-entry/crystal.md:185`: `- **Checked live**: no funded order has been placed through the adapter yet.` The documentation states that no funded order went through the adapter. Lines 4 to 5 state the same condition.
+- `crates/venues/src/crystal/abi.rs:241`: `uint((2u128 << 56) | (internal << 68)),` The IOC encoder sends a flag word. The comment at lines 235 to 236 explains the exact-output mode and STP=2. The zero arguments at lines 242, 245, and 246 have no explanation.
 
-**Recommendation.** Before the release, test each call on the chain with minimum size and add the receipts as test data. Explain each flag and each zero argument of the IOC call at the encoder. Until then, make live Crystal trading an explicit opt-in.
+**Recommendation.** Before the release, send each `CrystalCall` variant on the chain with minimum size and add the call data and receipts as fixtures in crates/venues/src/crystal/tests.rs. Add a comment at the `Self::Ioc` encoder in crates/venues/src/crystal/abi.rs that explains each zero argument, and measure `IOC_GAS`. Until then, make config validation in crates/config/src/validation.rs refuse an Aggressor on a Crystal venue, or require an explicit opt-in key in `CrystalVenueConfig` for live trading.
 
-**Verification.** 1 of 1 verifier checks confirm the weakness. Correction from a verifier: 1. The comment at crates/venues/src/crystal/abi.rs:157-160 is about gas limits. It says that the IOC gas limit was not measured. It does not speak about the IOC argument encoding. 2. The flag word is explained in part: the comment at crates/venues/src/crystal/abi.rs:235-236 says 'Exact output for buys, exact input for sells: size is always base. STP=2 cancels the taker'. Only the three zero arguments have no explanation. 3. The mitigation 'Config validation refuses a Crystal Quoter without post_only' does not cover IOC. An Aggressor on Crystal sends IOC orders and no validation refuses it (crates/config/src/validation.rs:482 checks only a Quoter). State this in the finding, because it is the path that reaches the unmeasured call. 4. The first doc location is docs/venues/order-entry/crystal.md:4-5 (the sentence starts on line 4 and ends on line 5). 5. The example of 'a missing amount limit' is a hypothesis. The encoder does send a price limit (`uint(price)`, crates/venues/src/crystal/abi.rs:244).
+**Verification.** One verifier examined the weakness and confirmed it at severity info. The verifier corrected four points: the comment at crates/venues/src/crystal/abi.rs:157 is about gas limits and not about argument encoding, the flag word has a partial explanation, the post-only check does not cover an Aggressor that sends IOC orders, and the example of a missing amount limit is a hypothesis because the encoder sends a price limit.
 
-<a id="chn-37"></a>
-### CHN-37 · Info · The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs
+<a id="chn-38"></a>
+### CHN-38 · Info · The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: KURU2 order entry call encoding (crates/venues/src/kuru/v2); Order manager internal order ID format (crates/execution); docs/glossary.md
@@ -949,8 +1089,8 @@ The function `client_order_id_word` sets the on-chain `clientOrderId` to the Kec
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info; a second reviewer reported the same weakness independently. The verifier corrected one point: the venue sees a hash of the internal order ID and not the ID, so the glossary sentence is wrong only for an ID that a reader can guess, and the fixed hashes add only a small increment.
 
-<a id="chn-38"></a>
-### CHN-38 · Info · Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding
+<a id="chn-39"></a>
+### CHN-39 · Info · Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: Perpl order entry, direct mode: log filter and startup checks (crates/venues/src/perpl); EVM transport outside-sender check (crates/venues/src/evm/transport.rs); docs/venues/order-entry/perpl.md

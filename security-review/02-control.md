@@ -10,15 +10,16 @@ This file has the findings with the prefix `CTL` of the security review of commi
 | [CTL-04](#ctl-04) | Medium | Verified | The viewer server has no authentication: each caller of the HTTP port reads strategy data and sends strategy control requests |
 | [CTL-05](#ctl-05) | Medium | Verified | The viewer server accepts each Host value, which permits a DNS rebinding attack on strategy data and strategy control |
 | [CTL-06](#ctl-06) | Low | Verified | A control reply can say rejected for a command that the strategy process applies |
-| [CTL-07](#ctl-07) | Low | Verified | Each allowed browser origin gets strategy control, also the viewer web app that needs read access only |
-| [CTL-08](#ctl-08) | Low | Verified | The Live Viewer HTTP server has no limits for connections, request line size, or read time, and the process exits when accept fails |
-| [CTL-09](#ctl-09) | Low | Verified | The Live Viewer page stores an unchecked control reply and writes one of its fields into HTML with no escape |
-| [CTL-10](#ctl-10) | Low | Verified | The viewer server does not bind a status or log payload to the subject or the sender of its message |
-| [CTL-11](#ctl-11) | Low | Verified | The viewer server state has no bounds for strategy data from NATS |
-| [CTL-12](#ctl-12) | Low | Verified | The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking) |
-| [CTL-13](#ctl-13) | Low | Verified | The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject |
-| [CTL-14](#ctl-14) | Info | Verified | An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation |
-| [CTL-15](#ctl-15) | Info | Not verified | Different strategy IDs can map to the same NATS subjects, and a control request does not name its Strategy |
+| [CTL-07](#ctl-07) | Low | Verified | Different strategy IDs can map to the same NATS subjects, and a control request does not name its Strategy |
+| [CTL-08](#ctl-08) | Low | Verified | Each allowed browser origin gets strategy control, also the viewer web app that needs read access only |
+| [CTL-09](#ctl-09) | Low | Verified | The Live Viewer HTTP server has no limits for connections, request line size, or read time, and the process exits when accept fails |
+| [CTL-10](#ctl-10) | Low | Verified | The Live Viewer page stores an unchecked control reply and writes one of its fields into HTML with no escape |
+| [CTL-11](#ctl-11) | Low | Verified | The viewer server does not bind a status or log payload to the subject or the sender of its message |
+| [CTL-12](#ctl-12) | Low | Verified | The viewer server state has no bounds for strategy data from NATS |
+| [CTL-13](#ctl-13) | Low | Verified | The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking) |
+| [CTL-14](#ctl-14) | Low | Verified | The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject |
+| [CTL-15](#ctl-15) | Info | Verified | An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation |
+| [CTL-16](#ctl-16) | Info | Verified | The control listener publishes its response on any reply subject that a request names |
 
 <a id="ctl-01"></a>
 ### CTL-01 · Medium · Control commands can set the drawdown limits to off with no bound, and the change leaves no durable record
@@ -240,7 +241,27 @@ The same-origin check of the viewer server compares the authority of the Origin 
 **Verification.** One verifier examined the weakness and confirmed the two cases and all quoted lines at severity low. The verifier made no corrections.
 
 <a id="ctl-07"></a>
-### CTL-07 · Low · Each allowed browser origin gets strategy control, also the viewer web app that needs read access only
+### CTL-07 · Low · Different strategy IDs can map to the same NATS subjects, and a control request does not name its Strategy
+
+- Severity: Low. Status: Verified. Category: authorization.
+- Components: crates/core strategy_subjects; algo_mm_bot control listener; LiveViewer control relay and strategy map; crates/config strategy ID validation
+- Locations: `crates/core/src/strategy_subjects.rs:20`, `crates/core/src/strategy_subjects.rs:9`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:63`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:417`, `crates/live_viewer/src/control.rs:21`, `crates/config/src/validation.rs:1984`, `crates/live_viewer/src/state.rs:212`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:95`
+
+The function subject_token changes a strategy ID to lower case and changes each run of other characters to one underscore, thus two valid strategy IDs that are different only in letter case, in `-` and `_`, or in repeated or trailing separators get the same default control, status, and log subjects. The LiveViewer server removes strategy_id from a control request before it publishes the request, and StrategyControlCommand has no strategy or session field, thus each strategy process on the subject applies the command with no identity check. A set_mode or set_drawdown_params request for one Strategy then also changes the other Strategy, and the LiveViewer reads only the first reply and shows no indication of the second Strategy.
+
+**Impact.** A control request for one Strategy also applies to a second Strategy. A Strategy that must stay in Stopped mode can go to Normal mode, and its drawdown thresholds or high water mark can change. The two strategies also share the status subject, the log subject, and the default output directory, and two processes with an equal strategy ID replace the single LiveViewer entry of each other.
+
+**Evidence.**
+
+- `crates/core/src/strategy_subjects.rs:23`: `for ch in value.chars().flat_map(char::to_lowercase) {` subject_token makes all letters lower case. Lines 27-29 change each run of other characters to one `_`, and line 32 removes `_` at the two ends. The mapping from strategy ID to subject token is not one-to-one.
+- `crates/live_viewer/src/control.rs:22`: `.remove("strategy_id")` The LiveViewer server removes the strategy ID from the request before it publishes the payload (line 31). StrategyControlCommand (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:63) has no strategy or session field, and the listener parses and dispatches the payload at lines 417-419 with no identity check.
+
+**Recommendation.** Add the strategy ID and the session ID to each control request: keep strategy_id in the payload in crates/live_viewer/src/control.rs, add the fields to StrategyControlCommand, and make the control listener in crates/runtime/src/bin/algo_mm_bot/strategy_control.rs refuse a request for a different Strategy or session. This check also covers two processes that use an equal strategy ID string. In addition, make the mapping one-to-one: at start, refuse a strategy ID whose identifier is not equal to its subject_token result, or put the prod strategy ID in the subject token and in the LiveViewer map key.
+
+**Verification.** Two verifiers examined the weakness and confirmed all code facts, one at severity low and one at severity info for a broader record of how the subjects are built. They added that the LiveViewer reads only the first reply, that the collision applies only when the processes use the default control subject (the LiveViewer takes the control subject from the status payload first), and that a one-to-one token does not help when two processes use an equal strategy ID. A third report of the same weakness has no verdict, and the code supports its statements that this entry uses.
+
+<a id="ctl-08"></a>
+### CTL-08 · Low · Each allowed browser origin gets strategy control, also the viewer web app that needs read access only
 
 - Severity: Low. Status: Verified. Category: authorization.
 - Components: viewer server origin check (crates/live_viewer/src/http.rs); viewer web app setup procedure (docs/core-workflow/live-viewer/development.md, apps/live-viewer)
@@ -259,8 +280,8 @@ One origin list controls all endpoints of the viewer server, and `POST /strategy
 
 **Verification.** One verifier examined one member and confirmed the code and the documentation at severity low. The verifier added that the allowed origin also reads `/strategy-history`, that the control commands include drawdown limits and the high-water mark reset, and the `--read-only` instruction for the documentation.
 
-<a id="ctl-08"></a>
-### CTL-08 · Low · The Live Viewer HTTP server has no limits for connections, request line size, or read time, and the process exits when accept fails
+<a id="ctl-09"></a>
+### CTL-09 · Low · The Live Viewer HTTP server has no limits for connections, request line size, or read time, and the process exits when accept fails
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Live Viewer viewer server HTTP listener and event stream (crates/live_viewer/src/http.rs, crates/live_viewer/src/state.rs)
@@ -279,8 +300,8 @@ One origin list controls all endpoints of the viewer server, and `POST /strategy
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low; two more reviewers reported the same weakness with no verdict. The verifier corrected that engines and NATS subscriptions are shared between streams by instrument and are not a cost for each stream, that the memory estimate for each stream is not measured, and that a systemd task limit can stop thread creation before the file descriptor limit applies.
 
-<a id="ctl-09"></a>
-### CTL-09 · Low · The Live Viewer page stores an unchecked control reply and writes one of its fields into HTML with no escape
+<a id="ctl-10"></a>
+### CTL-10 · Low · The Live Viewer page stores an unchecked control reply and writes one of its fields into HTML with no escape
 
 - Severity: Low. Status: Verified. Category: web-security.
 - Components: viewer server control reply path (crates/live_viewer/src/control.rs, crates/live_viewer/src/http.rs); Live Viewer page render (crates/live_viewer/src/ui/viewer.js)
@@ -299,8 +320,8 @@ The viewer server returns the raw bytes of the first NATS reply to a control req
 
 **Verification.** Two verifiers examined one member and confirmed the code path from the NATS reply to `innerHTML`. One verifier kept severity medium. The other decreased it to low, because a local NATS attacker already has strategy control in the generated deployment. This entry uses low and the corrected impact.
 
-<a id="ctl-10"></a>
-### CTL-10 · Low · The viewer server does not bind a status or log payload to the subject or the sender of its message
+<a id="ctl-11"></a>
+### CTL-11 · Low · The viewer server does not bind a status or log payload to the subject or the sender of its message
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: viewer server strategy NATS worker (crates/live_viewer/src/nats.rs); viewer server state (crates/live_viewer/src/state.rs, crates/live_viewer/src/strategy_log.rs); control reply path (crates/live_viewer/src/control.rs)
@@ -319,8 +340,8 @@ The viewer server returns the raw bytes of the first NATS reply to a control req
 
 **Verification.** One verifier examined one member and confirmed each code fact at severity low. The verifier corrected one mitigation (a new session line shows for log batches only) and extended the recommendation to custom subjects and to the control reply. The market data ladder path that one member without a verdict reports is not in this entry.
 
-<a id="ctl-11"></a>
-### CTL-11 · Low · The viewer server state has no bounds for strategy data from NATS
+<a id="ctl-12"></a>
+### CTL-12 · Low · The viewer server state has no bounds for strategy data from NATS
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: viewer server state (crates/live_viewer/src/state.rs, crates/live_viewer/src/strategy_log.rs, crates/live_viewer/src/strategy_history.rs)
@@ -339,8 +360,8 @@ The viewer server returns the raw bytes of the first NATS reply to a control req
 
 **Verification.** One verifier examined one member and confirmed the growth without a limit at severity low. The verifier corrected three points: the snapshot is serialized one time for each change and not for each browser, the live instrument map is bounded by its TTL, and the claim that the kernel stops a strategy process is a guess. The page render failures that one member without a verdict reports are not in this entry.
 
-<a id="ctl-12"></a>
-### CTL-12 · Low · The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking)
+<a id="ctl-13"></a>
+### CTL-13 · Low · The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking)
 
 - Severity: Low. Status: Verified. Category: web-security.
 - Components: Live Viewer viewer server response headers (crates/live_viewer/src/http.rs); Live Viewer page controls (crates/live_viewer/src/ui/viewer.js)
@@ -359,8 +380,8 @@ The viewer server sends only `Content-Type`, `Content-Length`, `Cache-Control`, 
 
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low; a second reviewer reported the same weakness with no verdict. The verifier corrected the attack path: a `set_mode` change through the select element needs two guided interactions, so the realistic sequence is Details and then Reset HWM, and the headers belong in `send_response_with_headers`.
 
-<a id="ctl-13"></a>
-### CTL-13 · Low · The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject
+<a id="ctl-14"></a>
+### CTL-14 · Low · The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject
 
 - Severity: Low. Status: Verified. Category: injection.
 - Components: viewer server control path (crates/live_viewer/src/control.rs, crates/live_viewer/src/state.rs, crates/live_viewer/src/nats.rs); NatsClient publish path (crates/market_data/src/live_consume.rs)
@@ -379,8 +400,8 @@ The viewer server sends only `Content-Type`, `Content-Length`, `Cache-Control`, 
 
 **Verification.** Two verifiers examined one member and confirmed the redirect and the line injection from the code. They did not run a NATS server. One verifier kept severity medium. The other decreased it to low because the precondition gives the same impact through other paths in the generated deployment. Both added the 250 ms replacement condition and the subject binding fix. This entry uses low.
 
-<a id="ctl-14"></a>
-### CTL-14 · Info · An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation
+<a id="ctl-15"></a>
+### CTL-15 · Info · An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation
 
 - Severity: Info. Status: Verified. Category: risk-control-bypass.
 - Components: Live Viewer page controls (crates/live_viewer/src/ui/viewer.js); Strategy control validation (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs); Drawdown threshold check (crates/strategy/src/state.rs)
@@ -399,20 +420,22 @@ The Live Viewer page converts each drawdown field with `Number()`, so an empty f
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and line numbers, with severity info and no corrections. The verifier added that a status with no drawdown field also gives an empty draft; the writer of this entry did not check that added path again.
 
-<a id="ctl-15"></a>
-### CTL-15 · Info · Different strategy IDs can map to the same NATS subjects, and a control request does not name its Strategy
+<a id="ctl-16"></a>
+### CTL-16 · Info · The control listener publishes its response on any reply subject that a request names
 
-- Severity: Info (as reported). Status: Not verified. Category: other.
-- Components: crates/core/src/strategy_subjects.rs and the control listener
-- Locations: `crates/core/src/strategy_subjects.rs:9`, `crates/core/src/strategy_subjects.rs:23`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:94`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:422`, `crates/market_data/src/live_consume.rs:109`, `crates/live_viewer/src/control.rs:52`
+- Severity: Info. Status: Verified. Category: input-validation.
+- Components: algo_mm_bot control listener; LiveViewer control relay; market_data NatsClient
+- Locations: `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:422`, `crates/live_viewer/src/control.rs:52`, `crates/market_data/src/live_consume.rs:109`
 
-**Impact.** An operator can change the mode of a strategy that the operator did not select. No direct attack is known. This is a record of how the subjects are built and matched.
+The control listener publishes its response on the reply subject of a request with no check of that subject, and the documented NATS permissions give the strategy identity allow_responses: true. A requester with publish permission on a control subject can thus make the strategy identity publish one fixed-structure JSON message on a subject of its selection, for example a market data subject. This gives the requester no more than the control command already gives, and no direct attack is known; the LiveViewer reply inbox uses the process ID and a timestamp and is not random, and NatsClient::connect writes the SUB line for --strategy-control-subject with no subject check.
+
+**Impact.** The strategy identity publishes one control response on a subject that the requester selects. A market data consumer cannot parse this message as an envelope. No direct attack is known.
 
 **Evidence.**
 
-- `crates/core/src/strategy_subjects.rs:23-30`: `for ch in value.chars().flat_map(char::to_lowercase) { if ch.is_ascii_alphanumeric() { token.push(ch); ... } else if !last_was_separator { token.push('_');`
-- `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:422-423`: `if let Some(reply) = message.reply { if let Err(error) = publish_control_response(&mut client, &reply, &response) {`
+- `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:423`: `if let Err(error) = publish_control_response(&mut client, &reply, &response) {` The listener publishes on message.reply (line 422) with no check of the subject.
+- `crates/live_viewer/src/control.rs:52`: `"_INBOX.live_viewer.{}.{}",` The reply inbox uses the process ID and the time in nanoseconds (lines 53-54). It is not random.
 
-**Recommendation.** At start, make the strategy process refuse a strategy_id whose token is different from the ID after the prefix is removed and the letters are made lower case. Publish a control response only on a reply subject that starts with _INBOX.
+**Recommendation.** In the control listener loop in crates/runtime/src/bin/algo_mm_bot/strategy_control.rs, publish a control response only when the reply subject starts with `_INBOX.`. In request_control in crates/live_viewer/src/control.rs, add a random part to the inbox name. Check --strategy-control-subject for an empty value and white space before NatsClient::connect writes the SUB line.
 
-**Verification.** 1 of 1 verifier checks confirm the weakness. Verification is not complete. 3 reviewers reported it independently.
+**Verification.** One verifier examined this behavior and confirmed the code facts at severity info. The verifier added the bounded effect on a market data subject and corrected one line number for the control subject default (lines 95-96, not line 94).

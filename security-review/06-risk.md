@@ -4,160 +4,156 @@ This file has the findings with the prefix `RSK` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [RSK-01](#rsk-01) | High | Not verified | Actors use fair value with no price bound against the book of the traded instrument |
-| [RSK-02](#rsk-02) | Medium | Verified | A Feed that loses its seed after it was valid holds the Actors but cancels no open order |
-| [RSK-03](#rsk-03) | Medium | Verified | One far order or one very small order moves PriceForSize and PriceForNotional, because the default book walk has no depth limit and the depth limit starts at the best level |
-| [RSK-04](#rsk-04) | Medium | Verified | The order manager does not compare the price or the fee of a fill with the order |
-| [RSK-05](#rsk-05) | Medium | Verified | A batch that fails before the send leaves cancels marked as sent, and the shutdown that follows does not cancel those orders |
+| [RSK-01](#rsk-01) | Medium | Verified | A Feed that becomes unseeded after it was valid holds the Actors but cancels no open order, and a change to `Stopped` mode cancels nothing during that hold |
+| [RSK-02](#rsk-02) | Medium | Verified | One far order or one very small order moves PriceForSize and PriceForNotional: the default book walk has no depth limit, and the depth limit starts at the best level |
+| [RSK-03](#rsk-03) | Medium | Verified | The order manager does not compare the price or the fee of a fill with the order, so one forged KURU2 passive fill can make the drawdown check ineffective |
+| [RSK-04](#rsk-04) | Medium | Verified | A batch that fails before the send leaves cancels marked as sent, and the shutdown that follows does not cancel those orders |
+| [RSK-05](#rsk-05) | Medium | Verified | No bound limits the distance of an order price from the book of the traded instrument, and Actors use each valid fair value without a check |
 | [RSK-06](#rsk-06) | Low | Verified | A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks |
 | [RSK-07](#rsk-07) | Low | Verified | A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel |
 | [RSK-08](#rsk-08) | Low | Verified | A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so |
-| [RSK-09](#rsk-09) | Low | Verified | Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields |
-| [RSK-10](#rsk-10) | Low | Verified | Graceful shutdown returns a success status while orders are still open |
-| [RSK-11](#rsk-11) | Low | Verified | HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names |
-| [RSK-12](#rsk-12) | Low | Verified | One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid |
-| [RSK-13](#rsk-13) | Low | Verified | SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels |
-| [RSK-14](#rsk-14) | Low | Verified | The PnL monitor accepts a PnL mark that is not finite, and the drawdown limits then do not operate |
-| [RSK-15](#rsk-15) | Low | Verified | A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control |
-| [RSK-16](#rsk-16) | Low | Verified | OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning |
-| [RSK-17](#rsk-17) | Low | Verified | Some config sections accept unknown keys, and all sections accept duplicate keys without an error |
-| [RSK-18](#rsk-18) | Low | Verified | Source Signals do not read Feed validity, so the first PnL mark and stateful Signals keep values from a Feed that is not valid |
-| [RSK-19](#rsk-19) | Low | Verified | The Feed accepts prices and quantities that are not finite; a NaN price can panic the sort of a book snapshot or corrupt the book while the Feed stays valid |
-| [RSK-20](#rsk-20) | Low | Verified | Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with |
-| [RSK-21](#rsk-21) | Low | Not verified | A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns |
-| [RSK-22](#rsk-22) | Low | Not verified | Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset |
-| [RSK-23](#rsk-23) | Low | Not verified | EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples |
-| [RSK-24](#rsk-24) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning |
-| [RSK-25](#rsk-25) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
+| [RSK-09](#rsk-09) | Low | Verified | Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset |
+| [RSK-10](#rsk-10) | Low | Verified | Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields |
+| [RSK-11](#rsk-11) | Low | Verified | EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples |
+| [RSK-12](#rsk-12) | Low | Verified | Graceful shutdown returns a success status while orders are still open |
+| [RSK-13](#rsk-13) | Low | Verified | HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names |
+| [RSK-14](#rsk-14) | Low | Verified | One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid |
+| [RSK-15](#rsk-15) | Low | Verified | SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels |
+| [RSK-16](#rsk-16) | Low | Verified | A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control |
+| [RSK-17](#rsk-17) | Low | Verified | OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning |
+| [RSK-18](#rsk-18) | Low | Verified | Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN |
+| [RSK-19](#rsk-19) | Low | Verified | Some config sections accept unknown keys, and all sections accept duplicate keys without an error |
+| [RSK-20](#rsk-20) | Low | Verified | The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid |
+| [RSK-21](#rsk-21) | Low | Verified | The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity |
+| [RSK-22](#rsk-22) | Low | Verified | Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with |
+| [RSK-23](#rsk-23) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning |
+| [RSK-24](#rsk-24) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
 
 <a id="rsk-01"></a>
-### RSK-01 · High · Actors use fair value with no price bound against the book of the traded instrument
-
-- Severity: High (as reported). Status: Not verified. Category: input-validation.
-- Components: Actors (ActorContext::fair_value_number, Aggressor, Quoter), Engine level update handling, strategy risk gates
-- Locations: `crates/actors/src/lib.rs:137`, `crates/actors/src/aggressor.rs:41`, `crates/actors/src/aggressor.rs:42`, `crates/actors/src/helpers.rs:248`, `crates/actors/src/quoter.rs:193`, `crates/actors/src/quoter/levels.rs:240`, `crates/engine/src/market_data_engine.rs:1111`, `crates/signals/src/signals/midpoint.rs:69`
-
-**Attacker.** A party that controls or changes an input of the valuation: a malicious or compromised reference venue stream, data vendor, relay, or RPC node; a publisher on the live stream (each local process when NATS has no authentication); or a market participant that moves a thin reference book or pool with real trades. To get the money, the attacker also trades on the venue of the strategy.
-
-**Preconditions.** The strategy is in `Normal` or `ReducePosition` mode. It has an Aggressor, or a Quoter without `post_only`, or the attacker also controls the Feed of the traded instrument. `max_order_quote_notional` is not set, or the false price stays below it.
-
-**Attack path.**
-
-1. The attacker changes an input of the valuation. Examples: a forged level update for the reference instrument, a venue stream that sends false prices, real trades that move a thin reference pool.
-2. The Feed stores each price without a check. For a level venue, `apply_book_update` uses `apply_book_update_uncrossed` (crates/engine/src/market_data_engine.rs:1103-1111). A new bid above the asks removes these asks (crates/feed/src/lib.rs:776-783). The book is then not crossed, so `Feeds::is_valid_at` stays true (crates/engine/src/feeds.rs:102-105) and the crossed-book cancel does not start.
-3. `Midpoint` is valid for each positive pair that is not crossed, also for an infinite ask price (crates/signals/src/signals/midpoint.rs:67-74). `Expression` divides without a check (crates/signals/src/signals/expression.rs:188). `set_value_and_validity` marks each value valid (crates/signals/src/lib.rs:1145-1151).
-4. `ActorContext::fair_value_number` returns the number when `is_valid` is true (crates/actors/src/lib.rs:133-138). It does not check that the number is finite, positive, or near the book.
-5. The Aggressor computes `buy_limit` and `sell_limit` from the fair value only (crates/actors/src/aggressor.rs:41-42). `executable_sell` returns the limit when the best bid is at or above it (crates/actors/src/helpers.rs:245-249). The Aggressor sends an IOC for the full `quantity` at this limit (aggressor.rs:94-110). A Quoter prices its quotes from the fair value in the same way (crates/actors/src/quoter.rs:192-203).
-6. `gate_intent` checks the strategy mode and the side only (crates/strategy/src/runtime.rs:692-734). `submit_order` checks only that the price is positive and finite (crates/execution/src/manager.rs:372-373). The per-order caps are optional (crates/execution/src/limits.rs:13-14).
-7. The orders go to the venue. The attacker has resting orders at the false price on the venue and gets the fills. The Actor continues until the position is at `iterations_max`, which counts base units and not quote value. The attacker then moves the valuation in the opposite direction.
-8. Without `pnl_mark_signal`, the PnL mark signal is the valuation of the Actor (crates/strategy/src/engine.rs:1454-1459). The drawdown monitor then marks the position at the false value.
-
-**Impact.** The strategy buys above or sells below the market price, up to `iterations_max` times `quantity` for each Actor and direction, and again after each reversal. A standard-library model of the Aggressor arithmetic gives these results for a best bid of 0.0300 and a tick of 0.000001: a valuation of 0.015 gives an IOC sell limit of 0.015003, and a valuation of 1e-12 gives a sell limit of one tick. A valuation of +infinity makes an order with an infinite price. The order manager returns an error and the strategy process stops (see engine-risk-6). A valuation of NaN makes a single-level Quoter cancel, but a Quoter with `num_levels` larger than 1 keeps its ladder, because each comparison with NaN is false (crates/actors/src/quoter/levels.rs:231-241).
-
-**Evidence.**
-
-- `crates/actors/src/lib.rs:133-137`: `` `pub fn fair_value_number(&self) -> Option<f64> { if !self.fair_value.is_valid { return None; } self.fair_value.value.as_f64()` crates/actors/src/aggressor.rs:41-42 `let buy_limit = fair_value * (1.0 - edges.buy_edge_bps / 10_000.0);` `let sell_limit = fair_value * (1.0 + edges.sell_edge_bps / 10_000.0);` crates/actors/src/helpers.rs:247-248 `let limit_price = limit_on_tick(limit_price, tick_size, f64::ceil);` `(bid.price >= limit_price).then_some(limit_price)` crates/signals/src/signals/midpoint.rs:69-71 `if bid.price > 0.0 && ask.price > 0.0 && bid.price <= ask.price => { Some((bid.price + ask.price) / 2.0)` crates/signals/src/signals/expression.rs:188 `BinaryOp::Div => left / right,` crates/signals/src/lib.rs:1146 `Some(value) => (value, true),` crates/engine/src/market_data_engine.rs:1111 `true => feed.apply_book_update_uncrossed(&update),` crates/strategy/src/engine.rs:1458 `.or_insert_with(|| actor.valuation().clone());` crates/execution/src/manager.rs:372 `validate_positive_finite("price", draft.price)?;` crates/execution/src/limits.rs:13-14 `pub max_base_quantity: Option<f64>,` `pub max_quote_notional: Option<f64>,` crates/actors/src/quoter/levels.rs:234-240 `if resting_edge_bps < cancel_outward_edge_bps || (resting_edge_bps > cancel_inward_edge_bps && improves_quote(...)) { None } else { Some(index) }` ``
-
-**Existing mitigations.** `Midpoint` rejects prices that are not positive and a crossed book. The Feed checks find a Feed that is not seeded, stale, gapped, or crossed. A post-only Quoter does not send a quote that crosses the book of its instrument (crates/actors/src/quoter.rs:405-407). The optional caps `max_order_quantity` and `max_order_quote_notional` stop an order above the cap (crates/execution/src/limits.rs:20-72); the quote cap does not stop a sale at a low price. `iterations_max` and the optional `max_short_position` limit the position in base units. The drawdown thresholds exist, but they use the same valuation by default. A live strategy starts in `Stopped` mode.
-
-**Recommendation.** Make `fair_value_number` and `side_fair_value_number` return `None` for a value that is not finite or not positive. Add a price band to the risk gates: refuse an order whose price is more than a configured distance through the opposite best price of the instrument, and refuse a fair value that changes more than a configured ratio in one cycle. Use a different signal than the valuation as the default PnL mark, or compare the two. Require `max_order_quote_notional` for live trading.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Verification is not complete. 2 reviewers reported it independently.
-
-<a id="rsk-02"></a>
-### RSK-02 · Medium · A Feed that loses its seed after it was valid holds the Actors but cancels no open order
+### RSK-01 · Medium · A Feed that becomes unseeded after it was valid holds the Actors but cancels no open order, and a change to `Stopped` mode cancels nothing during that hold
 
 - Severity: Medium. Status: Verified. Category: risk-control-bypass.
-- Components: StrategyEngine cycle (collect_cycle_from), Engine book snapshot handling, Actor evaluation
-- Locations: `crates/strategy/src/engine.rs:891`, `crates/strategy/src/engine.rs:875`, `crates/strategy/src/engine.rs:353`, `crates/strategy/src/runtime.rs:628`, `crates/engine/src/market_data_engine.rs:987`, `crates/feed/src/lib.rs:527`, `crates/runtime/src/bin/algo_mm_bot.rs:2014`, `crates/runtime/src/bin/algo_mm_bot/feed_silence.rs:80`
+- Components: crates/strategy StrategyEngine (collect_cycle_from, on_manual_control); crates/engine MarketDataEngine::apply_book_snapshot; crates/feed Feed::from_levels; crates/runtime algo_mm_bot live loop; docs/architecture/feed-validity.md
+- Locations: `crates/strategy/src/engine.rs:891`, `crates/strategy/src/engine.rs:875`, `crates/strategy/src/engine.rs:353`, `crates/engine/src/market_data_engine.rs:987`, `crates/feed/src/lib.rs:527`, `crates/runtime/src/bin/algo_mm_bot.rs:2014`, `crates/runtime/src/bin/algo_mm_bot/live.rs:759`, `docs/architecture/feed-validity.md:46`
 
-**Attacker.** A publisher on the live stream subject of one Feed of the strategy. No attacker is necessary for the base case: the documentation says that the Binance diff-depth recorder publishes an empty venue snapshot when it loses the book.
+A book snapshot with no levels on a level venue Feed makes a seeded Feed unseeded again. The strategy cycle then returns before it evaluates an Actor, and the strategy process sends cancels only for the stale, crossed, and gapped cases. The open orders stay on the venue at their last prices while no price is evaluated. A change to `Stopped` mode during this hold uses the same early return, so it also sends no cancel.
 
-**Preconditions.** The strategy has resting orders. One Feed in its config is a level venue Feed, for which the strategy process applies venue snapshots after seeding. For an order-by-order Feed, the attacker first changes the publisher session and then sends an empty recorder book snapshot.
+**Attacker.** No attacker is necessary. A level venue recorder that loses its book publishes a book snapshot with no levels; the documentation names the Binance diff-depth recorder. A party that fills the old quotes gets the benefit. A publisher on the live stream subject of the Feed can cause the same condition, but the documentation already accepts that such a publisher can replace a book.
+
+**Preconditions.** The strategy has resting orders. One Feed in the strategy config is a level venue Feed, and it was valid before. The source continues to send envelopes for the Feed, so the Feed does not become silent.
 
 **Attack path.**
 
-1. An envelope with a venue snapshot without bid and ask levels comes for a Feed, for example `{"type":"BookSnapshot","bids":[],"asks":[]}`.
-2. `without_seeded_recorder_snapshots` lets a venue snapshot of a level venue through (crates/runtime/src/bin/algo_mm_bot.rs:2009-2016).
-3. `apply_book_snapshot` replaces the Feed (crates/engine/src/market_data_engine.rs:978-987). `Feed::from_levels` sets `valid` to false when the two sides are empty (crates/feed/src/lib.rs:527).
-4. In `collect_cycle_from`, `feeds_valid` is false. Only `cancel_all_on_newly_crossed_feed` can cancel (crates/strategy/src/engine.rs:874-875). The function returns before it evaluates an Actor (engine.rs:891-937). No cancel goes out.
-5. Each later cycle returns in the same way. The resting orders keep their last prices while the market moves.
-6. An operator sets `Stopped` mode. `on_manual_control` calls `collect_cycle` with forced evaluation (engine.rs:349-359), but the same return applies. A drawdown stop in `mark_to_pnl_mark_values` has the same result. The Quoter cancels only in `on_signal_update`, which does not run.
-7. The orders stay until an order event comes (`cancel_all_intents`, engine.rs:779-780), the Feed has no envelope for 30 s or 90 s, the Feed is valid again, or the process shuts down. An attacker sends the empty snapshot again after each new seeding. Each envelope resets the silence timer (crates/runtime/src/bin/algo_mm_bot/feed_silence.rs:80-83).
-8. Related: `collect_actor_intents_phase` skips an Actor when the book or the valuation snapshot of its instrument is absent (crates/strategy/src/runtime.rs:628-633), so that Actor cannot cancel its orders either.
+1. An envelope for a seeded level venue Feed has a book snapshot with no bid level and no ask level.
+2. `without_seeded_recorder_snapshots` returns the packet unchanged, because the update is not a recorder book snapshot and the venue is not order-by-order (crates/runtime/src/bin/algo_mm_bot.rs:2009-2016).
+3. `apply_book_snapshot` builds a new Feed with `Feed::from_levels` and replaces the old Feed (crates/engine/src/market_data_engine.rs:978-987). `from_levels` sets `valid` to false when the two sides are empty (crates/feed/src/lib.rs:527).
+4. In `collect_cycle_from`, only `cancel_all_on_newly_crossed_feed` can add cancels before the return (crates/strategy/src/engine.rs:874-875). An empty book is not crossed. The branch `if !feeds_valid` returns at line 936 with only crossed cancels and owed rate-limit cancels (crates/strategy/src/engine.rs:891-937). No Actor runs.
+5. The live loop calls `cancel_all_for_invalid_feed` only for the stale, silent, and gapped holds (crates/runtime/src/bin/algo_mm_bot/live.rs:759, 797, 851). No call site exists for a Feed that becomes unseeded.
+6. Each envelope for the Feed resets the silence timer (crates/runtime/src/bin/algo_mm_bot/feed_silence.rs:80-83). The orders keep their last prices while the market moves.
+7. An operator sets `Stopped` mode. `on_manual_control` calls `collect_cycle` with forced evaluation (crates/strategy/src/engine.rs:349-359), but the `!feeds_valid` return applies first. The Quoter cancels only when it runs (crates/actors/src/quoter.rs:118-119), and it does not run. A drawdown stop in the same cycle has the same result.
+8. The orders stay until an order event comes, the Feed has no envelope for the silence limit, the Feed is valid again, or the process shuts down.
 
-**Impact.** The strategy has quotes on the book while it evaluates no price. Other parties can fill these quotes at old prices. One sweep can fill all resting orders before the first order event causes the cancels. An operator who sets `Stopped` mode gets a strategy that still has open orders. The loss is limited to the resting quantity times the price move.
+**Impact.** The strategy has quotes on the book while it evaluates no price. Other parties can fill these quotes at old prices. One sweep can fill all resting orders before the first order event causes the cancels. An operator who sets `Stopped` mode gets a strategy that still has open orders. The loss is not more than the resting quantity times the price move.
 
 **Evidence.**
 
-- `crates/strategy/src/engine.rs:891`: `` `if !feeds_valid` (start of the early return, lines 891-937) crates/strategy/src/engine.rs:874-875 `let mut crossed_cancels = self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;` crates/feed/src/lib.rs:527 `let valid = !buy_levels.is_empty() || !sell_levels.is_empty();` crates/engine/src/market_data_engine.rs:987 `*self.feeds.at_mut(index) = feed;` crates/runtime/src/bin/algo_mm_bot.rs:2014-2015 `if !packet.updates().iter().any(needs_a_look) { return Some(packet);` crates/strategy/src/runtime.rs:628 `let Some(book) = books.get(&slot.instrument) else {` :629 `continue;` docs/architecture/feed-validity.md:11-12 `Stale, crossed, and gapped feeds cancel every open order; an unseeded feed leaves resting orders alone.` docs/architecture/feed-validity.md:46 `Resting orders: left alone for an unseeded feed (a strategy has none before its feeds first seed)` docs/architecture/feed-validity.md:99 `Seeding is not a latch:` ``
+- `crates/strategy/src/engine.rs:891`: `if !feeds_valid` Start of the early return. The block returns at line 936 before the Actor evaluation, also when the evaluation is forced.
+- `crates/strategy/src/engine.rs:875`: `self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;` The only cancel source before the return. It reacts to a crossed Feed, not to an unseeded Feed.
+- `crates/feed/src/lib.rs:527`: `let valid = !buy_levels.is_empty() || !sell_levels.is_empty();` A snapshot with no levels gives a Feed that is not valid.
+- `crates/engine/src/market_data_engine.rs:987`: `*self.feeds.at_mut(index) = feed;` The new Feed replaces the seeded Feed.
+- `crates/runtime/src/bin/algo_mm_bot.rs:2014`: `if !packet.updates().iter().any(needs_a_look) {` A venue snapshot of a level venue goes to the engine after seeding.
+- `docs/architecture/feed-validity.md:46`: `- Resting orders: left alone for an unseeded feed (a strategy has none before` The documented reason is true only before the first seeding. Line 99 says that seeding is not a latch.
 
-**Existing mitigations.** A Feed without an envelope for 30 s (off-chain) or 90 s (on-chain) becomes stale, and the strategy process then cancels all orders. After a Feed was valid and is invalid, each order event causes a cancel of all orders (crates/strategy/src/engine.rs:779-780). A process shutdown cancels directly, without the Actors (crates/strategy/src/engine.rs:546-554). The documentation states the behavior for an unseeded Feed, but its reason is true only before the first seeding.
+**Existing mitigations.** A Feed with no envelope for 30 s (off-chain) or 90 s (on-chain) becomes stale, and the strategy process then cancels all orders. While a Feed that was valid is invalid, each order event causes a cancel of all cancelable orders (crates/strategy/src/engine.rs:779-780). A process shutdown cancels directly, without the Actors (crates/strategy/src/engine.rs:546-554). A seeded order-by-order Feed drops venue book snapshots (crates/runtime/src/bin/algo_mm_bot.rs:2027-2043). The documentation states the behavior for an unseeded Feed.
 
-**Recommendation.** Cancel all open orders on each change of a Feed from valid to invalid, also for the unseeded case. When the strategy mode changes to a cancel-only mode, call `cancel_all_open_orders_with` directly. Do not make this cancel depend on Feed validity, on a book, or on Actor evaluation.
+**Recommendation.** In `collect_cycle_from` (crates/strategy/src/engine.rs), adjacent to the call of `cancel_all_on_newly_crossed_feed`, cancel all open orders when `feed_invalid_since_seen_valid` changes from false to true. Use the same path as `cancel_all_for_invalid_feed`, and write a log entry. In `on_manual_control`, when the mode permits only cancels, call `cancel_all_open_orders` directly. Do not make this cancel depend on Feed validity, on a book, or on Actor evaluation. Correct docs/architecture/feed-validity.md lines 11-12 and 46-47. Add a test with a resting order and a book snapshot with no levels.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: The severity and the attack path stay. Two small corrections. (1) The attacker variant adds little: a publisher on the live stream subject can already replace a book through a new publisher session, which docs/architecture/feed-validity.md records as an accepted risk. The important cases are the base case without an attacker (a level venue recorder that loses the book) and the `Stopped` mode change that cancels nothing. (2) The title is too wide for `Stopped` mode. For a stale, crossed, or gapped Feed the strategy process already cancels all open orders, so the `Stopped` gap has an effect only when the Feed is unseeded after it was valid.
+**Verification.** Two verifiers examined the weakness and confirmed each step in the code at severity medium. They corrected two points: the live stream publisher variant adds little, and the `Stopped` mode gap has an effect only when the Feed is unseeded after it was valid, because the stale, crossed, and gapped cases already cancel all open orders.
 
-<a id="rsk-03"></a>
-### RSK-03 · Medium · One far order or one very small order moves PriceForSize and PriceForNotional, because the default book walk has no depth limit and the depth limit starts at the best level
+<a id="rsk-02"></a>
+### RSK-02 · Medium · One far order or one very small order moves PriceForSize and PriceForNotional: the default book walk has no depth limit, and the depth limit starts at the best level
 
 - Severity: Medium. Status: Verified. Category: configuration-default.
-- Components: crates/signals: book walk (book_pricing.rs), PriceForSize, PriceForNotional. Documentation: docs/concepts/signals.md.
-- Locations: `crates/signals/src/signals/price_for_size.rs:69`, `crates/signals/src/signals/price_for_notional.rs:71`, `crates/signals/src/book_pricing.rs:176`, `crates/signals/src/book_pricing.rs:195`, `crates/signals/src/book_pricing.rs:407`, `crates/signals/src/signals/book_price.rs:65`, `crates/signals/src/signals/price_for_size.rs:368`, `docs/concepts/signals.md:49`
+- Components: crates/signals book walk (book_pricing.rs); crates/signals PriceForSize and PriceForNotional; src/algo_trading/signals/book.py; docs/concepts/signals.md; crates/actors Quoter and Aggressor
+- Locations: `crates/signals/src/signals/price_for_size.rs:69`, `crates/signals/src/signals/price_for_notional.rs:71`, `crates/signals/src/book_pricing.rs:406`, `crates/signals/src/book_pricing.rs:407`, `crates/signals/src/signals/book_price.rs:65`, `src/algo_trading/signals/book.py:109`, `docs/concepts/signals.md:49`, `docs/reference/signal-types.md:96`
+
+`max_depth_bps` is optional for PriceForSize and PriceForNotional, and the default is no depth limit. On a thin side, one resting order far from the market then counts as depth and gives a valid Signal with a wrong price. When a limit is set, the limit starts at the best level with no check of its quantity, so one very small order inside a wide spread puts the real depth outside the limit. A market participant thus moves a valuation or a PnL mark signal with an order that has almost no cost.
 
 **Attacker.** A market participant who can put resting orders on the venue of a walked instrument.
 
-**Preconditions.** Case A: the Signal has no `max_depth_bps`, which is the default of the Rust Signal and of the Python class. The displayed quantity near the best price on one side is less than the target. The Feed keeps the far level: a Feed of a venue without a depth cap keeps all levels (order-by-order venues are in this group), and a capped Feed keeps a minimum of 20 levels on a side. Case B: the Signal has `max_depth_bps`, and the spread is larger than the limit. In the two cases, the valuation or the PnL mark signal uses the Signal.
-
-**Attack path.** Case A (stray order, default parameters): 1. The Strategy uses PriceForSize or PriceForNotional without `max_depth_bps` (price_for_size.rs:69; src/algo_trading/signals/book.py:109). The example in docs/concepts/signals.md:49-59 has this shape. 2. The near depth on one side is less than the target. The Signal is invalid (book_pricing.rs:192-193). 3. The attacker puts a resting order far from the market on that side. The test uses 0.5 units at 100 and then a 5-unit bid at 0.02. 4. `extend_until` walks all levels until the cumulative quantity gets to the target (book_pricing.rs:176-190). `depth_limit_price` returns no limit (book_pricing.rs:406). 5. The Signal becomes valid with the price 50.01 (price_for_size.rs:367-369). The `mean` metric gives (50.01 + 101) / 2 = 75.5 (book_price.rs:64-65). 6. The Quoter computes its prices from this fair value (crates/actors/src/quoter.rs:192-195). `post_only` is false by default (crates/config/src/actor_config.rs:210-211). An Aggressor sends an IOC order when the book is inside the wrong limit (crates/actors/src/aggressor.rs:41-52). 7. The same number is a PnL mark. One mark increases the high-water mark (crates/strategy/src/state.rs:186-188). When the attacker cancels the order, the drawdown can be larger than the threshold (state.rs:190-203). Case B (dust order, with a limit): 1. The Signal uses `max_depth_bps=25` and `invalid_if_out_of_size=false`, the defaults of the Python fit signals (src/algo_trading/fit_signals/book.py:83-84). 2. The real bids are at 100 and the best ask is at 101. The attacker puts a bid of 0.001 units at 100.9. 3. `depth_limit_price` measures the limit from the best level, without a check of its quantity (book_pricing.rs:407-410). The limit is 100.648. The real bids are now outside the limit. 4. The remaining quantity uses the limit price (book_pricing.rs:195-199). The bid price moves from 100 to 100.65, and `mean` moves 32 bps. 5. With `invalid_if_out_of_size=true`, the Signal becomes invalid (book_pricing.rs:192-193) and the Quoter cancels its orders (crates/actors/src/quoter.rs:122-123).
-
-**Impact.** The attacker moves the fair value and the PnL mark with an order that has almost no cost. Case A changes an invalid Signal into a valid Signal with a wrong price. A Quoter sends quotes around the wrong fair value, and an order can cross the book. An Aggressor can buy or sell at the wrong limit. The Position limits and the per-order limits put a limit on the loss. One wrong PnL mark increases the high-water mark; when the order goes away, the drawdown control can put the Strategy in `ReducePosition` or `Stopped` mode. In case B with `invalid_if_out_of_size=true`, one dust order stops the quotes. I confirmed the numbers with a standalone model that also reproduces the repository test values.
-
-**Evidence.**
-
-- `crates/signals/src/signals/price_for_size.rs:69`: `` `let max_depth_bps = optional_f64_param(config, "max_depth_bps")?;` crates/signals/src/book_pricing.rs:406-407: `let depth_multiplier = max_depth_bps? / 10_000.0; let best_price = feed_levels.front()?.price;` crates/signals/src/book_pricing.rs:198-199: `let remaining_price = shortfall_price.unwrap_or(level.price); (level.cumulative_notional + remaining * remaining_price) / target_qty` crates/signals/src/signals/price_for_size.rs:367-368: `// The stray bid counts as depth, so the unbounded walk stays valid.` `assert_signal_number_close(&runtime, "PriceForSize:unbounded", 50.0 + 0.5 * 0.02);` crates/signals/src/signals/book_price.rs:65: `(Some(bid), Some(ask)) => Some((bid + ask) / 2.0),` docs/reference/signal-types.md:96: "The default is no depth limit." docs/core-workflow/signal-library.md:179-183: "Without it, a stray far-away order can dominate the walk; for example, a 2-cent bid behind about $1,000 of real XAUt0 depth priced a $1,000 sale near zero. `invalid_if_out_of_size=True` alone does not protect against this" src/algo_trading/signals/book.py:109: `max_depth_bps: int | float | None = None,` crates/feed/src/lib.rs:1476-1477: `if levels.len() <= MIN_RETAINED_LEVELS { return levels.len();` ``
-
-**Existing mitigations.** The `max_depth_bps` parameter is available. The Python fit signals and signal families use 25 bps by default (src/algo_trading/fit_signals/book.py:21, 84). docs/core-workflow/signal-library.md:14-17 and 177-183 give a warning. PriceForRestingQuantity makes `max_depth_bps` mandatory (crates/signals/src/signals/price_for_resting_quantity.rs:69). A capped Feed drops levels more than 200 bps from the midpoint when a side has more than 20 levels (crates/feed/src/lib.rs:34-38). `iterations_max` and `ExecutionLimits` put a limit on the loss. The spread filter recipe makes a midpoint invalid when the spread is wide (docs/core-workflow/signal-library.md:68-78).
-
-**Recommendation.** Make `max_depth_bps` mandatory for PriceForSize and PriceForNotional, or give it a finite default. Do not let a level with a very small quantity set the limit: measure the limit from the price at which a minimum quantity is available. Before the `mean` metric, make sure that the bid price is not more than the ask price. Put `max_depth_bps` in the examples of docs/concepts/signals.md. Add a price band between the fair value and the book in the Actors.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: No change to the severity. Two calibrations: (1) Case A has its full effect only on venues without a Feed depth cap (order-by-order venues and Hyperliquid). On a capped venue with more than 20 levels on a side, the wrong price stays within approximately 200 bps of the midpoint. (2) Case B with `invalid_if_out_of_size=false` has a small effect. The dust order is a real best bid, and the walked price stays within `max_depth_bps` of it; a Midpoint moves by a larger quantity for the same order. The important effect of Case B is with `invalid_if_out_of_size=true`: one dust order inside a spread that is wider than the limit makes the Signal invalid, and the Quoter cancels its orders.
-
-<a id="rsk-04"></a>
-### RSK-04 · Medium · The order manager does not compare the price or the fee of a fill with the order
-
-- Severity: Medium. Status: Verified. Category: risk-control-bypass.
-- Components: Order manager fill validation, PnL monitor (StrategyState), KURU2 passive fills from market data
-- Locations: `crates/execution/src/transitions.rs:129`, `crates/execution/src/transitions.rs:132`, `crates/strategy/src/state.rs:186`, `crates/strategy/src/state.rs:190`, `crates/strategy/src/state.rs:272`, `crates/strategy/src/engine.rs:766`, `crates/strategy/src/engine.rs:1207`, `crates/runtime/src/lib.rs:187`
-
-**Attacker.** A party that can cause a fill event with false values: a publisher on the KURU2 live stream subject (the strategy process makes KURU2 passive fills from market data), or a malicious venue API, relay, or RPC node that an order entry adapter reads.
-
-**Preconditions.** The strategy has an open order, or an order that it canceled less than two minutes ago. For the KURU2 path the attacker knows the venue order ID, which is public on the chain.
+**Preconditions.** Case A: the Signal has no `max_depth_bps`. The displayed quantity near the best price on one side is less than the target. The Feed keeps the far level: a Feed of a venue without a depth cap keeps all levels (Hyperliquid, Kuru, KURU2, Perpl, Crystal), and a capped Feed keeps all levels of a side with 20 levels or fewer. Case B: the Signal has `max_depth_bps`, and the spread is larger than the limit. In the two cases, the valuation or the PnL mark signal of the strategy uses the Signal.
 
 **Attack path.**
 
-1. The attacker publishes a KURU2 `TradeOrder` update. `order_id` is the venue order ID of a resting sell order of the strategy. `maker_side` is sell. `filled_size` is not more than the remaining quantity. `price` is 1e30, or `maker_fee_quote` is -1e30.
-2. `Kuru2PassiveFill::new` copies the price, the quantity, and the fee from the update (crates/runtime/src/lib.rs:182-192). `process_kuru_market_data_order_fills` gives the fill to `on_order_event` (crates/runtime/src/lib.rs:59-79).
-3. `apply_fill` checks that the price and the quantity are positive and finite, that the fee is finite, the side, and the remaining quantity (crates/execution/src/transitions.rs:129-168). It does not compare the price with the limit price of the order. It has no limit for the fee.
-4. `StrategyState::apply_fill` adds `price * quantity - fee` to `quote_pnl` (crates/strategy/src/state.rs:266-275).
-5. `mark_to_position_value_at` sets the high-water mark to the new PnL of 1e30 (state.rs:185-188). A later loss is smaller than the f64 step at 1e30, so `drawdown` stays 0 (state.rs:190). The thresholds do not trigger again.
-6. Variant: a false buy fill at a large price gives a large drawdown and `Stopped` mode.
-7. Variant: `pnl_mark_values_from` accepts each valid PnL mark value (crates/strategy/src/engine.rs:1203-1207). A NaN mark gives a NaN drawdown, and the two threshold comparisons are false. An infinite mark with a long position sets the high-water mark to infinity, and the next finite mark sets `Stopped` mode.
+1. Case A. The strategy uses PriceForSize or PriceForNotional without `max_depth_bps` (crates/signals/src/signals/price_for_size.rs:69, src/algo_trading/signals/book.py:109). The example at docs/concepts/signals.md:49-53 has this shape.
+2. The near depth on one side is less than the target. With the default `invalid_if_out_of_size=true`, the Signal is invalid (crates/signals/src/book_pricing.rs:192-193).
+3. The attacker puts a resting order far from the market on that side, with a quantity that fills the target. The repository test uses 0.5 units at 100 and then a 5-unit bid at 0.02.
+4. `depth_limit_price` returns no limit (crates/signals/src/book_pricing.rs:406). `extend_until` walks the levels until the cumulative quantity gets to the target (crates/signals/src/book_pricing.rs:176-179).
+5. The Signal becomes valid with the price 50.01 (crates/signals/src/signals/price_for_size.rs:367-369). The `mean` metric has no check that the bid price is not more than the ask price, and gives approximately 75.5 with an ask at 101 (crates/signals/src/signals/book_price.rs:65).
+6. The Quoter computes its prices directly from this fair value (crates/actors/src/quoter.rs:192-195). `post_only` is false by default (crates/config/src/actor_config.rs:210-211), so an order can cross the book. The Aggressor computes its limits from the same fair value (crates/actors/src/aggressor.rs:41-42).
+7. When the Signal is a PnL mark, one wrong mark can increase the high-water mark (crates/strategy/src/state.rs:186-188). When the attacker cancels the order, the drawdown can be larger than a threshold (crates/strategy/src/state.rs:190-203).
+8. Case B. The Signal uses `max_depth_bps` and `invalid_if_out_of_size=true`. The attacker puts a very small order inside a spread that is wider than the limit. `depth_limit_price` measures the limit from that order (crates/signals/src/book_pricing.rs:407). The real depth is outside the limit, the Signal becomes invalid, and the Quoter cancels its orders (crates/actors/src/quoter.rs:122-123).
 
-**Impact.** One false fill disables the drawdown limits for the remaining time of the run, or stops the strategy when the attacker wants. The PnL records and the status are false. A standard-library model of the arithmetic confirms the results: after a sell fill at 1e30, a loss of 1e6 gives a drawdown of 0.0.
+**Impact.** In case A, an invalid Signal becomes a valid Signal with a wrong price. A Quoter sends quotes around the wrong fair value, and other parties can fill them at prices far from the market. An Aggressor can buy or sell at a wrong limit. A wrong PnL mark can put the strategy in `ReducePosition` or `Stopped` mode after the order goes away. The Position limits and the per-order limits put a limit on the loss. On a capped venue with more than 20 levels on a side, the error stays within approximately 200 bps of the midpoint. In case B, one very small order stops the quotes while it stays in the book; with `invalid_if_out_of_size=false`, the price moves by not more than the spread minus the limit, which is a small effect.
 
 **Evidence.**
 
-- `crates/execution/src/transitions.rs:129-132`: `` `validate_positive_finite("price", price)?;` `validate_positive_finite("quantity", quantity)?;` `if !fee_quote.is_finite() {` crates/strategy/src/state.rs:272 `self.quote_pnl += fill.price * fill.quantity - fill.fee_quote;` crates/strategy/src/state.rs:186-190 `if pnl > self.high_water_mark { self.high_water_mark = pnl; }` `let drawdown = self.high_water_mark - pnl;` crates/runtime/src/lib.rs:187-189 `price: trade.price,` `quantity: trade.filled_size,` `fee_quote: trade.maker_fee_quote,` crates/strategy/src/engine.rs:1204-1207 `if !snapshot.is_valid { return None; } valuations.insert(instrument.clone(), snapshot.value.as_f64()?);` ``
+- `crates/signals/src/signals/price_for_size.rs:69`: `let max_depth_bps = optional_f64_param(config, "max_depth_bps")?;` The parameter is optional. PriceForNotional has the same line at crates/signals/src/signals/price_for_notional.rs:71.
+- `crates/signals/src/book_pricing.rs:406`: `let depth_multiplier = max_depth_bps? / 10_000.0;` Without the parameter, the walk has no limit.
+- `crates/signals/src/book_pricing.rs:407`: `let best_price = feed_levels.front()?.price;` The limit starts at the best level, with no check of the quantity at that level.
+- `crates/signals/src/signals/price_for_size.rs:368`: `assert_signal_number_close(&runtime, "PriceForSize:unbounded", 50.0 + 0.5 * 0.02);` The repository test records the result of case A: a stray bid at 0.02 gives a valid price of 50.01.
+- `crates/signals/src/signals/book_price.rs:65`: `(Some(bid), Some(ask)) => Some((bid + ask) / 2.0),` The `mean` metric uses the walked prices with no plausibility check.
+- `docs/reference/signal-types.md:96`: `The default is no depth limit.` The documentation states the default. docs/core-workflow/signal-library.md:177-183 says that a stray far-away order can dominate the walk.
 
-**Existing mitigations.** A fill cannot be larger than the remaining quantity of the order (crates/execution/src/transitions.rs:163). The side must agree (transitions.rs:157). A repeated fill ID has no effect (transitions.rs:139). A fill for an unknown order is an error (crates/execution/src/manager.rs:268). The position change from false fills is thus limited to the order quantities.
+**Existing mitigations.** The `max_depth_bps` parameter is available. The Python fit signals use 25 bps by default (src/algo_trading/fit_signals/book.py:21, 84). docs/core-workflow/signal-library.md:14-17 and 177-183 give a warning. PriceForRestingQuantity makes `max_depth_bps` mandatory (crates/signals/src/signals/price_for_resting_quantity.rs:69). A capped Feed drops levels more than 200 bps from the midpoint when a side has more than 20 levels (crates/feed/src/lib.rs:34, 1476-1481). The Position limits, `ExecutionLimits`, and the drawdown control put a limit on the loss.
 
-**Recommendation.** Reject a fill whose price is worse than the limit price of the order by more than one tick. For a passive fill, require the price of the order. Limit the absolute fee to a ratio of the fill value. Treat a PnL mark or a PnL that is not finite as an invalid mark, and pause or stop.
+**Recommendation.** Make `max_depth_bps` mandatory in the builders of PriceForSize and PriceForNotional (use `required_f64_param`, as PriceForRestingQuantity does), or give it a finite default in Rust and in `src/algo_trading/signals/book.py`. In `depth_limit_price`, measure the limit from the price at which a minimum quantity is available, not from `feed_levels.front()`. In the `mean` metric of `book_price.rs`, make the Signal invalid when the bid price is more than the ask price. Put `max_depth_bps` in the examples of docs/concepts/signals.md and docs/core-workflow/build-a-strategy.md. Add a price band between the fair value and the book in the Quoter and the Aggressor.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. 2 reviewers reported it independently. Correction from a verifier: Variant 7 is not traced to a source. `pnl_mark_values_from` returns `None` for a snapshot that is not valid (crates/strategy/src/engine.rs:1204-1206), and the finding does not show a Signal that is valid with a NaN or infinite value. Record variant 7 as a defense-in-depth note, not as a proven path. The malicious venue API or RPC node variant adds little, because such a party already controls the real fills on that venue. The primary path is a publisher on the KURU2 live stream subject. Add crates/runtime/src/lib.rs:155 to the locations: the matched-order path does not check `maker_account_id`. The cited locations crates/strategy/src/state.rs:186, :190, :272, crates/execution/src/transitions.rs:129, :132, crates/strategy/src/engine.rs:766, :1207, and crates/runtime/src/lib.rs:187, :189 agree with the files. Correction from a verifier: 1. Attack path, step 5: a moderately wrong price does not disable the drawdown check. A false sell fill adds the same offset to the PnL and to the high-water mark, so the drawdown does not change. Only a magnitude that is larger than the f64 precision of the real losses (approximately 1e19 or more for losses of thousands of quote units) disables the check. Such a PnL is plain in the status. 2. Attack path, step 7 (NaN or infinite PnL mark): I did not confirm this variant. crates/strategy/src/engine.rs:1203-1207 does accept each snapshot with `is_valid` true, but the result depends on the Signal that the config uses as the PnL mark, and some Signals go invalid for a value that is not finite. Record step 7 as conditional. 3. Attacker: with the default deployment (NATS on 127.0.0.1, no authentication) the live stream publisher is a local account on the host, not a remote network party. For the malicious RPC node variant, I did not check the limits that the KURU2 recorder puts on a decoded trade price or fee. 4. The forced `Stopped` mode variant gives the NATS publisher nothing new: the same position can hold or stop quoting by forged sequence gaps or a forged PnL mark book.
+**Verification.** Two verifiers examined the weakness and confirmed the two cases at severity medium. They calibrated the claims: case A has its full effect only on venues without a Feed depth cap, and case B alone is low, with its important effect only when `invalid_if_out_of_size` is true.
 
-<a id="rsk-05"></a>
-### RSK-05 · Medium · A batch that fails before the send leaves cancels marked as sent, and the shutdown that follows does not cancel those orders
+<a id="rsk-03"></a>
+### RSK-03 · Medium · The order manager does not compare the price or the fee of a fill with the order, so one forged KURU2 passive fill can make the drawdown check ineffective
+
+- Severity: Medium. Status: Verified. Category: risk-control-bypass.
+- Components: crates/execution transitions::apply_fill; crates/runtime process_kuru_market_data_order_fills and Kuru2PassiveFill; crates/strategy StrategyState (apply_fill, drawdown check)
+- Locations: `crates/execution/src/transitions.rs:129`, `crates/execution/src/transitions.rs:132`, `crates/runtime/src/lib.rs:187`, `crates/runtime/src/lib.rs:189`, `crates/runtime/src/lib.rs:155`, `crates/strategy/src/state.rs:272`, `crates/strategy/src/state.rs:190`, `crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:412`
+
+`apply_fill` accepts each positive finite price and each finite fee. It does not compare the fill price with the limit price of the order, and it has no limit for the fee. The strategy process makes KURU2 passive fills from live stream updates and copies the price, the quantity, and the fee from the update. One forged update for a known venue order ID thus puts an arbitrary value into the PnL, which can make the drawdown thresholds ineffective for the remaining time of the run or can set `Stopped` mode.
+
+**Attacker.** A party that can publish on the KURU2 live stream subject on NATS. The default deployment binds NATS to 127.0.0.1 with no authentication (src/algo_trading/deployment/nats_server.py:14), so this party is a local account or a compromised service account on the host.
+
+**Preconditions.** A KURU2 venue is in the strategy config. The strategy has an open order, or a canceled order that the order manager still holds. The attacker knows the venue order ID of that order, which is public on the chain. The attacker can publish on the live stream subject.
+
+**Attack path.**
+
+1. The attacker publishes a KURU2 `TradeOrder` update. The `order_id` is the venue order ID of a resting sell order of the strategy, `maker_side` is sell, and `filled_size` is not more than the remaining quantity. The `price` is very large, for example 1e30, or `maker_fee_quote` is a very large negative number.
+2. The live runtime calls `process_kuru_market_data_order_fills` for each packet when a KURU2 venue is configured (crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:412).
+3. `kuru2_fill_order` finds the order by instrument and venue order ID only (crates/runtime/src/lib.rs:155-158). This path does not compare `maker_account_id` with the account of the strategy.
+4. `Kuru2PassiveFill::new` copies the price, the quantity, and the fee from the update (crates/runtime/src/lib.rs:187-189). The fields are plain `f64` values (crates/engine/src/market_data.rs:494, 507).
+5. `apply_fill` checks a positive finite price and quantity, a finite fee, the fill ID, the side, and the remaining quantity (crates/execution/src/transitions.rs:129-168). It accepts the fill.
+6. `StrategyState::apply_fill` adds `price * quantity - fee` to `quote_pnl` (crates/strategy/src/state.rs:272).
+7. The drawdown check sets the high-water mark to the new PnL (crates/strategy/src/state.rs:186-188). A later real loss is smaller than one f64 step at that magnitude, so `drawdown` stays 0 (crates/strategy/src/state.rs:190) and the thresholds do not trigger.
+8. Other path: a forged buy fill at a very large price gives a very large drawdown and `Stopped` mode when `drawdown_shutdown` is enabled (crates/strategy/src/state.rs:191-197).
+
+**Impact.** One forged fill makes the automatic drawdown limits ineffective for the remaining time of the run, or stops the strategy at a time that the attacker selects. The PnL records and the status are false. The effect on the drawdown check needs a magnitude above the f64 precision of the real losses (approximately 1e19 or more for losses of thousands of quote units); a moderately wrong sell price moves the PnL and the high-water mark by the same quantity and does not disable the check. The position change from forged fills is limited to the order quantities.
+
+**Evidence.**
+
+- `crates/execution/src/transitions.rs:129`: `validate_positive_finite("price", price)?;` The only price check. No line compares the price with the limit price of the order.
+- `crates/execution/src/transitions.rs:132`: `if !fee_quote.is_finite() {` The only fee check. A negative fee is accepted as a rebate, with no limit.
+- `crates/runtime/src/lib.rs:187`: `price: trade.price,` The passive fill takes its price from the live stream update. Lines 188 and 189 copy the quantity and the fee in the same way.
+- `crates/runtime/src/lib.rs:157`: `&& order.venue_order_id.as_ref() == Some(venue_order_id)` The order match uses the instrument and the venue order ID only.
+- `crates/strategy/src/state.rs:272`: `self.quote_pnl += fill.price * fill.quantity - fill.fee_quote;` The fill values go directly into the PnL.
+- `crates/strategy/src/state.rs:190`: `let drawdown = self.high_water_mark - pnl;` With a high-water mark near 1e30, a real loss does not change the result.
+
+**Existing mitigations.** A fill cannot be larger than the remaining quantity of the order (crates/execution/src/transitions.rs:163). The side must agree (crates/execution/src/transitions.rs:157). A repeated fill ID has no effect (crates/execution/src/transitions.rs:139). A fill for an unknown order is an error (crates/execution/src/manager.rs:268). The status snapshot shows the PnL and the high-water mark (crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:168-169), so an operator who looks sees the false value. No automatic control reacts. NATS listens on the loopback address in the default deployment.
+
+**Recommendation.** In `apply_fill` (crates/execution/src/transitions.rs), reject a fill whose price is worse than the limit price of the order by more than one tick: above the limit price for a buy order, below it for a sell order. For a KURU2 passive fill, require the price of the order, and compare `maker_account_id` with the account of the strategy before `kuru2_market_data_order_fill` makes the event. Limit the absolute value of `fee_quote` to a ratio of `price * quantity`. In `mark_to_position_value_at`, treat a PnL that is not finite as an invalid PnL mark and pause or stop. Enable NATS authentication for the live stream.
+
+**Verification.** Two verifiers traced the KURU2 path from the live stream to the drawdown check and confirmed it at severity medium, with corrections: the realistic attacker is a local account on the host, only a very large magnitude disables the drawdown check, and the forced `Stopped` mode path gives that publisher little that is new. The variant with a NaN or infinite PnL mark is not confirmed and is not in this entry; a claim of one unverified member about a repeated venue order ID in `apply_accepted` is also not in this entry.
+
+<a id="rsk-04"></a>
+### RSK-04 · Medium · A batch that fails before the send leaves cancels marked as sent, and the shutdown that follows does not cancel those orders
 
 - Severity: Medium. Status: Verified. Category: risk-control-bypass.
 - Components: crates/execution OrderManager::apply_intents; crates/execution GuardedExecutionVenue::send_batch; crates/strategy StrategyEngine::cancel_all_intents and StrategyRunner send path; crates/actors Quoter (single-level path); crates/runtime algo_mm_bot live shutdown; crates/venues evm worker (Crystal, Perpl) and KURU2 direct order entry
@@ -197,6 +193,47 @@ This file has the findings with the prefix `RSK` of the security review of commi
 **Recommendation.** Make `OrderManager::apply_intents` validate all intents before it changes an order, or undo the state changes when it returns an error. In `StrategyRunner::send_and_write_action_records`, when the send returns an error, apply a `CancelRejected` event with a not-sent reason to each cancel that did not go out, and a `Rejected` event to each submit that did not go out. In `StrategyEngine::cancel_all_intents`, include orders in `PendingCancel` whose cancel request did not go to the venue. On a strategy error, call the venue sweep (`sweep_after_fatal`) for Crystal, Perpl, and KURU2 with direct order entry before the worker returns. In `ActorContext::fair_value_number`, reject a fair value that is not finite or not positive, and make the single-level Quoter path drop a price that is not positive and finite. In `cancel_open_orders_for_shutdown`, return an error when `open_orders` is larger than 0 at the deadline.
 
 **Verification.** Two verifiers examined the invalid-price path and both confirmed it at medium with changes: a resting order is necessary only for the stale orders, the `modify` and `submit_then_cancel` modes lose only cancels that come earlier in the batch, and +infinity must come from signal arithmetic. No verifier gave a verdict on the per-order cap path; the writer of this entry read the cited lines and the code supports the state change and the absent rollback, but did not trace that path through each venue adapter.
+
+<a id="rsk-05"></a>
+### RSK-05 · Medium · No bound limits the distance of an order price from the book of the traded instrument, and Actors use each valid fair value without a check
+
+- Severity: Medium. Status: Verified. Category: trust-in-external-data.
+- Components: crates/actors (ActorContext::fair_value_number, Aggressor, Quoter); crates/signals (Midpoint, Expression, LinearCombination); crates/strategy (gate_intent, default PnL mark signal); crates/execution (OrderManager::submit_order, ExecutionLimits)
+- Locations: `crates/actors/src/lib.rs:137`, `crates/actors/src/aggressor.rs:41`, `crates/actors/src/helpers.rs:248`, `crates/actors/src/quoter.rs:193`, `crates/actors/src/quoter.rs:405`, `crates/strategy/src/runtime.rs:692`, `crates/execution/src/manager.rs:372`, `crates/strategy/src/engine.rs:1458`
+
+An Actor computes each order price from its fair value only. No code limits the distance of that price through the opposite side of the book of the traded instrument, and no code refuses a fair value that is not finite, not positive, or far from the last value. A party that controls an input of the valuation thus makes the strategy buy above or sell below the market price of its instrument. The default PnL mark signal is the same valuation, so the drawdown monitor does not show the loss while the value stays false.
+
+**Attacker.** A party that controls or changes an input of the valuation of an Actor. Examples: a malicious or compromised reference venue, data vendor, or RPC node; a local process on the host that publishes on the live stream while NATS has no authentication; a market participant that moves a thin reference book or pool with real trades. To take the money, the attacker also trades on the venue of the strategy.
+
+**Preconditions.** The attacker controls an input of the valuation. The live stream path needs a local process on the host, because the NATS server listens on 127.0.0.1 (src/algo_trading/deployment/nats_server.py:14) and authentication is not mandatory (docs/operations/nats-server.md:115). The strategy is in `Normal` or `ReducePosition` mode. The strategy has an Aggressor, or a Quoter with `post_only: false`, which is the default (crates/config/src/actor_config.rs:211). `max_order_quote_notional` is not set, or the order stays below it. The book of the traded instrument is thin in relation to the order quantity, or the remaining quantity of a Quoter order rests at the false price.
+
+**Attack path.**
+
+1. The attacker changes an input of the valuation. The simplest path on the live stream is a forged book snapshot for the reference instrument with a false bid and a false ask. The documentation records that a forged publisher session can replace a book while NATS has no authentication (docs/architecture/feed-validity.md:308-310). Other paths are a reference venue or vendor that sends false finite prices, and real trades in a thin reference book.
+2. The Feed stays valid, because the false book is seeded, fresh, in sequence, and not crossed (crates/engine/src/feeds.rs:104). The documentation records a wrong book that is not crossed as a known gap of Feed validity (docs/architecture/feed-validity.md:348).
+3. `Midpoint` accepts each pair of positive prices with bid at or below ask (crates/signals/src/signals/midpoint.rs:69). `Expression` divides without a finite check (crates/signals/src/signals/expression.rs:188). `LinearCombination` adds `weight * value` with no limit for one input (crates/signals/src/signals/linear_combination.rs:85). `set_value_and_validity` marks each value that it gets as valid (crates/signals/src/lib.rs:1146).
+4. `fair_value_number` returns the number when `is_valid` is true (crates/actors/src/lib.rs:133-138). It does not check that the number is finite, positive, or near the book.
+5. The Aggressor computes `buy_limit` and `sell_limit` from the fair value only (crates/actors/src/aggressor.rs:41-42). `executable_sell` uses the best bid only to start the IOC, and the order price is the limit from the fair value (crates/actors/src/helpers.rs:245-249). A Quoter prices each side from the fair value in the same way (crates/actors/src/quoter.rs:192-195), and only a post-only Quoter compares the price with the book (crates/actors/src/quoter.rs:405-407).
+6. `gate_intent` checks the strategy mode and the side only (crates/strategy/src/runtime.rs:692-734). `submit_order` checks only that the price is positive and finite (crates/execution/src/manager.rs:372). The per-order caps are optional (crates/execution/src/limits.rs:13-14, crates/config/src/validation.rs:1112-1126).
+7. The order goes to the venue. It fills against the resting orders, best price first, down to the false limit. The attacker gets the fills at the false price after the better levels are empty, or from the remaining quantity of a Quoter order that rests at the false price.
+8. The Actor continues until the position is at `iterations_max`, which counts base units and not quote value. The PnL mark signal is the valuation of the Actor when `pnl_mark_signal` is not set (crates/strategy/src/engine.rs:1454-1459), so the drawdown monitor marks the position at the false value.
+
+**Impact.** The strategy buys above or sells below the market price of its instrument. The loss for each order is at most the order quantity times the distance that the order goes through the real book to the false limit. The position limit is `iterations_max` times `quantity` for each Actor and direction, in base units. Without `max_order_quote_notional`, the Engine does not limit the quote amount of a buy order. The cycle can occur again after a reversal of the false value when the drawdown thresholds are 0 or large. A threshold above 0 changes the strategy mode when the valuation returns to the true value, but it does not stop the first leg. Non-finite values have a smaller effect. An infinite fair value makes an order price that `submit_order` refuses, and the verifiers report that the strategy process then stops. A NaN fair value makes a single-level Quoter send no order, but a Quoter with `num_levels` larger than 1 keeps its resting orders, because each comparison with NaN is false (crates/actors/src/quoter/levels.rs:234-240). A venue stream cannot give a non-finite price through the recorder parser (crates/market_data/src/recorder_common.rs:258-262). The live stream consumer accepts a string such as `inf` (crates/market_data/src/live_consume.rs:916-918), and `Expression` can divide by zero.
+
+**Evidence.**
+
+- `crates/actors/src/lib.rs:137`: `self.fair_value.value.as_f64()` `fair_value_number` returns the value after the `is_valid` check only. No finite, positive, or range check.
+- `crates/actors/src/aggressor.rs:42`: `let sell_limit = fair_value * (1.0 + edges.sell_edge_bps / 10_000.0);` The IOC limit comes from the fair value only.
+- `crates/actors/src/helpers.rs:248`: `(bid.price >= limit_price).then_some(limit_price)` The best bid only starts the IOC. The order price is the limit, not the book price.
+- `crates/actors/src/quoter.rs:405`: `if self.post_only && post_only_price_crosses_book(ctx, side, price) {` Only a post-only Quoter compares its price with the book of its instrument.
+- `crates/execution/src/manager.rs:372`: `validate_positive_finite("price", draft.price)?;` The only price check in the order manager.
+- `crates/strategy/src/engine.rs:1458`: `.or_insert_with(|| actor.valuation().clone());` The default PnL mark signal is the valuation of the Actor.
+
+**Existing mitigations.** `Midpoint` refuses prices that are not positive and a crossed top of book. Feed validity holds the Actors when a Feed is not seeded, stale, gapped, or crossed. The Aggressor sends an IOC only when the best opposite price is inside its limit. A post-only Quoter does not send a price that crosses the book of its instrument (crates/actors/src/quoter.rs:405-407), and config validation requires `post_only` on the two venues that set `requires_post_only` (crates/config/src/validation.rs:482, crates/core/src/venue_capabilities.rs:165). An order below the minimum order value of the venue is not sent (crates/actors/src/order_rules.rs:59-61), which stops most sales at a price near zero. The optional caps `max_order_quantity` and `max_order_quote_notional` refuse an order above the cap, but the quote cap does not bound a sale at a low price. `iterations_max` is required and limits the position in base units. The PnL mark runs before the Actors (crates/strategy/src/engine.rs:857-858), so a drawdown threshold above 0 can change the strategy mode first when a false move goes against the current position. A threshold of 0 is off (crates/strategy/src/state.rs:383-385). The NATS server listens on 127.0.0.1.
+
+**Recommendation.** Add a price band to the strategy risk gates as the primary control: in `StrategyRuntime::collect_actor_intents_phase` or `gate_intent`, refuse an order whose price is more than a configured distance in basis points through the opposite best price of its instrument, cancel the open orders of the Actor, and write a log entry. Add a configured maximum change of fair value for one cycle, or a second reference, because the band does not help when the valuation is the midpoint of the traded instrument. Make `fair_value_number` and `side_fair_value_number` in crates/actors/src/lib.rs return `None` for a value that is not finite or not positive. Use `SignalContext::valid_finite_number` in `Expr::eval` (crates/signals/src/signals/expression.rs:174), and add a finite check to the string branch of the numeric parser in crates/market_data/src/live_consume.rs:916. For live trading, require `max_order_quote_notional` and drawdown thresholds above 0, or a `pnl_mark_signal` that does not use the valuation inputs. Require NATS authentication with publish permissions for each subject, because a band against the local book does not stop a publisher that forges each Feed.
+
+**Verification.** Three verifiers examined one member and all three confirmed the missing price bound and the missing finite check; the second member has no verdict and the code supports its statements. Two verifiers set medium and one kept high for a compromised reference venue; this entry uses medium because each path needs control of a trusted valuation input and the loss has bounds. The verifiers corrected the fill model (fills occur at the resting prices, best price first), the live stream path (a forged update needs a false bid and a false ask or a full snapshot, and a local process on the host), the reversal claim, and they removed the claim that control of the Feed of the traded instrument alone moves an order price.
 
 <a id="rsk-06"></a>
 ### RSK-06 · Low · A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks
@@ -259,7 +296,27 @@ The `StrategyEngine` cancels open orders for `Stopped`, paused, and outside-trad
 **Verification.** One verifier examined the weakness and confirmed the zero-threshold path with changes. The verifier removed the crafted-config attack as a new capability, and did not confirm the claim that a number such as 1e999 becomes an infinite threshold; this entry does not use that claim. The severity stays low and is near info.
 
 <a id="rsk-09"></a>
-### RSK-09 · Low · Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields
+### RSK-09 · Low · Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset
+
+- Severity: Low. Status: Verified. Category: trust-in-external-data.
+- Components: crates/signals: EMA, WeightedEMA, VolumeClockedEMA, BollingerBand, Hold
+- Locations: `crates/signals/src/signals/ema.rs:57`, `crates/signals/src/signals/ema.rs:103`, `crates/signals/src/signals/weighted_ema.rs:59`, `crates/signals/src/signals/weighted_ema.rs:112`, `crates/signals/src/signals/volume_clocked_ema.rs:89`, `crates/signals/src/signals/volume_clocked_ema.rs:124`, `crates/signals/src/signals/bollinger_band.rs:124`, `crates/signals/src/signals/hold.rs:72`
+
+EMA, WeightedEMA, VolumeClockedEMA, BollingerBand, and Hold keep their value and stay valid when an input becomes invalid between clock pulses, and Hold and trade-clocked Signals have no maximum age. When a clock pulse arrives while the input is invalid, the Signal becomes invalid and loses its history, and the subsequent valid sample becomes the full value with no warmup. A market participant on a thin book who makes the input invalid at one clock pulse and then shows a selected price sets the smoothed value, which then decays only at the configured length.
+
+**Impact.** A fair value can stay valid while its source is invalid or old, and one sample after a reset sets a value that stays for many samples. The error in the fair value is bounded, and the attacker pays a cost to make the book input invalid at a clock pulse. With a TimeClock the old value stays for one interval at most; the condition without a time limit applies to a trade clock and to Hold.
+
+**Evidence.**
+
+- `crates/signals/src/signals/ema.rs:57`: `if !self.clock_active(ctx) {` `on_signal_valid_update` returns no change while the clock is zero, so the EMA stays valid with the old value when its input becomes invalid. WeightedEMA has the same check at weighted_ema.rs:59, and Hold at hold.rs:72.
+- `crates/signals/src/signals/ema.rs:103`: `input` When the EMA is not valid, the next clocked sample becomes the full value. The same reset to one sample is at weighted_ema.rs:112, volume_clocked_ema.rs:124, and bollinger_band.rs:124 with 138-142.
+
+**Recommendation.** In `on_signal_valid_update` of `EmaSignal`, `WeightedEmaSignal`, `VolumeClockedEmaSignal`, and `BollingerBandSignal`, make the Signal invalid when the input becomes invalid, or add a config parameter that selects this behavior. After a reset, keep the Signal invalid for a configured minimum number of samples. Add a maximum age parameter to `HoldSignal` and to trade-clocked Signals. In `update_if_volume_clocked`, make the Signal invalid when the weight is invalid. Correct docs/concepts/signals.md:86 to give the exception for clocked and held Signals.
+
+**Verification.** One verifier examined the weakness and confirmed each cited line and the severity low. The verifier added the shipped recipe locations, limited the condition without a time limit to a trade clock and to Hold, and corrected the documentation wording to "required dependency".
+
+<a id="rsk-10"></a>
+### RSK-10 · Low · Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config (validation); crates/strategy (strategy build); crates/actors (Quoter)
@@ -278,8 +335,28 @@ Validation requires only that `prop_skew_exit` and `prop_skew_global_exit` are n
 
 **Verification.** One verifier examined the skew and `num_levels` member and confirmed it at severity low. The verifier added the conditions for the reprice loop, limited the ladder problem to the sell side, and changed the attacker to operator error. The member about the other numeric fields has no verdict; the writer of this entry confirmed the gas, fee cap, and queue capacity lines only.
 
-<a id="rsk-10"></a>
-### RSK-10 · Low · Graceful shutdown returns a success status while orders are still open
+<a id="rsk-11"></a>
+### RSK-11 · Low · EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples
+
+- Severity: Low. Status: Verified. Category: trust-in-external-data.
+- Components: crates/signals: EMA, WeightedEMA, VolumeClockedEMA, BollingerBand with an impulse clock or weight
+- Locations: `crates/signals/src/signals/ema.rs:84`, `crates/signals/src/signals/ema.rs:53`, `crates/signals/src/signals/weighted_ema.rs:55`, `crates/signals/src/signals/volume_clocked_ema.rs:67`, `crates/signals/src/signals/volume_clocked_ema.rs:109`, `crates/signals/src/signals/bollinger_band.rs:85`, `crates/signals/src/signals/trade_attr_impulse.rs:73`, `crates/signals/src/signals/aggregate.rs:161`
+
+EMA, WeightedEMA, VolumeClockedEMA, and BollingerBand check only that the clock or weight is not zero, and they keep no clock state. A trade impulse stays nonzero until after-packet cleanup, so each subsequent book Update in the same Packet that changes the input causes one more sample. A market participant who puts a trade and many book changes in one Packet, for example in one block of an on-chain venue, makes the EMA follow a short book manipulation much faster than its length shows.
+
+**Impact.** The fair value moves with a short book manipulation. For length 100, 51 samples move the EMA approximately 64 % of the distance to the new input, and one sample moves it 2 %. VolumeClockedEMA applies the same trade quantity again for each sample. On a venue that publishes multi-level book batches, the number of extra samples follows the number of Updates in the Packet.
+
+**Evidence.**
+
+- `crates/signals/src/signals/ema.rs:84`: `if !self.clock_active(ctx) {` `update_if_clocked` uses a level check with no stored clock state. `on_signal_update` (ema.rs:52-54) calls it each time a dependency value changes, and the Engine applies each Update of a Packet separately (crates/engine/src/market_data_engine.rs:684-686).
+- `crates/signals/src/signals/trade_attr_impulse.rs:73`: `self.set_number_and_validity(Some(0.0))` The trade impulse goes back to zero only in `on_after_packet`, so the clock stays nonzero for the remaining Updates of the Packet.
+
+**Recommendation.** In `update_if_clocked` of `EmaSignal` and `WeightedEmaSignal`, and in `on_signal_update` of `BollingerBandSignal`, keep the clock state and sample only on the change to nonzero, as `sample_on_edge` in aggregate.rs does. In `update_if_volume_clocked`, use each weight impulse one time. Write the rule in docs/reference/signal-types.md.
+
+**Verification.** One verifier examined the weakness and confirmed each cited line, the arithmetic, and the severity low. The verifier added that batch venues give one Update for each batch, and that the presentation script shows the shape but with different instruments for input and clock, so the multi-sample effect is not confirmed for that script.
+
+<a id="rsk-12"></a>
+### RSK-12 · Low · Graceful shutdown returns a success status while orders are still open
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: crates/runtime (algo_mm_bot live loop)
@@ -298,8 +375,8 @@ Validation requires only that `prop_skew_exit` and `prop_skew_global_exit` are n
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier added the cancel-reject policy path, which also gives a success status, and limited the fatal-error mitigation to `stop_after_error`.
 
-<a id="rsk-11"></a>
-### RSK-11 · Low · HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names
+<a id="rsk-13"></a>
+### RSK-13 · Low · HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config (venue validation); crates/venues/src/hellotrade; crates/venues/src/crystal; crates/venues/src/kuru/v2; crates/runtime (algo_mm_bot startup)
@@ -318,8 +395,8 @@ Config validation checks only the venue prefix of `venue.instrument` and that `v
 
 **Verification.** One verifier examined the KURU2 member and confirmed it at severity low with no correction; the verifier noted that the fill match weakness has an effect only together with the wrong address. The HelloTrade and Crystal members have no verdict; the writer of this entry confirmed their cited lines in the code. The claim that a third party can create a look-alike Crystal market is not confirmed and is not used.
 
-<a id="rsk-12"></a>
-### RSK-12 · Low · One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid
+<a id="rsk-14"></a>
+### RSK-14 · Low · One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/feed (apply_book_update_uncrossed, apply_multi_level_book_update_uncrossed, remove_stale_orders, Feed::from_levels); crates/market_data live stream consumer
@@ -338,8 +415,8 @@ For a level venue, the Feed applies a level update and then uses that level as e
 
 **Verification.** One verifier examined the weakness and confirmed each code fact at severity low with no correction. The verifier limited the realistic senders to the venue, the recorder, or a publisher on the live stream.
 
-<a id="rsk-13"></a>
-### RSK-13 · Low · SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels
+<a id="rsk-15"></a>
+### RSK-15 · Low · SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/runtime (algo_mm_bot); crates/venues (evm live worker, KURU2 client)
@@ -358,25 +435,8 @@ For a level venue, the Feed applies a level update and then uses that level as e
 
 **Verification.** One verifier examined the signal member and confirmed it at severity low with no correction, including the panic path for the on-chain venues. The panic member has no verdict; the writer of this entry confirmed its cited lines.
 
-<a id="rsk-14"></a>
-### RSK-14 · Low · The PnL monitor accepts a PnL mark that is not finite, and the drawdown limits then do not operate
-
-- Severity: Low. Status: Verified. Category: memory-numeric-safety.
-- Components: crates/signals: value and validity contract of all Signal types. Consumers: crates/strategy (PnL marks) and crates/actors (fair value).
-- Locations: `crates/signals/src/lib.rs:1145`, `crates/signals/src/context.rs:167`, `crates/signals/src/signals/expression.rs:154`, `crates/signals/src/signals/expression.rs:188`, `crates/signals/src/signals/expression.rs:208`, `crates/signals/src/signals/linear_combination.rs:85`, `crates/signals/src/signals/cond.rs:77`, `crates/signals/src/signals/hold.rs:80`
-
-**Impact.** While the PnL mark is NaN, `drawdown_reduce` and `drawdown_shutdown` do not operate. A loss does not move the Strategy to `ReducePosition` or `Stopped` mode. A NaN first mark disables the two controls for the full run when the Strategy has Starting positions. A Quoter with more than one level keeps orders at old prices while its fair value is NaN, and other participants can trade against them. One infinite mark gives a permanent `ReducePosition` or `Stopped` mode until a restart. An infinite, zero, or negative fair value makes an Actor request an order with that price; `ExecutionLimits::check` refuses the order with an error, and the comment at crates/execution/src/limits.rs:75-77 says that the runner then stops. A NaN stays in `Accumulator` until a reset and in `Hold` until the subsequent trigger. I confirmed the comparisons with a standalone model of the drawdown logic.
-
-**Evidence.**
-
-- `crates/signals/src/lib.rs:1145-1147`: `` `let (new_value, new_validity) = match next { Some(value) => (value, true), None => (old_value.clone(), false),` crates/signals/src/signals/expression.rs:154: `Some(value) => self.set_number_and_validity(Some(value)),` crates/signals/src/signals/expression.rs:188: `BinaryOp::Div => left / right,` crates/signals/src/signals/expression.rs:208: `.try_fold(f64::INFINITY, |best, value| Some(best.min(value?))),` crates/signals/src/signals/linear_combination.rs:85: `total += weight * value;` crates/signals/src/signals/trade_attr_impulse.rs:65: `TradeAttrImpulseKind::Price => event.update.price,` crates/signals/src/signals/accumulator.rs:140: `ctx.valid_number(dependency).map(|value| value != 0.0)` crates/actors/src/lib.rs:134-137: `if !self.fair_value.is_valid { return None; } self.fair_value.value.as_f64()` crates/strategy/src/engine.rs:1204-1207: `if !snapshot.is_valid { return None; } valuations.insert(instrument.clone(), snapshot.value.as_f64()?);` crates/strategy/src/state.rs:186: `if pnl > self.high_water_mark {` crates/strategy/src/state.rs:190-192: `let drawdown = self.high_water_mark - pnl; if threshold_enabled(self.drawdown_params.drawdown_shutdown) && drawdown >= self.drawdown_params.drawdown_shutdown` crates/actors/src/quoter/levels.rs:234-240: `if resting_edge_bps < cancel_outward_edge_bps || (resting_edge_bps > cancel_inward_edge_bps && improves_quote(...)) { None } else { Some(index) }` crates/market_data/src/live_consume.rs:916-917: `JsonValue::String(value) => value .parse::<f64>()` docs/concepts/signals.md:11: "Check `is_valid`, never the number." docs/reference/signal-types.md:166-167: "If `lo > hi` or any argument is `NaN`, the result is `NaN`." The documentation thus accepts NaN as a valid Expression result. ``
-
-**Recommendation.** In `MutableSignalState::set_number_and_validity`, make a non-finite number invalid. Add a positive check to the price Signals. In `ActorContext::fair_value_number` and `pnl_mark_values_from`, refuse a number that is not finite and positive. Make a NaN PnL an invalid mark, so that the Strategy pauses. Make `min` and `max` return NaN when an argument is NaN, and write this in the Expression documentation. Refuse non-finite prices and quantities where updates go into a Feed. Change docs/concepts/signals.md so that it does not tell consumers to ignore the number.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. 3 reviewers reported it independently. Correction from a verifier: Severity: low, not medium. Attack path: state that the live stream path needs publish access to NATS, and that this access already lets the attacker forge finite prices, fair values, and PnL marks. The NaN path adds nothing for that attacker. State that NATS binds to 127.0.0.1 in the deployment documentation, thus the publisher is a local process. Impact: the realistic case is an operator Expression without a guard (for example a division by a Signal that can be zero). The shipped fit signals guard their divisions. Detail: `Hold` does a finite check on its trigger (crates/signals/src/signals/hold.rs:84-85: `value.is_finite() && value != 0.0`), thus a NaN trigger does not sample; only the input is copied without a check. Detail: the sentence at docs/concepts/signals.md:11 tells consumers not to use the number as a validity test; it does not tell them to accept NaN. The recommendation is correct: make a non-finite number invalid in `set_number_and_validity`, and make a non-finite PnL an invalid mark. Correction from a verifier: 1. Attacker value. A party that can publish on the live stream can already publish finite false prices for the same instrument. That party already controls the PnL mark and the fair value. The NaN path gives this attacker little more. A first-party Recorder cannot send NaN: it writes `null`, and the consumer refuses `null` (live_consume.rs:918 `_ => bail!`). Thus the primary live risk is the path with no attacker: an Expression or other derived Signal computes NaN, infinity, zero, or a negative number (expression.rs:188, 220-221). An Expression that divides by an impulse Signal does this after each Packet, because the impulse resets to 0.0 (trade_attr_impulse.rs:73). 2. The infinite high-water mark is not permanent until a restart. The control command `ResetHighWaterMark` sets `high_water_mark = metrics.pnl` (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:217-221). An operator can then set the mode again. This command does not repair a NaN PnL. 3. For the NaN first mark, a Starting position entry of quantity zero is sufficient, because `0.0 * NaN` is NaN (runtime.rs:437, runtime.rs:358-359). 4. The multi-level Quoter keeps orders only when a resting inner order is on the price grid. Without resting orders, a NaN price gives no levels (levels.rs:205-206, `price > 0.0` is false).
-
-<a id="rsk-15"></a>
-### RSK-15 · Low · A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control
+<a id="rsk-16"></a>
+### RSK-16 · Low · A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Quoter::sync_limit_side; preferred_resting_order; OrderManager::cancel_one; Live cancel-reject policy
@@ -395,8 +455,8 @@ In `cancel_and_submit` mode (the default) with one level, a reprice sends a canc
 
 **Verification.** One verifier examined the weakness and confirmed each cited location at severity low with no correction. The verifier added that production venue adapters emit `CancelRejected` for a single cancel request, so a malicious venue is not necessary.
 
-<a id="rsk-16"></a>
-### RSK-16 · Low · OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning
+<a id="rsk-17"></a>
+### RSK-17 · Low · OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/execution OrderManager (apply_order_event, prune_ended_unfilled, was_pruned); crates/strategy engine (order event cycle); crates/venues order entry adapters (event timestamps)
@@ -415,8 +475,28 @@ The OrderManager prunes an ended order with the timestamp of the event that the 
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and the severity low. The verifier corrected the attack path: three adapters stop with a fatal error for a fill of an order that they do not track, so the silent drop is narrow. The verifier added manager.rs:159 and a second adapter that uses 0 for an absent timestamp.
 
-<a id="rsk-17"></a>
-### RSK-17 · Low · Some config sections accept unknown keys, and all sections accept duplicate keys without an error
+<a id="rsk-18"></a>
+### RSK-18 · Low · Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN
+
+- Severity: Low. Status: Verified. Category: risk-control-bypass.
+- Components: crates/signals (MutableSignalState::set_value_and_validity, SignalContext::valid_number, Expression, LinearCombination, Cond, Hold, Accumulator, BookField, book price Signals, trade impulse Signals); crates/strategy (StrategyEngine::pnl_mark_values_from, StrategyRuntime::value_for_positions, StrategyState::mark_to_position_value_at); crates/actors (ActorContext::fair_value_number, Quoter maintained_inner_index)
+- Locations: `crates/signals/src/lib.rs:1146`, `crates/strategy/src/state.rs:192`, `crates/strategy/src/state.rs:181`, `crates/strategy/src/engine.rs:1207`, `crates/strategy/src/runtime.rs:437`, `crates/signals/src/signals/expression.rs:188`, `crates/actors/src/quoter/levels.rs:234`, `crates/actors/src/lib.rs:137`
+
+`set_value_and_validity` marks each `Some` value as valid, so a Signal type without its own finite check (for example an `Expression` that divides by zero) reports NaN or infinity as a valid value. `pnl_mark_values_from` reads only `is_valid`, and the comparisons `pnl > high_water_mark` and `drawdown >= threshold` in `mark_to_position_value_at` are false for NaN, so `drawdown_reduce` and `drawdown_shutdown` do not change the Strategy mode while the PnL mark is NaN. If the first valid mark is NaN, `starting_position_value` keeps NaN for the full run, and a Quoter with more than one level keeps resting orders at old prices while its fair value is NaN.
+
+**Impact.** While the PnL mark is NaN, a loss does not move the Strategy to `ReducePosition` or `Stopped` mode, and the strategy process gives no error. A multi-level Quoter can be filled at old prices during that time; position limits and `ExecutionLimits::check` stay in effect. One infinite mark gives an infinite high-water mark and a false `ReducePosition` or `Stopped` mode, which an operator can clear with the `ResetHighWaterMark` and `SetMode` control commands; these commands do not repair a NaN start value.
+
+**Evidence.**
+
+- `crates/signals/src/lib.rs:1146`: `Some(value) => (value, true),` Each `Some` value becomes valid. No finite check exists in `set_number_and_validity` or `set_value_and_validity`.
+- `crates/strategy/src/state.rs:192`: `&& drawdown >= self.drawdown_params.drawdown_shutdown` The comparison is false for a NaN drawdown, so the mode does not change. The `drawdown_reduce` comparison at line 200 has the same form.
+
+**Recommendation.** In `MutableSignalState::set_number_and_validity` (crates/signals/src/lib.rs:1138), report invalid for a number that is not finite. In `StrategyEngine::pnl_mark_values_from` and `ActorContext::fair_value_number`, refuse a number that is not finite and positive, so that a bad mark goes to `mark_invalid_pnl_marks` and pauses the Strategy. In `mark_to_position_value_at`, refuse a `position_value` or `starting_position_value` that is not finite and set `Stopped` mode. Make the `min` and `max` Expression functions return NaN when an argument is NaN, and write this in the Expression documentation.
+
+**Verification.** Two verifiers examined one member and confirmed each code step; the two other members have no verdict, and this entry uses only their statements that the code supports. One verifier gave medium and one gave low; this entry uses low, because the live stream path needs publish access that already gives a larger impact. The verifiers corrected these points: the primary risk is an operator Expression without a guard, the infinite high-water mark is not permanent because `ResetHighWaterMark` exists, a Starting positions entry of quantity zero is sufficient for the NaN first mark, and the multi-level Quoter keeps orders only when an inner order rests on the price grid.
+
+<a id="rsk-19"></a>
+### RSK-19 · Low · Some config sections accept unknown keys, and all sections accept duplicate keys without an error
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config deserialization; crates/signals parameter readers; algo_mm_bot config load
@@ -435,42 +515,48 @@ The OrderManager prunes an ended order with the timestamp of the event that the 
 
 **Verification.** One verifier examined the weakness and confirmed each cited location at severity low with no correction. The verifier gave the last-value behavior of a `serde_json::Value` map from the known behavior of the library, because the library source was not available for inspection.
 
-<a id="rsk-18"></a>
-### RSK-18 · Low · Source Signals do not read Feed validity, so the first PnL mark and stateful Signals keep values from a Feed that is not valid
-
-- Severity: Low. Status: Verified. Category: trust-in-external-data.
-- Components: crates/signals: source Signals (Midpoint, BookField, PriceForSize, PriceForNotional, PriceForRestingQuantity, trade Signals) and stateful Signals. Consumers: crates/strategy (PnL marks).
-- Locations: `crates/signals/src/signals/midpoint.rs:66`, `crates/signals/src/signals/book_field.rs:93`, `crates/signals/src/signals/book_price.rs:58`, `crates/signals/src/signals/ema.rs:88`, `crates/engine/src/market_data_engine.rs:766`, `crates/engine/src/feeds.rs:104`, `crates/engine/src/event_loop.rs:258`, `crates/strategy/src/engine.rs:857`
-
-**Impact.** The PnL baseline is wrong for the full run. The drawdown control can put the Strategy in `ReducePosition` or `Stopped` mode without a real loss, or the high-water mark can be too high. After a hold, an EMA-based fair value contains samples from the invalid period, and the Quoter sends quotes in the first cycle. The effect has a limit: it depends on how wrong the partial book is. A standalone model shows `Stopped` mode after a first mark that is 3 % too high.
-
-**Evidence.**
-
-- `crates/signals/src/signals/midpoint.rs:67-71`: `` `let next = match (feed.best_bid(), feed.best_ask()) { (Some(bid), Some(ask)) if bid.price > 0.0 && ask.price > 0.0 && bid.price <= ask.price => { Some((bid.price + ask.price) / 2.0)` (no read of Feed validity) crates/engine/src/feeds.rs:104: `!slot.stale && !slot.gapped && slot.feed.is_valid() && !slot.feed.is_crossed()` (only the Strategy reads this) crates/strategy/src/engine.rs:857-858: `let pnl_mark_values = self.pnl_mark_values_from(fair_values); let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);` crates/strategy/src/engine.rs:880-882: `// PnL is still marked above so an operator sees a position carried in // from a previous run, but an unseeded book must not price an order. if !feeds_valid {` crates/strategy/src/state.rs:179-182: `if !self.launch_fair_value_initialized { self.starting_position_fair_value = representative_fair_value; self.starting_position_value = starting_position_value; self.launch_fair_value_initialized = true;` crates/strategy/src/tests.rs:4679 and 4689: `assert!(!engine.feeds_valid());` `assert_eq!(unseeded.metrics.unwrap().pnl, 0.0);` (a mark occurs on unseeded Feeds) docs/architecture/feed-validity.md:42: "PnL is still marked, so an operator sees a position carried in." docs/architecture/feed-validity.md:63-65: "updates keep being applied to the book while the feed is invalid" ``
-
-**Recommendation.** Give the signal graph the validity of each Feed. Make source Signals invalid while their Feed is unseeded, crossed, stale, or gapped. Reset or hold stateful Signals during a hold. Take the first PnL mark, and move the high-water mark, only when `feeds_valid` is true. Tell Signal authors in docs/concepts/signal-callbacks.md that callbacks operate on invalid Feeds.
-
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Severity: low, not medium. Impact: remove the statement that a too-high high-water mark is a hazard. A positive baseline error only increases the reported PnL; the drawdown stays correct after the book becomes correct. The real impacts are (a) a false `ReducePosition` or `Stopped` mode after a start when the baseline error is negative, (b) a wrong PnL report for the full run, and (c) a transient wrong fair value from a stateful Signal (for example EMA) that took samples from a partial book. Attacker: state that the condition occurs without an attacker and that a market participant has only weak control of the partial book at an unknown start time. State that the mark on invalid Feeds is a documented decision (docs/architecture/feed-validity.md:42, crates/strategy/src/engine.rs:880-881). The recommendation stays valid: take the first PnL mark only when `feeds_valid` is true, and reset or hold stateful Signals while their Feed is invalid. Correction from a verifier: 1. Severity: low. The weakness is a correctness and availability defect with no realistic attacker gain. The impact text "The PnL baseline is wrong for the full run" is correct for the PnL display, but the mode effect is recoverable with the `ResetHighWaterMark` and `SetMode` control commands (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:201-221). 2. Impact: remove "or the high-water mark can be too high" as a separate risk. After the Feeds get their seed, a positive offset moves the high-water mark and the PnL by the same quantity, and the drawdown stays correct. Only a negative offset causes a false mode change. 3. Location: the quoted validity line is at crates/engine/src/feeds.rs:104; the function `is_valid_at` starts at feeds.rs:102. 4. Recommendation: the smallest change is to take the first PnL mark only when `feeds_valid` is true. The engine already has this value at crates/strategy/src/engine.rs:852.
-
-<a id="rsk-19"></a>
-### RSK-19 · Low · The Feed accepts prices and quantities that are not finite; a NaN price can panic the sort of a book snapshot or corrupt the book while the Feed stays valid
+<a id="rsk-20"></a>
+### RSK-20 · Low · The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid
 
 - Severity: Low. Status: Verified. Category: input-validation.
-- Components: crates/feed (Feed::from_levels, level_order, sorted_levels, set_found_level_quantity), with the field-by-field update parser in crates/market_data live_consume
-- Locations: `crates/feed/src/lib.rs:1486`, `crates/feed/src/lib.rs:1503`, `crates/feed/src/lib.rs:1556`, `crates/feed/src/lib.rs:520`, `crates/feed/src/lib.rs:612`, `crates/market_data/src/live_consume.rs:916`, `crates/market_data/src/live_consume.rs:861`, `crates/market_data/src/live_consume.rs:844`
+- Components: crates/feed (level_order, level_search, sorted_levels, set_found_level_quantity, Feed::from_levels, Feed::is_crossed); crates/market_data live_consume (optional_f64, the field-by-field update parser); crates/engine (Feeds::is_valid_at, apply_book_snapshot)
+- Locations: `crates/feed/src/lib.rs:1491`, `crates/feed/src/lib.rs:1503`, `crates/feed/src/lib.rs:1498`, `crates/feed/src/lib.rs:1556`, `crates/feed/src/lib.rs:615`, `crates/market_data/src/live_consume.rs:917`, `crates/engine/src/feeds.rs:104`, `crates/engine/src/market_data_engine.rs:978`
 
-**Impact.** Case 1: the Strategy process, LiveViewer, signal sampling, or strategy simulation panics. For the Strategy process the result on resting orders is the same as in execution-feed-4. Case 2: the book is wrong, later updates go to the wrong level, and no feed check fails.
+The field-by-field update parser reads a number that is sent as a string with `str::parse::<f64>`, which accepts `NaN` and `inf`, and the Feed has no finite check. `level_order` gives `Ordering::Equal` for each comparison with NaN, so a NaN price in a BookDelta changes, removes, or inserts the wrong level, and `is_crossed` is false for NaN, so the Feed stays valid. A NaN price in a book snapshot also gives `sort_by` a comparison that is not a total order, which the standard library says can cause a panic, and the strategy process has no panic hook to send the shutdown cancels.
+
+**Impact.** The confirmed result is a book with wrong levels and a Feed that stays valid, so no Feed hold or cancel occurs. A possible second result is a panic of the strategy process, which leaves resting orders on the venue until an operator restarts the process. The same publisher can already replace a book with finite false prices, so this weakness adds only the process stop and a corruption that is harder to see.
 
 **Evidence.**
 
-- `crates/market_data/src/live_consume.rs:916-917`: `` `JsonValue::String(value) => value .parse::<f64>()` crates/feed/src/lib.rs:1486-1491: `fn level_order(side: Side, left: f64, right: f64) -> Ordering { let order = match side { Side::Buy => right.partial_cmp(&left), Side::Sell => left.partial_cmp(&right), }; order.unwrap_or(Ordering::Equal)` crates/feed/src/lib.rs:1503: `levels.sort_by(|left, right| level_order(side, left.price, right.price));` crates/feed/src/lib.rs:1498: `levels.binary_search_by(|level| level_order(side, level.price, price))` crates/feed/src/lib.rs:1566-1567: `Err(index) => { levels.insert(index, FeedBookLevel::aggregate(price, quantity));` crates/feed/src/lib.rs:615: `(Some(bid), Some(ask)) if bid.price > ask.price` crates/engine/src/feeds.rs:104: `!slot.stale && !slot.gapped && slot.feed.is_valid() && !slot.feed.is_crossed()` ``
+- `crates/feed/src/lib.rs:1491`: `order.unwrap_or(Ordering::Equal)` `level_order` makes NaN equal to each price. The sort at line 1503 and the binary search at line 1498 use this comparison.
+- `crates/market_data/src/live_consume.rs:917`: `.parse::<f64>()` `optional_f64` parses a string number with no finite check. Rust accepts `NaN` and `inf` here.
 
-**Recommendation.** In Feed::from_levels and in each Feed apply function, reject a price that is not finite or not positive and a quantity that is not finite: drop the level or mark the Feed invalid. Use f64::total_cmp in the sorts. In the field-by-field parser, reject a parsed string that is not finite.
+**Recommendation.** In `Feed::from_levels` and in each Feed apply function that calls `level_search` or `set_found_level_quantity`, refuse a price that is not finite or not positive and a quantity that is not finite: drop the update and mark the Feed invalid. Use `f64::total_cmp` in `level_order`. In `optional_f64` in crates/market_data/src/live_consume.rs, return an error for a parsed string that is not finite. Put the primary check in the Feed, because replay does not use the string parser.
 
-**Verification.** 2 of 2 verifier checks confirm the weakness. Correction from a verifier: Three corrections. (1) State the panic as probable, not proven: the proof in the finding is a Python model, and the repository has no test for it. The certain result is the corrupt book with a Feed that stays valid. (2) Narrow the reach. I traced only the Strategy process path on the live stream. Honest recorders and the live publisher cannot send NaN, so the path needs a forged envelope. The same publisher can already replace a book with finite false prices, so the additional impact of this finding is the process panic and the silent book corruption. I did not trace the replay path from a crafted recorded segment, and the reference to finding execution-feed-4 for the result on resting orders is outside the files I checked. (3) Step 7 (an infinite quantity from the sum at crates/feed/src/lib.rs:161) is correct arithmetic but has no shown impact; record it as a note. All cited locations agree with the files; crates/feed/src/lib.rs:1556 is the `match found {` line in `set_found_level_quantity`. Correction from a verifier: 1. Severity: change medium to low. The only source of a NaN or infinite price is a direct publisher on the NATS live stream (a local account in the default deployment) or a crafted segment for replay tools. A direct publisher can already forge a full book with finite prices, which is a larger impact. 2. Impact, case 1: state that the panic is not confirmed by a run of Rust code. The evidence is a Python port and the standard library documentation. State also that the strategy process has no panic hook and no `catch_unwind`, so a panic sends no shutdown cancels and resting orders stay on the venue until an operator restarts the process. 3. Attack path, step 7: an infinite level quantity from the sum of finite order quantities is correct for crates/feed/src/lib.rs:161, but it changes only a quantity and not the level order. Keep it as a note. 4. Recommendation: no change. Add that the fix belongs in the Feed, because replay reads typed values from segments and does not use the string parser.
+**Verification.** Two verifiers examined the weakness and confirmed the missing finite check, the wrong-level change, and the Feed that stays valid. One verifier gave medium and one gave low; this entry uses low, because the necessary publish access already permits a forged book with finite prices. The verifiers corrected the panic to probable and not proven (no Rust run), did not trace the replay path from a crafted Segment, and reduced the infinite quantity sum to a note with no shown impact.
 
-<a id="rsk-20"></a>
-### RSK-20 · Low · Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with
+<a id="rsk-21"></a>
+### RSK-21 · Low · The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity
+
+- Severity: Low. Status: Verified. Category: trust-in-external-data.
+- Components: crates/signals (Midpoint, BookField, book price Signals, EMA); crates/strategy (StrategyEngine::collect_cycle_from, StrategyState::mark_to_position_value_at); crates/engine (Feeds::is_valid_at)
+- Locations: `crates/strategy/src/engine.rs:858`, `crates/strategy/src/engine.rs:882`, `crates/strategy/src/state.rs:181`, `crates/signals/src/signals/midpoint.rs:71`, `crates/signals/src/signals/ema.rs:88`, `crates/engine/src/feeds.rs:104`, `crates/feed/src/lib.rs:480`, `docs/architecture/feed-validity.md:42`
+
+No file in crates/signals reads Feed validity, so source Signals such as Midpoint report a valid value from a Feed that is not yet seeded, stale, gapped, or crossed in depth. `collect_cycle_from` marks PnL before it reads `feeds_valid`, and the first valid mark sets `starting_position_value` one time, so a mark from a partial book gives a constant PnL error for the full run. This is a documented design decision with a bounded effect: a negative error can cause a false `ReducePosition` or `Stopped` mode, and a stateful Signal such as EMA keeps samples from the invalid period for a time.
+
+**Impact.** The reported PnL has a constant error of the Starting position times the difference between the true price and the partial-book price. When the error is negative and larger than a drawdown limit, the Strategy goes to `ReducePosition` or `Stopped` mode without a real loss; an operator can recover with the `ResetHighWaterMark` and `SetMode` control commands. The drawdown control fails closed: a positive error moves the PnL and the high-water mark together, so no risk control is disabled and no direct fund loss follows.
+
+**Evidence.**
+
+- `crates/strategy/src/engine.rs:858`: `let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);` The PnL mark occurs before the `if !feeds_valid {` check at line 882. The comment at lines 880-881 says that this order is intended.
+- `crates/strategy/src/state.rs:181`: `self.starting_position_value = starting_position_value;` The first valid mark sets the PnL baseline one time (lines 179-184). No later mark writes it again.
+
+**Recommendation.** In `StrategyEngine::collect_cycle_from`, take the first PnL mark (the write of `starting_position_value` in `mark_to_position_value_at`) only when the `feeds_valid` argument at crates/strategy/src/engine.rs:852 is true. Reset or hold stateful Signals such as EMA while their Feed is invalid, for example by passing the validity of each Feed to the signal graph. Tell Signal authors in docs/concepts/signal-callbacks.md that callbacks operate on Feeds that are not valid.
+
+**Verification.** Two verifiers examined the weakness, confirmed each code step, and both changed the severity from medium to low. They removed the claim that a too-high high-water mark is a hazard, stated that the mark on invalid Feeds is a documented decision, and stated that the mode effect is recoverable with control commands and gives no realistic attacker a gain.
+
+<a id="rsk-22"></a>
+### RSK-22 · Low · Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/feed (Feed::record_level_update, LEVEL_UPDATES_TO_SEED); crates/engine (SourceExchange::feed_waits_for_a_snapshot)
@@ -489,59 +575,8 @@ A Feed for Bybit, Coinbase, Lighter, or OKX becomes valid after 30 level updates
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and the severity low. The verifier added that a removal for a price that the book does not hold also counts, and that the documentation records the gap as a known limit.
 
-<a id="rsk-21"></a>
-### RSK-21 · Low · A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns
-
-- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
-- Components: crates/signals: Expression parser, SignalGraph build, TimeClock, PriceForRestingQuantity parameter checks
-- Locations: `crates/signals/src/signals/expression.rs:542`, `crates/signals/src/signals/expression.rs:568`, `crates/signals/src/signals/expression.rs:597`, `crates/signals/src/signals/expression.rs:175`, `crates/signals/src/lib.rs:1410`, `crates/signals/src/signals/time_clock.rs:92`, `crates/engine/src/event_loop.rs:333`, `crates/signals/src/signals/price_for_resting_quantity.rs:70`
-
-**Impact.** The process aborts or uses all CPU time. There is no code execution and no memory corruption: Rust stops on a stack overflow. In live trading the operator supplies the config, so the risk is a research file from a different person.
-
-**Evidence.**
-
-- `crates/signals/src/signals/expression.rs:542`: `` `Ok(Expr::Neg(Box::new(self.parse_unary()?)))` crates/signals/src/signals/expression.rs:568: `let expr = self.parse_comparison()?;` crates/signals/src/lib.rs:1410: `visit(dependency, dependencies, states, stack, order)?;` crates/signals/src/signals/time_clock.rs:92: `if !interval_ns.is_finite() || interval_ns < 1.0 || interval_ns > u64::MAX as f64 {` crates/engine/src/event_loop.rs:333-335: `let tick = self.advance_clocks_at(clock_ns); if !tick.is_empty() { handler.on_clock_tick(tick)?;` crates/signals/src/signals/price_for_resting_quantity.rs:70: `if max_depth_bps < 0.0 {` ``
-
-**Recommendation.** Add a nesting limit and a length limit to the Expression parser. Use an iterative topological sort. Set a minimum TimeClock interval, for example 1 ms. Set an upper limit for `max_depth_bps`.
-
-**Verification.** No verifier examined this report.
-
-<a id="rsk-22"></a>
-### RSK-22 · Low · Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset
-
-- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: crates/signals: EMA, WeightedEMA, VolumeClockedEMA, BollingerBand, Hold
-- Locations: `crates/signals/src/signals/ema.rs:57`, `crates/signals/src/signals/ema.rs:103`, `crates/signals/src/signals/weighted_ema.rs:59`, `crates/signals/src/signals/weighted_ema.rs:112`, `crates/signals/src/signals/volume_clocked_ema.rs:89`, `crates/signals/src/signals/volume_clocked_ema.rs:95`, `crates/signals/src/signals/volume_clocked_ema.rs:124`, `crates/signals/src/signals/bollinger_band.rs:102`
-
-**Impact.** A fair value can stay valid while its source is invalid or old. The smoothing of an EMA does not protect after a reset: one sample sets the value, and the error stays for many samples. docs/concepts/signals.md:86 says that a composed Signal is invalid when a necessary dependency is invalid; these types do not obey this between clock pulses. The effect is small on a book with normal depth.
-
-**Evidence.**
-
-- `crates/signals/src/signals/ema.rs:57-58`: `` `if !self.clock_active(ctx) { return SignalUpdate::none();` crates/signals/src/signals/ema.rs:102-104: `} else { input };` crates/signals/src/signals/volume_clocked_ema.rs:89-90: `let Some(weight) = ctx.valid_finite_number(&self.weight) else { return SignalUpdate::none();` crates/signals/src/signals/bollinger_band.rs:124: `self.state = None;` crates/signals/src/signals/hold.rs:72-73: `if !self.update_active(ctx) { return SignalUpdate::none();` crates/signals/src/signals/ema.rs:14: "Keeps the previous EMA value on packets where `clock` is zero or invalid." ``
-
-**Recommendation.** Make a clocked Signal invalid when its input becomes invalid, or add a parameter for this. After a reset, keep the Signal invalid for a configured number of samples. Add a maximum age to Hold and to trade-clocked Signals. Make VolumeClockedEMA invalid when its weight is invalid.
-
-**Verification.** No verifier examined this report.
-
 <a id="rsk-23"></a>
-### RSK-23 · Low · EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples
-
-- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: crates/signals: EMA, WeightedEMA, VolumeClockedEMA, BollingerBand with an impulse clock or weight
-- Locations: `crates/signals/src/signals/ema.rs:53`, `crates/signals/src/signals/ema.rs:84`, `crates/signals/src/signals/weighted_ema.rs:55`, `crates/signals/src/signals/volume_clocked_ema.rs:67`, `crates/signals/src/signals/volume_clocked_ema.rs:109`, `crates/signals/src/signals/bollinger_band.rs:85`, `crates/signals/src/signals/trade_attr_impulse.rs:73`, `crates/signals/src/signals/aggregate.rs:161`
-
-**Impact.** The EMA follows a short book manipulation much faster than its length shows, and the fair value moves with it. With a constant clock, the number of book updates sets the decay speed.
-
-**Evidence.**
-
-- `crates/signals/src/signals/ema.rs:52-54`: `` `fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate { self.update_if_clocked(ctx) }` crates/signals/src/signals/ema.rs:84-85: `if !self.clock_active(ctx) { return SignalUpdate::none();` (level check, not an edge check) crates/signals/src/signals/bollinger_band.rs:85-86: `if self.clock_active(ctx) { return self.sample(ctx);` crates/signals/src/signals/trade_attr_impulse.rs:72-73: `fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate { self.set_number_and_validity(Some(0.0))` crates/signals/src/signals/aggregate.rs:161: `let rising = active && !self.sample_active;` (Aggregate has the edge check that the EMA types do not have) ``
-
-**Recommendation.** Sample one time for each clock pulse: keep the clock state and sample only on the change to nonzero, as Aggregate does. For VolumeClockedEMA, use each weight impulse one time. Write the rule in docs/reference/signal-types.md.
-
-**Verification.** No verifier examined this report.
-
-<a id="rsk-24"></a>
-### RSK-24 · Info · Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning
+### RSK-23 · Info · Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning
 
 - Severity: Info. Status: Verified. Category: configuration-default.
 - Components: crates/config venue and strategy validation; crates/execution ExecutionLimits; crates/strategy StrategyRuntime short limit and drawdown limits; docs/operations/live-strategies.md example config
@@ -560,8 +595,8 @@ The venue order caps `max_order_quantity` and `max_order_quote_notional` and the
 
 **Verification.** One verifier examined the drawdown and short-limit member and confirmed it with changes; four members with the same root cause have no verdict. The verifier corrected the claim that an omitted drawdown limit starts live trading: validation refuses it, and only an explicit 0 turns the limit off. The verifier decreased the severity to info. The writer of this entry confirmed the optional order caps in the code.
 
-<a id="rsk-25"></a>
-### RSK-25 · Info · The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does
+<a id="rsk-24"></a>
+### RSK-24 · Info · The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: crates/actors Aggressor order quantity (helpers.rs); docs/concepts/actors/aggressor.md
