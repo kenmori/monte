@@ -7,25 +7,26 @@ This file has the findings with the prefix `DEP` of the security review of commi
 | [DEP-01](#dep-01) | Medium | Verified | One service user builds the checkout and runs each recorder, LiveViewer, each job, and each strategy process, and no unit has a sandbox |
 | [DEP-02](#dep-02) | Medium | Verified | Remote research jobs run code from the checkout of the service user as the SSH user, which is root by default |
 | [DEP-03](#dep-03) | Medium | Verified | The deployment helper makes the shared env file and the rclone config readable by the service group, which contains the operator accounts |
-| [DEP-04](#dep-04) | Medium | Verified | ship-release installs binaries from the build host on each target host with no integrity check |
+| [DEP-04](#dep-04) | Medium | Verified | ship-release installs binaries from the build host on target hosts with no integrity check |
 | [DEP-05](#dep-05) | Medium | Verified | ship-release keeps the release bundle at a fixed path in /tmp on the control host, and the target hosts do not verify the binaries |
 | [DEP-06](#dep-06) | Low | Verified | A local user can hold the archive lock or the spool ingest lock, because the lock files are world-readable |
 | [DEP-07](#dep-07) | Low | Verified | Documented manual steps create secret files with default modes, and the deploy helper does not correct an env file that exists |
 | [DEP-08](#dep-08) | Low | Verified | Hosts pull the branch head before the commit check, and no step pins or verifies the commit that is built |
 | [DEP-09](#dep-09) | Low | Verified | Remote research jobs leave strategy configs and results on the research host with default file modes |
 | [DEP-10](#dep-10) | Low | Verified | Research hosts get the same object storage credentials as prod hosts |
-| [DEP-11](#dep-11) | Low | Verified | Run output files get their modes from the process umask, and the open and the mode change follow symbolic links |
-| [DEP-12](#dep-12) | Low | Verified | The documented procedure to edit strategy files makes root write into a directory that the service user owns |
-| [DEP-13](#dep-13) | Low | Verified | The documents use fixed file names in /tmp for inputs and outputs of operator commands |
-| [DEP-14](#dep-14) | Low | Verified | The bundle transfer reads a path that the build host service user controls and uses a fixed file name in /tmp on the control host |
-| [DEP-15](#dep-15) | Low | Not verified | ssh_args and host values from host configs and dispatch configs go to ssh and scp with no check, so a config value runs a command on the control host |
-| [DEP-16](#dep-16) | Low | Not verified | The documented rebuild command runs the build as the service user on the terminal of root, and no step makes sure that sudo uses a pty |
-| [DEP-17](#dep-17) | Low | Not verified | The documents do not tell operators to keep the deploy key read-only or to verify the GitHub host key |
-| [DEP-18](#dep-18) | Low | Not verified | The host deploy helper accepts a repo_url with credentials and shows it in the plan output, in process arguments, and in a world-readable .git/config |
-| [DEP-19](#dep-19) | Info | Verified | An example builds a remote shell command with Python repr quoting |
-| [DEP-20](#dep-20) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
-| [DEP-21](#dep-21) | Info | Verified | The example host configs give the same object storage credential file to the prod host and to the research host |
-| [DEP-22](#dep-22) | Info | Not verified | Deployment generators write services config values into systemd units and job scripts with no character check, and the deploy helper does not call validate_deployment |
+| [DEP-11](#dep-11) | Low | Verified | The deployment and research tools pass ssh_args and host values from config files to ssh and scp with no check |
+| [DEP-12](#dep-12) | Low | Verified | The host bootstrap sets no host firewall, and no document gives a rule for inbound ports |
+| [DEP-13](#dep-13) | Low | Verified | The host deploy helper accepts a repo_url with credentials and shows it in the plan output, in process arguments, and in a world-readable .git/config |
+| [DEP-14](#dep-14) | Low | Verified | The services.py generate command writes a CPU isolation drop-in outside the output directory for a crafted strategy unit name |
+| [DEP-15](#dep-15) | Low | Verified | Run output files get their modes from the process umask, and the open and the mode change follow symbolic links |
+| [DEP-16](#dep-16) | Low | Verified | The deployment documents do not tell operators to keep the deploy key read-only, to use one key for each host, or to verify the GitHub host key |
+| [DEP-17](#dep-17) | Low | Verified | The documented manual rebuild command runs the build as the service user on the terminal of the caller, and no step makes sure that sudo uses a pty |
+| [DEP-18](#dep-18) | Low | Verified | The documented procedure to edit strategy files makes root write into a directory that the service user owns |
+| [DEP-19](#dep-19) | Low | Verified | The documents use fixed file names in /tmp for inputs and outputs of operator commands |
+| [DEP-20](#dep-20) | Info | Verified | An example builds a remote shell command with Python repr quoting |
+| [DEP-21](#dep-21) | Info | Verified | Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment |
+| [DEP-22](#dep-22) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
+| [DEP-23](#dep-23) | Info | Verified | The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls |
 
 <a id="dep-01"></a>
 ### DEP-01 · Medium · One service user builds the checkout and runs each recorder, LiveViewer, each job, and each strategy process, and no unit has a sandbox
@@ -34,38 +35,42 @@ This file has the findings with the prefix `DEP` of the security review of commi
 - Components: Generated systemd units (src/algo_trading/deployment/services.py, segment_compaction.py, spool_ingest.py, market_stats_job.py); On-host release build (src/algo_trading/deployment/hosts.py, scripts/deployment/build-release.sh); Documented account model and strategy unit template (docs/operations/users-and-permissions.md, docs/operations/deployment.md)
 - Locations: `docs/operations/users-and-permissions.md:3`, `docs/operations/users-and-permissions.md:54`, `docs/operations/users-and-permissions.md:80`, `src/algo_trading/deployment/services.py:384`, `src/algo_trading/deployment/services.py:387`, `src/algo_trading/deployment/services.py:427`, `scripts/deployment/build-release.sh:60`, `docs/operations/deployment.md:266`
 
-The documented deployment uses one service user for all work on a prod host. This user builds the checkout, runs each recorder, LiveViewer, and each job, and runs each strategy process. The same user owns each `secrets.env` file (mode 0600) and the `target/release` directory, and no generated unit or unit template has a systemd sandbox directive. Thus code execution or a file read in one component of low value gives the private key of each strategy on the host.
+The documented deployment uses one service user for all work on a prod host. This user builds the checkout, runs each recorder, LiveViewer, and each job, and runs each strategy process. The same user owns each secrets.env file (mode 0600) and the target/release directory, and no generated unit or unit template has a systemd sandbox directive. Thus code execution, a file read, or a file write as this user in one component of low value gives the private key of each strategy on the host.
 
-**Attacker.** A party that runs code or reads files as the service user in a process that is not the strategy process. Examples: a malicious venue, RPC node, or data vendor that exploits a defect in a recorder; a party that exploits the LiveViewer HTTP server; a supply-chain attacker with a build script or a procedural macro in a dependency of the release build; a compromised Python dependency of a job; an operator account that has the documented `sudo -u algo` right.
+**Attacker.** A party that runs code, reads files, or writes files as the service user outside the strategy process. Examples: a malicious venue, RPC node, or data vendor that exploits a defect in a recorder; a party that exploits the viewer server; a supply-chain attacker with a build script or a procedural macro in a dependency of the release build; a compromised Python dependency of a job; a party with segment index and object storage credentials that uses a job; an operator account that has the `sudo -u algo` right from the deployment document.
 
-**Preconditions.** The host follows the documented layout. The attacker gets code execution or a file read as the service user. For a recorder, LiveViewer, or a job, this needs a second defect in that component. The review did not find such a defect. For the build path, the operator builds the release on the prod host. For the operator path, the account has the `sudo -u algo` rule that the deployment document describes.
+**Preconditions.** The host follows the documented layout. The attacker gets code execution, a file read, or a file write as the service user. For a recorder or the viewer server, this needs a defect in that component. For the jobs, two other weaknesses in this report give this position to a party that holds the segment index URL and the object storage credentials: the upload job copies each local path that a segment index row names, and a fetch writes each segment to the path that a manifest gives. For the build path, the operator builds the release on the prod host, which is the default of the host config (src/algo_trading/deployment/hosts.py:62). For the operator path, the account has the `sudo -u algo` rule that the deployment document describes.
 
 **Attack path.**
 
-1. The attacker gets code execution or a file read as the service user in a recorder, in LiveViewer, or in a job. Each generated unit sets `User=` to the service user (src/algo_trading/deployment/services.py:384, src/algo_trading/deployment/services.py:427).
-2. The process opens `/data/runtime/<strategy>/<id>/secrets.env`. The file has the service user as owner and mode 0600, so each process of that user can read it (docs/operations/users-and-permissions.md:54).
+1. The attacker gets code execution, a file read, or a file write as the service user in a recorder, in the viewer server, or in a job. Each generated unit sets User= to the service user (src/algo_trading/deployment/services.py:384, :427, :521, :581).
+2. The process opens the secrets.env of a strategy. The file has the service user as owner and mode 0600, so each process of that user can read it (docs/operations/users-and-permissions.md:54).
 3. The attacker gets the private key and the RPC URL of each strategy on the host, and signs transactions or venue requests from a different machine.
-4. The process can also replace `target/release/algo_mm_bot`, because the service user owns the checkout and its `target/` directory. Each strategy unit starts this binary (docs/operations/users-and-permissions.md:84).
-5. Each unit also loads the same `EnvironmentFile` (src/algo_trading/deployment/services.py:387). Thus the process also holds the database URLs, the vendor key, and the venue API credentials that the document tells the operator to put in that file (docs/operations/deployment.md:153).
-6. Other path: the release build runs `cargo build --release` as the service user on the host (scripts/deployment/build-release.sh:60). A build script or a procedural macro of a dependency then runs with the same access.
-7. Other path: an operator account with `sudo -u algo` can read each secrets file. The account document says that the group never reads secrets and that operator accounts have no sudo (docs/operations/users-and-permissions.md:12, docs/operations/users-and-permissions.md:41), but the deployment document describes this sudo right for rebuilds (docs/operations/deployment.md:266).
+4. The process can also replace target/release/algo_mm_bot, because the service user owns the checkout and its target/ directory (docs/operations/users-and-permissions.md:34). Each strategy unit starts this binary (users-and-permissions.md:84).
+5. Each unit also loads the same EnvironmentFile (src/algo_trading/deployment/services.py:387). Thus the process also holds the database URLs, the vendor key, and the venue API credentials that the deployment document puts in that file (docs/operations/deployment.md:153-164).
+6. Job path, file read: the upload job runs as the service user (services.py:521) and copies each local path that a segment index row names to an object key that the row also names (src/algo_trading/market_data/sync.py:416, :433, :494). A party that can write segment index rows and read the bucket reads each secrets.env in this way, with no code execution.
+7. Job path, file write: a fetch writes each segment to the path that a manifest gives (src/algo_trading/market_data/sync.py:693, :764). The market stats job in fetch mode runs this fetch as the service user (src/algo_trading/deployment/market_stats_job.py:341). A party that controls the manifest path and the bucket content writes a file as that user, for example a Python module in the checkout.
+8. Build path: the release build runs `cargo build --release` as the service user on the host (scripts/deployment/build-release.sh:60). A build script or a procedural macro of a dependency then runs with the same access.
+9. Operator path: an operator account with `sudo -u algo` acts as the service user and reads each secrets file with no other defect. The permissions document says that the group never reads secrets and that operator accounts stay out of sudo (docs/operations/users-and-permissions.md:12, :41), but the deployment document describes this sudo right for rebuilds (docs/operations/deployment.md:266).
 
-**Impact.** One compromise of a recorder, LiveViewer, a job, or a build step gives all strategy private keys on the host, and thus the funds that these keys control. The attacker also gets the credentials in the shared environment file and can replace the binaries that the strategy units start. The impact is smaller for keys that cannot withdraw, for example Kuru Relay trading keys, API wallets, and API keys.
+**Impact.** One compromise of a recorder, the viewer server, a job, or a build step gives all strategy private keys on the host, and thus the funds that these keys control. The attacker also gets the credentials in the shared environment file and can replace the binaries that the strategy units start. The impact is smaller for keys that cannot withdraw, for example Kuru Relay trading keys, API wallets, and API keys. The model also makes other weaknesses more severe: each weakness that gives a file read or a file write as the service user in a job becomes a path to the signing keys.
 
 **Evidence.**
 
 - `docs/operations/users-and-permissions.md:3`: `` - **One service user runs everything.** `algo` (`user` and `group` in the `` The document states the model. Line 4 continues: the user owns the checkout, the data, and the process of each unit.
 - `docs/operations/users-and-permissions.md:54`: `` | `secrets.env` | `algo:algo` | `0600` | Private key and RPC URL. Never group-readable. | `` The secrets file of each strategy has the service user as owner. Mode 0600 does not separate processes of the same user.
-- `src/algo_trading/deployment/services.py:384`: `f"User={config.user}",` The recorder unit runs as the service user. The LiveViewer unit (line 427) and the job units (lines 521 and 581, and the units in segment_compaction.py:108, spool_ingest.py:53, market_stats_job.py:341) use the same value. No unit has a sandbox directive.
+- `src/algo_trading/deployment/services.py:384`: `f"User={config.user}",` The recorder unit runs as the service user. The LiveViewer unit (line 427) and the job units (lines 521 and 581, segment_compaction.py:108, spool_ingest.py:53, market_stats_job.py:341) use the same value. No unit has a sandbox directive.
 - `docs/operations/users-and-permissions.md:84`: `ExecStart=/srv/algo-mm/target/release/algo_mm_bot \` The strategy unit template has `User=algo` (line 80) and starts a binary from a directory that the service user can write. The template has no sandbox directive.
 - `scripts/deployment/build-release.sh:60`: `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` The build runs as the service user on the host. The script refuses root and tells the operator to use the service user (line 32).
-- `docs/operations/deployment.md:266`: `` operator account needs no root to rebuild, only `sudo -u algo`. `` This sudo right gives the operator account read access to each secrets file.
+- `docs/operations/deployment.md:266`: `` operator account needs no root to rebuild, only `sudo -u algo`. `` This sudo right lets the operator account act as the service user, which can read each secrets file.
 
-**Existing mitigations.** `secrets.env` has mode 0600, so the operator group cannot read it. Strategy units use `UMask=0077`. The service user has no login shell (src/algo_trading/deployment/hosts.py:564). Root does not run code from the checkout during a deploy (src/algo_trading/deployment/staging.py:3). The recorders are Rust programs and open no listening port. A search of the repository finds no `NoNewPrivileges`, `ProtectSystem`, `ProtectHome`, `PrivateTmp`, `ReadWritePaths`, `InaccessiblePaths`, or `LoadCredential` line.
+**Existing mitigations.** secrets.env has mode 0600, so a member of the service group cannot read it directly. Strategy units use UMask=0077 (docs/operations/users-and-permissions.md:82). The service user has no login shell (src/algo_trading/deployment/hosts.py:564). Root does not run code from the checkout during a deploy (src/algo_trading/deployment/staging.py:3). The recorders are Rust programs and open no listening port. The permissions document tells the installer to keep operator accounts out of sudo (users-and-permissions.md:41); the deployment document contradicts it (deployment.md:266). A search of the repository finds no NoNewPrivileges, ProtectSystem, ProtectHome, PrivateTmp, ReadWritePaths, InaccessiblePaths, or LoadCredential line.
 
-**Recommendation.** Run each strategy process as its own system user, and let that user own only its `secrets.env`. Run the recorders, LiveViewer, and the jobs as a different user that cannot read `/data/runtime`. Build as a build user, or on a host that holds no keys, and install the binaries as root-owned files in a path that the runtime users cannot write. In `recorder_unit`, `viewer_unit`, the job unit functions, and the strategy unit template in docs/operations/users-and-permissions.md, add `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, and `ReadWritePaths=` for the data and spool directories. As a first step, add `InaccessiblePaths=/data/runtime` to each unit that is not a strategy unit. Give each unit only its variables, with a per-unit `EnvironmentFile` or `LoadCredential=`. Remove the `sudo -u algo` statement for operator accounts from docs/operations/deployment.md, or say that this right gives access to the keys. With one user for each strategy process, create the wallet lock directory as root with a shared group, and do not use the mode 1777 default of crates/runtime/src/wallet_lock.rs:132. Note the limit: user separation does not protect against a compromised dependency that is linked into `algo_mm_bot`, because that code runs in the process that holds the key.
+**Recommendation.** Run each strategy process as its own system user, and let that user own only its secrets.env. Run the recorders, the viewer server, and the jobs as a different user that cannot read /data/runtime. Build as a build user, or on a host that holds no keys, and install the binaries as root-owned files in a path that the runtime users cannot write. In recorder_unit, viewer_unit, catalog_upload_unit, the other job unit functions, and the strategy unit template in docs/operations/users-and-permissions.md, add NoNewPrivileges=yes, ProtectSystem=strict, ProtectHome=yes, PrivateTmp=yes, and ReadWritePaths= for the data and spool directories. As a first step, add InaccessiblePaths=/data/runtime to each unit that is not a strategy unit; this step also stops the read of secrets.env through the upload job. Give each unit only its variables, with a root-owned EnvironmentFile of mode 0600 for each unit or with LoadCredential=. Remove the `sudo -u algo` statement for operator accounts from docs/operations/deployment.md:266, or say there that this right gives access to the keys. With one user for each strategy process, create the wallet lock directory as root with a shared group, and do not use the mode 1777 default of crates/runtime/src/wallet_lock.rs:132. Note the limit: user separation does not protect against a compromised dependency that is linked into algo_mm_bot, because that code runs in the process that holds the key.
 
-**Verification.** Three verifiers examined two of the six reports and confirmed all quoted lines and the absence of sandbox directives. Two verifiers gave medium for the full design, and one gave low for the recorder-only report because it has no direct attack path. The entry keeps medium, because the impact is all signing keys on the host and the documented `sudo -u algo` right needs no second defect. The verifiers added the conflict between the two documents and the limit of user separation for dependencies of the strategy binary.
+**Verification.** Three verifiers examined two of the six reports and confirmed all quoted lines and the absence of sandbox directives. Two verifiers gave medium for the full design, and one gave low for the recorder-only report because that report has no direct attack path; the entry keeps medium, because the impact is all signing keys on the host and the documented `sudo -u algo` right needs no second defect. The verifiers added the conflict between the two documents about sudo and the limit of user separation for dependencies of the strategy binary. The two job paths come from other verified weaknesses of this review; the writer of this entry confirmed their code citations.
+
+**Related entries.** [DAT-01](08-data-files.md#dat-01), [DAT-05](08-data-files.md#dat-05), [DEP-03](#dep-03)
 
 <a id="dep-02"></a>
 ### DEP-02 · Medium · Remote research jobs run code from the checkout of the service user as the SSH user, which is root by default
@@ -108,123 +113,132 @@ The remote research client connects to a research host or prod host as the `ssh_
 
 **Verification.** Two verifiers examined the weakness and confirmed each step of the path at severity medium. They corrected three points: the remote mode of the market stats script has no root default because `--remote-user` is optional (hourly_market_stats.py:679-682), root on a prod host does not add signing keys because the service user already owns `secrets.env`, and a malicious dependency reaches root without a local attacker. The verifiers did not examine the statement of one reviewer that the job directory from the plain `mkdir -p` is readable by other local users; this entry keeps it only as a hardening step in the recommendation.
 
+**Related entries.** [DAT-01](08-data-files.md#dat-01), [DAT-18](08-data-files.md#dat-18), [DEP-09](#dep-09), [DEP-10](#dep-10), [REC-07](07-recorders.md#rec-07)
+
 <a id="dep-03"></a>
 ### DEP-03 · Medium · The deployment helper makes the shared env file and the rclone config readable by the service group, which contains the operator accounts
 
 - Severity: Medium. Status: Verified. Category: secret-exposure.
 - Components: Deployment helper (src/algo_trading/deployment/staging.py, hosts.py, market_stats_job.py); Unit generators (src/algo_trading/deployment/services.py, spool_ingest.py, segment_compaction.py); Operations documents (docs/operations/deployment.md, users-and-permissions.md, host-roles.md)
-- Locations: `src/algo_trading/deployment/staging.py:279`, `src/algo_trading/deployment/hosts.py:351`, `src/algo_trading/deployment/market_stats_job.py:430`, `src/algo_trading/deployment/services.py:387`, `src/algo_trading/deployment/services.py:638`, `docs/operations/deployment.md:154`, `docs/operations/users-and-permissions.md:12`, `docs/operations/host-roles.md:353`
+- Locations: `src/algo_trading/deployment/staging.py:279`, `src/algo_trading/deployment/hosts.py:351`, `src/algo_trading/deployment/market_stats_job.py:430`, `src/algo_trading/deployment/services.py:387`, `docs/operations/deployment.md:154`, `docs/operations/users-and-permissions.md:7`, `docs/operations/users-and-permissions.md:12`, `docs/operations/host-roles.md:353`
 
-The deployment helper installs the shared env file and the rclone config with mode 0640, owner root, and the service group. The documents tell the installer to put the Postgres URLs, RPC URLs, the Databento key, and venue API credentials in the env file, and to add each operator account to the service group. Thus an account that the documents describe as read-only gets infrastructure credentials that give write access to the segment index, the market stats, and object storage. One document says that the group never reads secrets, so an installer does not expect this exposure.
+The deployment helper installs the shared env file and the rclone config with mode 0640, owner root, and the service group. The documents tell the installer to put the Postgres URLs, RPC URLs, the Databento key, and venue API credentials in the env file, and to add each operator account to the service group. Thus an account that the documents give read access only gets infrastructure credentials with write access to the segment index, the market stats, and object storage. One document says that the group never reads secrets, so an installer does not expect this exposure.
 
-**Attacker.** A local user who is a member of the service group: an operator account without sudo, or an attacker who controls such an account.
+**Attacker.** A local user who is a member of the service group and has no sudo right: an operator account, or an attacker who controls such an account.
 
-**Preconditions.** The deployment helper installs the host. The installer fills in the env file as step 8 of the deployment document tells. A root user adds the operator account to the service group, as the permissions document tells.
+**Preconditions.** The deployment helper installs the host. The installer fills in the env file as step 8 of the deployment document tells. A root user adds the operator account to the service group, as the permissions document tells. No sudo right is necessary.
 
 **Attack path.**
 
 1. The deployment helper installs the env file with `install -m 0640 -o root -g <service group>` (src/algo_trading/deployment/staging.py:279). A host that runs only the market stats job gets the same mode and group (src/algo_trading/deployment/market_stats_job.py:430).
 2. The deployment helper installs the rclone config with mode 0640, owner root, and the service group (src/algo_trading/deployment/hosts.py:351-353).
-3. The installer puts the segment index URL, the market stats database URL, RPC URLs, the Databento key, and venue API credentials in the env file (docs/operations/deployment.md:153-164). The template also has the NATS URL (src/algo_trading/deployment/services.py:632) and Postgres URLs with a password field (src/algo_trading/deployment/services.py:638).
+3. The installer puts the segment index URL, the market stats database URL, RPC URLs, the Databento key, and venue API credentials in the env file (docs/operations/deployment.md:153-164). The template also has the NATS URL of the recorders (src/algo_trading/deployment/services.py:632) and Postgres URLs with a password field (services.py:638).
 4. A root user adds the operator account to the service group (docs/operations/users-and-permissions.md:35).
 5. The group member reads the two files with a usual read command.
 6. The group member uses the database URLs and the object storage keys from a different machine. The group member changes or deletes rows of the segment index and the market stats, and deletes or replaces segments in object storage.
 
-**Impact.** A read-only operator account gets write access to the segment index, the market stats database, and the object storage archive. It also gets the data vendor key, RPC provider keys, venue API credentials of recorders, and the NATS credentials where the NATS URL contains them. The integrity of recorded market data and of the data that the Data Dashboard and research read is at risk. Signing keys are not in these files: the strategy `secrets.env` has mode 0600 (docs/operations/users-and-permissions.md:54). Each generated unit also loads the same env file, but all units run as one service user, so this adds small exposure.
+**Impact.** An operator account with documented read access only gets write access to the segment index, the market stats database, and the object storage archive. It also gets the data vendor key, RPC provider keys, venue API credentials of recorders, and the NATS credentials where the NATS URL contains them. The integrity of recorded market data and of the data that the Data Dashboard and research read is at risk. The two files hold no signing key: the strategy secrets.env has mode 0600 (docs/operations/users-and-permissions.md:54). But the segment index URL and the object storage keys are the starting position of other weaknesses in this report. For example, the upload job runs as the service user and copies each local path that a segment index row names to object storage (src/algo_trading/market_data/sync.py:416, :433, :494), which gives the group member a read of each secrets.env. Each generated unit also loads the same env file, but all units run as one service user, so this adds small exposure.
 
 **Evidence.**
 
-- `src/algo_trading/deployment/staging.py:279`: `f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "` The env file gets group read access for the service group.
+- `src/algo_trading/deployment/staging.py:279`: `f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "` The env file gets group read access for the service group. Line 278 runs the install only when the file is absent.
 - `src/algo_trading/deployment/hosts.py:351`: `mode="0640",` The rclone config gets the same mode. Lines 352-353 set owner root and the service group.
-- `src/algo_trading/deployment/services.py:387`: `f"EnvironmentFile={config.env_file}",` Each recorder unit loads the shared env file. The other generated units do the same (services.py:430, 523, 583; spool_ingest.py:55; segment_compaction.py:111; market_stats_job.py:343).
+- `src/algo_trading/deployment/services.py:387`: `f"EnvironmentFile={config.env_file}",` Each recorder unit loads the shared env file through systemd. The other generated units do the same (services.py:430, 523, 583; spool_ingest.py:55; segment_compaction.py:111; market_stats_job.py:343).
 - `docs/operations/deployment.md:154`: `` `/etc/algo-mm/algo-mm.env`, readable by the `algo` group, and never `` The document states the group read access as a design choice. Lines 156-164 list the credentials to put in the file.
-- `docs/operations/users-and-permissions.md:7`: `` member of the `algo` group: it can read records, configs, logs, and market `` Operator accounts are members of the service group.
-- `docs/operations/users-and-permissions.md:12`: `` - **Secrets are the one thing the group never reads:** `secrets.env` is `` This statement is correct for `secrets.env` only. It is misleading for the env file and the rclone config.
+- `docs/operations/users-and-permissions.md:7`: `` member of the `algo` group: it can read records, configs, logs, and market `` Operator accounts are members of the service group. Line 8 says that they can write none of these.
+- `docs/operations/users-and-permissions.md:12`: `` - **Secrets are the one thing the group never reads:** `secrets.env` is `` This statement is correct for secrets.env only. It is misleading for the env file and the rclone config.
 
-**Existing mitigations.** The two files are not world-readable, and root owns them. A local user who is not in the service group cannot read them. The strategy `secrets.env`, which holds the private key, has mode 0600 (docs/operations/users-and-permissions.md:54). The documents keep operator accounts out of sudo (docs/operations/users-and-permissions.md:41).
+**Existing mitigations.** The two files are not world-readable, and root owns them. A local user who is not in the service group cannot read them. The strategy secrets.env, which holds the private key, has mode 0600 (docs/operations/users-and-permissions.md:54). The documents do not agree about sudo for operator accounts: the permissions document tells the installer to keep operator accounts out of sudo (users-and-permissions.md:41), but the deployment document says that an operator account needs `sudo -u algo` to rebuild (docs/operations/deployment.md:266). An account with that right acts as the service user and reads much more than these two files. This weakness needs no sudo right, so the sudo rule is not a mitigation for it.
 
-**Recommendation.** In `install_services_commands` (src/algo_trading/deployment/staging.py:279) and in the install commands of src/algo_trading/deployment/market_stats_job.py:430, install the env file with `-m 0600 -o root -g root`. systemd reads `EnvironmentFile=` before it changes to the unit user, so the units do not need group read access. The install runs only when the file is absent, so add a step that sets owner root and mode 0600 on an existing file. In src/algo_trading/deployment/hosts.py:351-353, install the rclone config with the service user as owner and mode 0600, because the upload scripts run as that user. This change stops the documented research use of `/etc/algo-mm/rclone.conf` by operator accounts (docs/operations/host-roles.md:353), so give research a different object storage credential that is read-only. Correct docs/operations/deployment.md:154 and docs/operations/users-and-permissions.md:12 so that they agree. A split of the env file for each unit gives little isolation while all units run as one user. For isolation between units, use different users or systemd `LoadCredential=`.
+**Recommendation.** In install_services_commands (src/algo_trading/deployment/staging.py:278-280) and in install_market_stats_job_commands (src/algo_trading/deployment/market_stats_job.py:429-431), install the env file with `-m 0600 -o root -g root`. systemd reads EnvironmentFile= as root before it changes to the unit user, and the only other reader in the deployment code is the grep of env_file_roots_check, which the helper runs with root rights (staging.py:228). Thus no unit needs group read access. The install runs only when the file is absent, so add a step that sets owner root and mode 0600 on a file that exists. Mode 0640 with the service group is the current design (docs/operations/deployment.md:154) and is the cause of this weakness, so do not keep it for a file that holds credentials. Use the new owner and mode in each documented manual command that creates this file, for example the `sudo cp` line of bundle_readme (src/algo_trading/deployment/services.py:688). In src/algo_trading/deployment/hosts.py:351-353, install the rclone config with the service user as owner and mode 0600, because the upload scripts run as that user. This change stops the documented research use of /etc/algo-mm/rclone.conf by operator accounts (docs/operations/host-roles.md:353), so give research a different object storage credential that is read-only. Correct docs/operations/deployment.md:154 and docs/operations/users-and-permissions.md:12 so that they agree, and make the two documents agree about the `sudo -u algo` right. A split of the env file for each unit gives little isolation while all units run as one user. For isolation between units, use different users or systemd LoadCredential=.
 
-**Verification.** Two verifiers examined one member and confirmed the file modes, the documented content of the env file, and the group membership of operator accounts. They kept severity medium. They added the NATS URL to the impact, added the other units that load the file, said that the shared load by each unit adds small exposure, and corrected the recommendation (root-owned 0600 env file, service-user-owned rclone config, read-only credential for research). The other three members have no verdict and describe the same weakness.
+**Verification.** Two verifiers examined one of the four reports and confirmed the file modes, the documented content of the env file, and the group membership of operator accounts, with severity medium. They added the NATS URL to the impact, added the other units that load the file, said that the shared load by each unit adds small exposure, and corrected the recommendation (root-owned 0600 env file, rclone config owned by the service user, read-only credential for research). The other three reports have no verdict and describe the same weakness; one of them also describes a missing scheme check on the Databento backfill URL, which is a different weakness and is not in this entry.
+
+**Related entries.** [DAT-05](08-data-files.md#dat-05), [DEP-01](#dep-01), [DEP-07](#dep-07), [SUP-20](11-supply-chain.md#sup-20), [WEB-05](10-web.md#web-05)
 
 <a id="dep-04"></a>
-### DEP-04 · Medium · ship-release installs binaries from the build host on each target host with no integrity check
+### DEP-04 · Medium · ship-release installs binaries from the build host on target hosts with no integrity check
 
 - Severity: Medium. Status: Verified. Category: supply-chain.
-- Components: Release ship plan (src/algo_trading/deployment/release_ship.py); Release build script (scripts/deployment/build-release.sh); Deployment document (docs/operations/deployment.md)
-- Locations: `src/algo_trading/deployment/release_ship.py:169`, `src/algo_trading/deployment/release_ship.py:181`, `src/algo_trading/deployment/release_ship.py:147`, `src/algo_trading/deployment/release_ship.py:152`, `src/algo_trading/deployment/release_ship.py:87`, `scripts/deployment/build-release.sh:60`, `scripts/deployment/build-release.sh:82`, `docs/operations/deployment.md:276`
+- Components: Release ship plan (src/algo_trading/deployment/release_ship.py); scripts/deployment/build-release.sh; docs/operations/deployment.md
+- Locations: `src/algo_trading/deployment/release_ship.py:181`, `src/algo_trading/deployment/release_ship.py:169`, `src/algo_trading/deployment/release_ship.py:148`, `src/algo_trading/deployment/release_ship.py:152`, `src/algo_trading/deployment/release_ship.py:77`, `scripts/deployment/build-release.sh:60`, `docs/operations/deployment.md:276`, `docs/operations/deployment.md:266`
 
-The release ship plan builds the binaries on a build host, copies a bundle to each target host, and installs the binaries there. The only check that uses bundle content compares the text of the COMMIT file with the branch at origin. No step binds the binaries to that commit. The documents recommend a research host as the build host, so control of the service user on a research host becomes code execution as the service user on each prod host in the plan.
+The release ship plan builds the binaries on one host and installs them on each target host. The target host checks only the text of the COMMIT file in the bundle. No step binds the binaries to that commit with a digest, a signature, or a second build. The documentation recommends a research host as the build host, so control of the service user on a research host becomes code execution as the service user on each prod host in the plan.
 
-**Attacker.** A person or process that controls the service user on the build host. Examples: a compromised research job, or an operator account that can use `sudo -u <service user>` on that host (docs/operations/deployment.md:266).
+**Attacker.** A compromised service account on the build host, or a person or process that can act as the service user there. The documentation says that an operator account can use `sudo -u algo` to rebuild.
 
-**Preconditions.** The operator uses a research host as the build host, as the deployment document recommends. The attacker can write in the home directory of the service user or below the `target/` directory of the checkout on the build host. An operator runs `ship-release.py --execute`.
+**Preconditions.** The operator uses a lower-trust host (for example a research host) as the build host. The attacker can write in the home directory of the service user or below the `target/` directory of the checkout on the build host. An operator runs `ship-release.py --execute`.
 
 **Attack path.**
 
-1. The attacker gets control of the service user on the build host.
-2. The attacker changes the build output. The attacker can replace the toolchain in `$HOME/.cargo` that the build runs (scripts/deployment/build-release.sh:60), replace a staged binary (scripts/deployment/build-release.sh:82), or replace the bundle file that `tar` writes (src/algo_trading/deployment/release_ship.py:77).
-3. An operator runs the plan. The plan downloads the bundle to the control host (src/algo_trading/deployment/release_ship.py:87) and uploads it to each target host (src/algo_trading/deployment/release_ship.py:117).
-4. On each target host, the install script extracts the bundle as the service user (src/algo_trading/deployment/release_ship.py:147) and runs `ldd` on each bundled file (src/algo_trading/deployment/release_ship.py:152).
-5. The script reads the commit from the COMMIT file of the bundle (src/algo_trading/deployment/release_ship.py:148) and checks only that this commit is an ancestor of the branch at origin (src/algo_trading/deployment/release_ship.py:169). No step compares the binaries with a digest, a signature, or a second build.
-6. The script moves each bundled file into `target/release` (src/algo_trading/deployment/release_ship.py:181). Each recorder unit starts its binary from that directory at its next restart (src/algo_trading/deployment/services.py:402).
+1. The plan runs `build-release.sh --pull --stage` on the build host as the service user. The script runs the toolchain in the home directory of that user (scripts/deployment/build-release.sh:60).
+2. The script copies the binaries and writes the COMMIT file into `target/ship-release` (scripts/deployment/build-release.sh:82, scripts/deployment/build-release.sh:85). The service user then makes `target/ship-release.tar.gz` (src/algo_trading/deployment/release_ship.py:77).
+3. The attacker changes the toolchain or the dependency sources in the home directory of the service user before the build. As an alternative, the attacker replaces a staged binary or the tar file after the build. The check for uncommitted changes examines only the git working tree (scripts/deployment/build-release.sh:52).
+4. The plan copies the tar file to the control host and then to each target host (src/algo_trading/deployment/release_ship.py:87, src/algo_trading/deployment/release_ship.py:117).
+5. On each target host, the install script extracts the bundle as the service user and reads the commit from the bundle (src/algo_trading/deployment/release_ship.py:147, src/algo_trading/deployment/release_ship.py:148). It runs `ldd` on each file (src/algo_trading/deployment/release_ship.py:152).
+6. The script checks only that the commit text is an ancestor of the configured branch at origin (src/algo_trading/deployment/release_ship.py:169). The attacker keeps the correct COMMIT file, so the check passes.
+7. The script moves each file into `target/release` (src/algo_trading/deployment/release_ship.py:181). Each unit starts the attacker binary from that directory at its next restart (src/algo_trading/deployment/services.py:402).
 
-**Impact.** Attacker code runs as the service user on each target host in the plan. On a prod host, that user owns each strategy `secrets.env` with mode 0600, which holds the private key (docs/operations/users-and-permissions.md:54). The attacker can thus get signing keys, and a direct fund loss is possible. A research host becomes part of the trust base of the production keys.
+**Impact.** Attacker code runs as the service user on each target prod host. The service user owns each strategy `secrets.env`, which holds the private key (docs/operations/users-and-permissions.md:54). The result can be a loss of the signing keys and a direct fund loss. One research host thus becomes part of the trust base of all prod hosts in the plan. On a target host with a glibc version before 2.27, `ldd` can also start the ELF interpreter that a crafted file names, so the code can run at install time. A current glibc `ldd` uses the system loader.
 
 **Evidence.**
 
-- `scripts/deployment/build-release.sh:60`: `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` The build uses the toolchain in the home directory of the service user.
-- `src/algo_trading/deployment/release_ship.py:77`: `[f"tar -czf {BUNDLE_FILE} -C {STAGE_DIR} COMMIT bin"],` The service user of the build host writes the bundle in a tree that it owns.
-- `src/algo_trading/deployment/release_ship.py:148`: `f'commit=$(cat {incoming}/COMMIT)',` The commit that the target host checks comes from the bundle.
-- `src/algo_trading/deployment/release_ship.py:169`: `f'if ! git merge-base --is-ancestor "$commit" {remote_branch_q}; then',` This is the only check that uses bundle content. It does not examine the binaries.
-- `src/algo_trading/deployment/release_ship.py:181`: `' mv -f "$exe" target/release/',` The script installs each bundled file.
-- `docs/operations/deployment.md:276`: `another host with the same layout, usually a [research host](#research-host),` The document recommends a host with lower trust as the build host.
+- `scripts/deployment/build-release.sh:60`: `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` The build uses the toolchain in the home directory of the service user of the build host.
+- `src/algo_trading/deployment/release_ship.py:77`: `[f"tar -czf {BUNDLE_FILE} -C {STAGE_DIR} COMMIT bin"],` The service user of the build host makes the bundle. No digest or signature goes with it.
+- `src/algo_trading/deployment/release_ship.py:152`: `' missing=$(ldd "$exe" 2>&1 | grep "not found" || true)',` The target host runs ldd on each bundled file before the commit check.
+- `src/algo_trading/deployment/release_ship.py:169`: `f'if ! git merge-base --is-ancestor "$commit" {remote_branch_q}; then',` The only check on bundle content uses the text of the COMMIT file. It does not examine the binaries.
+- `src/algo_trading/deployment/release_ship.py:181`: `' mv -f "$exe" target/release/',` Each bundled file goes into the directory from which the units start.
+- `docs/operations/deployment.md:276`: `another host with the same layout, usually a [research host](#research-host),` The documentation recommends a research host as the build host.
 
-**Existing mitigations.** The transfer uses SSH. Each target host gets the bundle in a staging directory with mode 0700 (src/algo_trading/deployment/staging.py:118), and the service user reads it on standard input (src/algo_trading/deployment/release_ship.py:193-197). The commit must be on the configured branch at origin, and the checkout moves only by fast-forward (src/algo_trading/deployment/release_ship.py:169-173). The build host refuses to stage a checkout with uncommitted changes (scripts/deployment/build-release.sh:52-58). That check examines only the git working tree, not the toolchain or the staged files. The plan restarts no unit.
+**Existing mitigations.** The transfer uses SSH. Each target host receives the bundle in an owner-only staging directory with a random name (src/algo_trading/deployment/staging.py:118). The bundle commit must be on the configured branch at origin, and the checkout moves only by fast-forward (src/algo_trading/deployment/release_ship.py:169, src/algo_trading/deployment/release_ship.py:173). The build host refuses to stage a checkout with uncommitted changes (scripts/deployment/build-release.sh:52). The plan restarts no service. These controls do not bind the binaries to the commit.
 
-**Recommendation.** Build releases on a dedicated build host, or with a dedicated build account, that runs no research job and no market stats job and gives no `sudo -u <service user>` to operator accounts. Change docs/operations/deployment.md:276 so that it does not recommend a research host. As an alternative, make the builds reproducible and compare the bundles of two independent builders in `install_bundle_script` before the `mv` step. A SHA-256 digest that is recorded after the build is not sufficient alone: the service user runs the build, so the digest also covers a binary that a changed toolchain or dependency cache made.
+**Recommendation.** Build releases on a dedicated build host that runs no research job and no stats job, and give no `sudo -u <service user>` to operator accounts on that host. Change docs/operations/deployment.md:276 to say this. As an alternative, make the build reproducible, build on two independent hosts, and make `install_bundle_script` compare a SHA-256 of each binary from the two builds before the `mv -f` step. A digest that only the build host service user makes is not sufficient, because that user controls the toolchain and the dependency sources. Replace the `ldd` check in `install_bundle_script` with a check that does not start the dynamic loader on an unverified file, or do the check after the verification.
 
-**Verification.** Two verifiers examined one member, confirmed the path from the build host service user to the installed binaries, and kept severity medium because the attack needs a compromised service account and an operator action. They corrected the recommendation (a digest alone is not sufficient) and reduced the symbolic link sub-claim to a hardening point, which is a separate entry. One verifier said that `ldd` can run code from a crafted file at install time; this depends on the `ldd` version, because the `ldd` script on the review machine starts the system loader and does not run the file directly. The second member has no verdict and describes the same weakness.
+**Verification.** Two verifiers examined the weakness and confirmed it at medium. They corrected the recommendation (a digest from the build host service user is not sufficient) and added the `ldd` step and the access of the service user to `secrets.env`. The writer of this entry limited the `ldd` statement to old glibc versions, because a current `ldd` uses the system loader.
+
+**Related entries.** [DEP-05](#dep-05)
 
 <a id="dep-05"></a>
 ### DEP-05 · Medium · ship-release keeps the release bundle at a fixed path in /tmp on the control host, and the target hosts do not verify the binaries
 
 - Severity: Medium. Status: Verified. Category: file-permissions.
 - Components: Release ship plan (src/algo_trading/deployment/release_ship.py)
-- Locations: `src/algo_trading/deployment/release_ship.py:41`, `src/algo_trading/deployment/release_ship.py:88`, `src/algo_trading/deployment/release_ship.py:117`, `src/algo_trading/deployment/release_ship.py:169`, `src/algo_trading/deployment/release_ship.py:181`, `src/algo_trading/deployment/release_ship.py:237`, `src/algo_trading/deployment/release_ship.py:103`
+- Locations: `src/algo_trading/deployment/release_ship.py:41`, `src/algo_trading/deployment/release_ship.py:88`, `src/algo_trading/deployment/release_ship.py:117`, `src/algo_trading/deployment/release_ship.py:237`, `src/algo_trading/deployment/release_ship.py:169`, `src/algo_trading/deployment/release_ship.py:181`, `src/algo_trading/deployment/staging.py:91`
 
-The ship-release plan downloads the release bundle to the fixed path `/tmp/algo-mm-release.tar.gz` on the control host, and then uploads this file to each target prod host. A second local account can own this path before the run and replace the bundle between the download and an upload. The install script on the target checks only the commit value and the shared libraries, so the binaries of the attacker go into `target/release` and run as the service user.
+The release ship plan downloads the bundle to the fixed path `/tmp/algo-mm-release.tar.gz` on the control host and reads this path again for the upload to each target host. A second local user of the control host can put a different bundle at the path between the download and an upload. The target hosts check only the commit text in the bundle, so they install the binaries of the attacker. The plan also does not remove the bundle after the run.
 
 **Attacker.** A local user without privileges on the control host, or a compromised account with a different UID on that host.
 
-**Preconditions.** The control host has a second local account. The operator runs ship-release with the default `--local-bundle` value. The attacker prepares the path before the run. The variant with a directory needs no special kernel setting. The variants with a file or a symbolic link that exists need a system that does not protect files in sticky directories, for example macOS, or Linux with `fs.protected_regular` and `fs.protected_symlinks` set to 0.
+**Preconditions.** The control host has a second local account. The documentation says that a control host is a laptop or a cloud development VM (docs/operations/host-roles.md:190). The operator runs `ship-release.py --execute` with the default `--local-bundle`. The attacker replaces the path before an upload action reads it.
 
 **Attack path.**
 
-1. Before the operator runs the plan, the attacker creates `/tmp/algo-mm-release.tar.gz` as a directory that all users can write.
-2. The download action runs scp with this path as the destination (src/algo_trading/deployment/release_ship.py:84). scp finds a directory and writes the bundle into it as `ship-release.tar.gz`. The Linux settings `fs.protected_regular` and `fs.protected_symlinks` do not apply to a new file in a directory that the attacker owns.
-3. The attacker owns the entry in `/tmp`, so the sticky bit lets the attacker rename the directory. The attacker then creates a regular file at the fixed path. The file is a bundle with a valid `COMMIT` value and changed binaries.
-4. Each upload action opens the path for read and sends the file of the attacker to a target host (src/algo_trading/deployment/release_ship.py:117). `fs.protected_regular` applies only to an open that can create a file. The plan has one upload for each target, so the time window is long.
-5. The install script on each target checks `ldd` and checks that the commit is an ancestor of the remote branch (src/algo_trading/deployment/release_ship.py:169). It does not verify the binaries. It moves each binary into `target/release` (src/algo_trading/deployment/release_ship.py:181).
-6. At the next unit restart, the binaries run as the service user. This user can read the `secrets.env` file of each strategy on the host.
-7. Other paths, only on a system without the sticky-directory protections: the attacker creates the path as a file that all users can write, or as a symbolic link, before the download. On Debian and Ubuntu defaults, these two variants only stop the plan.
+1. Before the run, the attacker creates `/tmp/algo-mm-release.tar.gz` as a directory that all users can write.
+2. The download action runs scp with this path as the destination (src/algo_trading/deployment/release_ship.py:88). scp finds a directory and writes the bundle into it as a new file. The kernel settings `fs.protected_regular` and `fs.protected_symlinks` do not apply to a new file in a directory of the attacker.
+3. During the download, the attacker renames the directory. The attacker owns this entry in /tmp, so the sticky bit permits the rename. The attacker then creates a regular file at the fixed path. The file is a bundle with a COMMIT value that is on the configured branch and with changed binaries.
+4. Each upload action opens the fixed path only to read it and sends the file of the attacker to a target host (src/algo_trading/deployment/release_ship.py:117). The plan has one upload for each target host.
+5. On each target host, the install script checks that the commit text is an ancestor of the branch at origin (src/algo_trading/deployment/release_ship.py:169). It does not examine the binaries.
+6. The script moves each binary into `target/release` (src/algo_trading/deployment/release_ship.py:181). Each unit starts the binary as the service user at its next restart.
+7. Variant: on a system without the kernel protections (macOS, BSD, or Linux with the two settings at 0), the attacker creates the path as a file that all users can write and replaces the content after the download. A symbolic link at the path makes the download overwrite a file of the operator. With the protections, these two variants only stop the plan.
 
-**Impact.** The attacker gets code execution as the service user on each target prod host, with access to the signing keys and the credentials of that user. With the symbolic link variant, the download can overwrite a file of the operator. The plan does not remove the local bundle after the run.
+**Impact.** The binaries of the attacker run as the service user on each target prod host in the plan. The service user owns each strategy `secrets.env`, which holds the private key (docs/operations/users-and-permissions.md:54). The result can be a loss of the signing keys and a direct fund loss. The attacker can also stop each ship-release run.
 
 **Evidence.**
 
-- `src/algo_trading/deployment/release_ship.py:41`: `DEFAULT_LOCAL_BUNDLE = "/tmp/algo-mm-release.tar.gz"` The local bundle path is fixed and is in a directory that all users can write. Line 237 makes it the default of `--local-bundle`.
-- `src/algo_trading/deployment/release_ship.py:88`: `local_bundle,` The download action (lines 81 to 91) gives this path to scp as the destination.
-- `src/algo_trading/deployment/release_ship.py:117`: `argv=tuple(_scp_argv(host, local_bundle, f"{host.ssh_target}:{upload}")),` Each target gets one upload that reads the same path again. No digest check is between the download and the upload.
-- `src/algo_trading/deployment/release_ship.py:169`: `f'if ! git merge-base --is-ancestor "$commit" {remote_branch_q}; then',` The target checks the commit value from the bundle. The attacker can copy a valid value. The check does not cover the binaries.
-- `src/algo_trading/deployment/release_ship.py:181`: `' mv -f "$exe" target/release/',` The install script moves each binary from the bundle into the directory that the units start from.
-- `src/algo_trading/deployment/release_ship.py:103`: `f"rm -rf {shlex.quote(stage.remote_dir)}",` The cleanup list (lines 95 to 105) has only remote actions. The local bundle stays in `/tmp`.
+- `src/algo_trading/deployment/release_ship.py:41`: `DEFAULT_LOCAL_BUNDLE = "/tmp/algo-mm-release.tar.gz"` The local bundle has a fixed name in a directory that all local users share.
+- `src/algo_trading/deployment/release_ship.py:88`: `local_bundle,` The download action gives this path to scp as the destination.
+- `src/algo_trading/deployment/release_ship.py:117`: `argv=tuple(_scp_argv(host, local_bundle, f"{host.ssh_target}:{upload}")),` Each upload action reads the same path again. No digest check comes before the upload.
+- `src/algo_trading/deployment/release_ship.py:237`: `default=DEFAULT_LOCAL_BUNDLE,` The `--local-bundle` option uses the fixed path by default.
+- `src/algo_trading/deployment/release_ship.py:181`: `' mv -f "$exe" target/release/',` The target host installs each file of the bundle. The only earlier check on bundle content is the commit text at line 169.
+- `src/algo_trading/deployment/staging.py:91`: `return ["mkdir", "-m", "0700", staging.local_dir]` The services bundle of the host deploy uses a private local directory with a random name. The release bundle does not.
 
-**Existing mitigations.** On Linux with `fs.protected_regular` and `fs.protected_symlinks` set, scp fails on a file or a link in `/tmp` that a different user owns. These settings do not stop the directory variant. The option `--local-bundle` lets the operator set a different path. The staging directory on each target host has mode 0700 and a random name (src/algo_trading/deployment/staging.py:118). The install script refuses a commit that is not on the configured branch.
+**Existing mitigations.** The `--local-bundle` option lets the operator set a private path (src/algo_trading/deployment/release_ship.py:236). The kernel settings `fs.protected_regular` and `fs.protected_symlinks` stop the variant with a file that exists and the variant with a symbolic link, but not the directory variant. Each target host uses an owner-only staging directory with a random name (src/algo_trading/deployment/staging.py:118). The commit check on the target host does not bind the binaries to the commit.
 
-**Recommendation.** In src/algo_trading/deployment/release_ship.py, remove `DEFAULT_LOCAL_BUNDLE` and keep the bundle in the private local directory of `Staging`: create it with `staging.create_local_dir_argv` (`mkdir -m 0700` on a random name, src/algo_trading/deployment/staging.py:91) and add `staging.remove_local_dir_argv` to the cleanup actions. Make the build action print a SHA-256 of the bundle through SSH. Compare this digest with the local file before each upload, and compare it again in `install_bundle_script` before the `mv` step. Make `--local-bundle` refuse a path whose parent directory other users can write.
+**Recommendation.** In `build_release_ship_plan`, keep the local bundle in `Staging.local_dir`. Create the directory with `create_local_dir_argv` (`mkdir -m 0700` on a random name) before the download, and add `remove_local_dir_argv` to the cleanup actions. Remove the `/tmp` default of `DEFAULT_LOCAL_BUNDLE` and `--local-bundle`. Add an action that gets the SHA-256 of the bundle from the build host through SSH, and compare it with the local file before each upload. This digest protects only the copy on the control host. It does not replace a trusted build host.
 
-**Verification.** One verifier examined the weakness and confirmed it with changes. The verifier added the directory variant, which works with the default Debian and Ubuntu settings, increased the severity from low to medium, and corrected the recommendation (`Staging` uses `mkdir -m 0700`, not `tempfile.mkdtemp`). The verifier did not run the directory variant; the analysis comes from the scp and kernel behavior.
+**Verification.** One verifier examined the weakness and confirmed it with changes. The verifier raised the severity from low to medium, because the directory variant works with the default Debian and Ubuntu kernel settings, and corrected the recommendation to the `mkdir -m 0700` staging directory. The verifier derived the directory variant from scp and kernel behavior and did not run it.
+
+**Related entries.** [DEP-04](#dep-04), [DEP-23](#dep-23)
 
 <a id="dep-06"></a>
 ### DEP-06 · Low · A local user can hold the archive lock or the spool ingest lock, because the lock files are world-readable
@@ -246,45 +260,51 @@ The recorders and the spool ingestion script create their lock files with no exp
 
 **Verification.** Two verifiers examined the weakness and confirmed it at severity low, with a standalone test that a flock on a read-only descriptor blocks an exclusive non-blocking claim. They corrected three points: a shared lock is sufficient, venues with category recorders hold the venue lock shared so the category lock is the target, and the UMask=0077 of strategy units is in documentation only. Two other reports of the same weakness have no verdict.
 
+**Related entries.** [KEY-01](03-keys.md#key-01)
+
 <a id="dep-07"></a>
 ### DEP-07 · Low · Documented manual steps create secret files with default modes, and the deploy helper does not correct an env file that exists
 
 - Severity: Low. Status: Verified. Category: file-permissions.
-- Components: Generated services bundle README (src/algo_trading/deployment/services.py); Env file install (src/algo_trading/deployment/staging.py); docs/operations/nats-server.md; control-repo-example/README.md
-- Locations: `src/algo_trading/deployment/services.py:688`, `src/algo_trading/deployment/staging.py:278`, `docs/operations/nats-server.md:223`, `control-repo-example/README.md:34`
+- Components: Generated services bundle README (src/algo_trading/deployment/services.py); Env file install (src/algo_trading/deployment/staging.py, market_stats_job.py); docs/operations/nats-server.md; control-repo-example/README.md
+- Locations: `src/algo_trading/deployment/services.py:688`, `src/algo_trading/deployment/staging.py:278`, `src/algo_trading/deployment/staging.py:279`, `src/algo_trading/deployment/market_stats_job.py:429`, `docs/operations/nats-server.md:223`, `control-repo-example/README.md:34`
 
-The README in each generated services bundle tells the operator to copy the env file template with `sudo cp`, which gives a root-owned file with mode 0644 when the umask is 022. The deploy helper installs the env file with mode 0640 only when the file does not exist, so it does not correct the mode or the owner of a file that exists. The NATS document and the control repository example also tell the operator to create a per-unit NATS env file and an rclone config, and they give no owner and no mode.
+The README in each generated services bundle tells the operator to copy the env file template with `sudo cp`, which gives a root-owned file with mode 0644 when the umask is 022. The deploy helper installs the env file with a restricted mode only when the file does not exist, so it does not correct the mode or the owner of a file that exists. The NATS document and the control repo example also tell the operator to create a per-unit NATS env file and an rclone config, and they give no owner and no mode.
 
-**Impact.** A local user reads infrastructure credentials or NATS credentials. For the per-unit NATS env file, this defeats NATS authentication against local users.
+**Impact.** A local user reads the infrastructure credentials that the operator puts in the env file (database URLs, RPC URLs, a data vendor key), or the NATS credentials of a unit. For the per-unit NATS env file, this defeats NATS authentication against local users.
 
 **Evidence.**
 
-- `src/algo_trading/deployment/services.py:688`: `sudo cp etc/algo-mm.env.example {config.env_file}` The bundle README command creates the env file with the default mode of cp, not with a restricted mode.
-- `src/algo_trading/deployment/staging.py:278`: `f"test -f {shlex.quote(services_config.env_file)} || "` The helper runs the install with mode 0640 (line 279) only when the env file does not exist. A file that exists keeps its mode and owner.
+- `src/algo_trading/deployment/services.py:688`: `sudo cp etc/algo-mm.env.example {config.env_file}` The bundle README command creates the env file with the default mode of `cp`, not with a restricted mode.
+- `src/algo_trading/deployment/staging.py:278`: `f"test -f {shlex.quote(services_config.env_file)} || "` The helper runs the install (line 279, mode 0640, owner root, service group) only when the env file does not exist. A file that exists keeps its mode and owner. src/algo_trading/deployment/market_stats_job.py:429-431 has the same pattern.
 
-**Recommendation.** In bundle_readme (src/algo_trading/deployment/services.py:688), replace `sudo cp` with `sudo install -m 0640 -o root -g <service group>`, which agrees with the helper. In src/algo_trading/deployment/staging.py, add a command after the `test -f ... || install` step that sets the owner and mode of the env file on each run (chown root:&lt;group>, chmod 0640). Apply the same change to the equivalent pattern in src/algo_trading/deployment/market_stats_job.py. In docs/operations/nats-server.md and control-repo-example/README.md, give an owner and a mode for each secret file (for example 0640 root:&lt;service group> for the NATS env file and 0600 for deploy/rclone.conf).
+**Recommendation.** In `bundle_readme` (src/algo_trading/deployment/services.py:688), replace `sudo cp` with `sudo install -m 0600 -o root -g root`. In `install_services_commands` (src/algo_trading/deployment/staging.py) and `install_market_stats_job_commands` (src/algo_trading/deployment/market_stats_job.py), add a command after the `test -f ... || install` step that sets owner root:root and mode 0600 on the env file on each run. Mode 0600 with owner root is sufficient: systemd reads `EnvironmentFile=` before it changes to the unit user, the check in `env_file_roots_check` runs with the `become` prefix, and no code in the repository reads the file as the service user. The current helper mode (0640 with the service group) also lets each operator account in the service group read the file, so do not copy it into the manual steps; correct docs/operations/deployment.md:154 to agree. In docs/operations/nats-server.md, give owner root and mode 0600 for `/etc/algo-mm/nats-<unit>.env`, because a group-readable file gives the NATS identity of the unit to each operator account. In control-repo-example/README.md, tell the user to set mode 0600 on `deploy/rclone.conf`.
 
-**Verification.** One verifier examined the weakness and confirmed all quotes, line numbers, and the severity low. The verifier corrected the recommendation: mode 0640 with owner root and the service group agrees with the helper and the deployment document, and mode 0600 root:root does not agree with the documented design.
+**Verification.** One verifier examined the weakness and confirmed all quotes, line numbers, and the severity low. The verifier said that mode 0600 with owner root works for a systemd `EnvironmentFile` but differs from the current helper mode and the deployment document (0640 with the service group); this entry recommends 0600 because the code shows no reader of the file other than systemd and root.
+
+**Related entries.** [BUS-02](01-bus.md#bus-02), [BUS-08](01-bus.md#bus-08), [DEP-03](#dep-03), [SUP-20](11-supply-chain.md#sup-20)
 
 <a id="dep-08"></a>
 ### DEP-08 · Low · Hosts pull the branch head before the commit check, and no step pins or verifies the commit that is built
 
 - Severity: Low. Status: Verified. Category: supply-chain.
-- Components: Host deploy plan (src/algo_trading/deployment/hosts.py, staging.py); Release build and ship (scripts/deployment/build-release.sh, src/algo_trading/deployment/release_ship.py); Spool ingestion timer (src/algo_trading/deployment/spool_ingest.py)
-- Locations: `src/algo_trading/deployment/hosts.py:623`, `src/algo_trading/deployment/hosts.py:263`, `src/algo_trading/deployment/staging.py:143`, `src/algo_trading/deployment/staging.py:129`, `scripts/deployment/build-release.sh:47`, `src/algo_trading/deployment/release_ship.py:70`, `src/algo_trading/deployment/release_ship.py:169`, `src/algo_trading/deployment/spool_ingest.py:31`
+- Components: Host deploy helper (src/algo_trading/deployment/hosts.py, src/algo_trading/deployment/staging.py); Release build and ship-release (scripts/deployment/build-release.sh, src/algo_trading/deployment/release_ship.py); Spool ingestion timer (src/algo_trading/deployment/spool_ingest.py)
+- Locations: `src/algo_trading/deployment/hosts.py:623`, `src/algo_trading/deployment/hosts.py:263`, `src/algo_trading/deployment/staging.py:143`, `scripts/deployment/build-release.sh:47`, `src/algo_trading/deployment/release_ship.py:70`, `src/algo_trading/deployment/release_ship.py:169`, `src/algo_trading/deployment/spool_ingest.py:31`, `src/algo_trading/deployment/spool_ingest.py:67`
 
-When the host config sets repo_url, the deploy plan pulls the branch head into the host checkout as the service user and only then compares the host HEAD with the commit of the control host. A failed check stops the plan but does not reset the checkout, and on a host that installs services the spool ingestion timer runs Python from that checkout each minute with no build and no restart. build-release.sh --pull and ship-release also build the branch head, accept each commit on the branch, and verify no signature, so the operator has no pin on the commit that runs.
+The host deploy helper has a commit check: it compares the HEAD of the host checkout with the HEAD of the control host checkout. The check runs after the helper pulls the branch head on the host, and a failed check does not reset the checkout, thus the spool ingestion timer runs Python from the new commit as the service user one minute later. build-release.sh --pull and ship-release build the branch head and compare it with no commit that the operator selected, no step verifies a commit signature, and staging.local_commit reads only HEAD, thus uncommitted changes on the control host are not refused.
 
-**Impact.** Code from a commit that the operator did not select runs on a prod host as the service user. The commit check stops the bundle install but not this execution. This is a defense-in-depth gap, because the operator usually pulls the same branch head on the control host before a deploy.
+**Impact.** Code from a commit that the operator did not examine can run on a production host as the service user. The commit check stops the bundle install and the helper build, but it does not stop this execution from the checkout.
 
 **Evidence.**
 
-- `src/algo_trading/deployment/hosts.py:623`: `f"&& git checkout {branch} && {git} pull --ff-only origin {branch}; "` The host checkout moves to the branch head before the commit check at hosts.py:263-275, which only compares HEAD and exits with 1.
-- `src/algo_trading/deployment/release_ship.py:169`: `f'if ! git merge-base --is-ancestor "$commit" {remote_branch_q}; then',` The target accepts each commit that is on the remote branch. No step verifies a signature.
+- `src/algo_trading/deployment/hosts.py:623`: `f"&& git checkout {branch} && {git} pull --ff-only origin {branch}; "` The checkout action pulls the branch head as the service user. The plan adds this action at hosts.py:235-242, before the commit check at hosts.py:263-275.
+- `src/algo_trading/deployment/staging.py:143`: `f'head=$(git -C {repo} rev-parse HEAD) && if [ "$head" != {expected} ]; then '` The commit check only compares the host HEAD with the expected commit and exits with 1. It does not put the checkout back at the earlier commit.
 
-**Recommendation.** In _repo_checkout_command (src/algo_trading/deployment/hosts.py), fetch and then check out the exact commit of the control host checkout, not the branch head. Give build-release.sh and ship-release an explicit commit argument. Add an option that runs `git verify-commit` or `git verify-tag` before the build. Make staging.local_commit refuse a control host checkout with uncommitted changes.
+**Recommendation.** In _repo_checkout_command (src/algo_trading/deployment/hosts.py), run git fetch and then check out the exact commit from staging.local_commit(), in place of git pull of the branch head. Give scripts/deployment/build-release.sh and ship-release (src/algo_trading/deployment/release_ship.py) an explicit commit argument, and build only that commit. Add an option that runs git verify-commit or git verify-tag before the build. Make staging.local_commit refuse a control host checkout with uncommitted changes.
 
-**Verification.** One verifier examined the weakness and confirmed each code fact at severity low, with no correction. The verifier made clear that the commit check has a consistency purpose, that the timer step applies only to a host that installs services, and that the checkout action runs only when the host config sets repo_url.
+**Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier added two clarifications: the commit check has a consistency purpose in the documentation, and the spool ingestion step applies only to a host that installs services and only when the host config sets repo_url.
+
+**Related entries.** [DEP-16](#dep-16), [SUP-02](11-supply-chain.md#sup-02)
 
 <a id="dep-09"></a>
 ### DEP-09 · Low · Remote research jobs leave strategy configs and results on the research host with default file modes
@@ -306,28 +326,118 @@ The remote research client makes each job directory below /data/historical_outpu
 
 **Verification.** One verifier examined the weakness and confirmed each quoted line at severity low with no correction. The verifier added that the batch path has the same pattern, that the attacker can list the root directory so a guess of the job ID is not necessary, and that the ownership mitigation applies only to the default SSH user. A second report of the same weakness has no verdict.
 
+**Related entries.** [DAT-18](08-data-files.md#dat-18), [DEP-02](#dep-02)
+
 <a id="dep-10"></a>
 ### DEP-10 · Low · Research hosts get the same object storage credentials as prod hosts
 
 - Severity: Low. Status: Verified. Category: authorization.
-- Components: Example host configs (control-repo-example/deploy/hosts); rclone config install (src/algo_trading/deployment/hosts.py); docs/operations/host-roles.md; docs/operations/deployment.md
-- Locations: `control-repo-example/deploy/hosts/fal1/research-host.json:9`, `control-repo-example/deploy/hosts/fal0/production-host.json:11`, `control-repo-example/README.md:34`, `src/algo_trading/deployment/hosts.py:351`, `docs/operations/host-roles.md:162`, `docs/operations/deployment.md:214`
+- Components: Example host configs (control-repo-example/deploy/hosts); rclone config install (src/algo_trading/deployment/hosts.py); Host role documentation (docs/operations/host-roles.md, docs/operations/deployment.md)
+- Locations: `control-repo-example/deploy/hosts/fal1/research-host.json:9`, `control-repo-example/deploy/hosts/fal0/production-host.json:11`, `control-repo-example/README.md:34`, `control-repo-example/AGENTS.md:52`, `src/algo_trading/deployment/hosts.py:351`, `docs/operations/host-roles.md:162`, `docs/operations/deployment.md:212`
 
-The example research host config and the example prod host config point to the same rclone config, and the README tells the user to make one deploy/rclone.conf for all hosts. The deploy helper installs that file on a research host with mode 0640 and the service group. Prod hosts upload with this key, so a party with root, service-user, or service-group access on a research host can overwrite or delete segments and manifests in the market data archive, although the documents state that a research host never writes to object storage.
+The two example host configs point the prod host and the research host to the same rclone config file, and the README tells the operator to make one `deploy/rclone.conf`. A prod host uploads with this key, so the key can write, and the deployment helper installs it on the research host as `/etc/algo-mm/rclone.conf` with mode 0640 and the service group. The documents state that a research host never writes to object storage (docs/operations/host-roles.md:162), but only the absence of upload timers supports this statement, not the permission of the key.
 
-**Impact.** The attacker changes or deletes the market data archive that research, model fits, and the stats job read. The impact is on the integrity and availability of market data, not on keys or funds.
+**Impact.** The attacker overwrites or deletes segments and manifests in the market data archive of each colo. Research, model fits, and the market stats job read this archive, so they then use false or incomplete data. The impact is on the integrity and availability of recorded market data, not on signing keys or funds.
 
 **Evidence.**
 
-- `control-repo-example/deploy/hosts/fal1/research-host.json:9`: `"local_rclone_config_path": "../../rclone.conf.example",` The research host example uses the same rclone config path as the prod host example (control-repo-example/deploy/hosts/fal0/production-host.json:11).
-- `docs/operations/host-roles.md:162`: `- No NATS, recorders, strategies, LiveViewer, or upload timers. It never` The sentence continues on line 163 with "writes to object storage." Only the absence of upload timers supports this statement. The credential does not enforce it.
+- `control-repo-example/deploy/hosts/fal1/research-host.json:9`: `"local_rclone_config_path": "../../rclone.conf.example",` The research host config uses the same rclone config file as the prod host config (control-repo-example/deploy/hosts/fal0/production-host.json:11).
+- `docs/operations/host-roles.md:162`: `- No NATS, recorders, strategies, LiveViewer, or upload timers. It never` The sentence continues on line 163: "writes to object storage." The helper installs the rclone config on the research host although `install_services` is false (docs/operations/deployment.md:212, src/algo_trading/deployment/hosts.py:326).
 
-**Recommendation.** Show two rclone config files in control-repo-example: one with a read-only key for research hosts and one with a write key for prod hosts. Point `local_rclone_config_path` in control-repo-example/deploy/hosts/fal1/research-host.json at the read-only file, and change step 4 of control-repo-example/README.md to match. State the read-only key requirement in docs/operations/host-roles.md, and recommend object versioning or object lock on the bucket.
+**Recommendation.** Make a read-only object storage key for research hosts and keep the write key only on prod hosts. Add a second example file (for example `deploy/rclone-readonly.conf.example`) and set `local_rclone_config_path` in control-repo-example/deploy/hosts/fal1/research-host.json to it. Change control-repo-example/README.md step 4, control-repo-example/AGENTS.md, and docs/operations/host-roles.md to describe the two keys, and recommend object versioning or object lock on the bucket.
 
-**Verification.** One verifier examined the weakness and confirmed each cited location, the absence of an instruction to use a different key on research hosts, and the severity low. The verifier made no corrections.
+**Verification.** One verifier examined the weakness and confirmed each cited location and the severity low, with no correction. A second reviewer reported the same shared credential file without a verdict; the code supports the statement that each control host also keeps the file.
+
+**Related entries.** [DAT-01](08-data-files.md#dat-01), [DAT-08](08-data-files.md#dat-08), [DEP-02](#dep-02), [REC-07](07-recorders.md#rec-07)
 
 <a id="dep-11"></a>
-### DEP-11 · Low · Run output files get their modes from the process umask, and the open and the mode change follow symbolic links
+### DEP-11 · Low · The deployment and research tools pass ssh_args and host values from config files to ssh and scp with no check
+
+- Severity: Low. Status: Verified. Category: injection.
+- Components: Deployment helper (src/algo_trading/deployment); Research and dispatch tools (src/algo_trading/signal_sampling); Availability sync (src/algo_trading/market_data)
+- Locations: `src/algo_trading/deployment/hosts.py:115`, `src/algo_trading/deployment/hosts.py:773`, `src/algo_trading/deployment/hosts.py:787`, `src/algo_trading/deployment/release_ship.py:208`, `src/algo_trading/signal_sampling/historical_research.py:801`, `src/algo_trading/signal_sampling/historical_dispatch.py:638`, `src/algo_trading/market_data/availability.py:291`, `src/algo_trading/deployment/hosts.py:159`
+
+The tools copy each `ssh_args` item from a host config or a dispatch config into the `ssh` and `scp` argv and do no check of the option. An item such as `-o ProxyCommand=<command>` makes OpenSSH run the command as the operator on the control host before it connects. The config author already controls the target hosts through other fields, so this is a hardening gap for a trusted input: it extends the effect of a bad config to the operator workstation.
+
+**Impact.** The config author runs a command as the operator on the control host. This account has the SSH access to the prod hosts and the control repo. A second path uses a `host` value that starts with `-o` with an empty user, because no `--` comes before the target; this path works only with an OpenSSH client older than 9.6, and only for `ssh`, not for `scp`.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/hosts.py:115`: `ssh_args=tuple(str(arg) for arg in data.get("ssh_args", [])),` The parser copies each item as a string. No check of the option follows. The research config and the dispatch config do the same.
+- `src/algo_trading/deployment/hosts.py:773`: `argv = ["ssh", *host_config.ssh_args]` The items go directly after `ssh`. The same pattern is in the scp argv, the release ship tool, the research client, the dispatch tool, and the availability sync.
+
+**Recommendation.** Add one shared validator for `ssh_args` and call it in `HostDeployConfig.from_dict`, in the research config parser, and in the dispatch config parser. Accept only a fixed set of options (for example BatchMode, ConnectTimeout, IdentityFile, StrictHostKeyChecking=yes, UserKnownHostsFile, ProxyJump). Refuse ProxyCommand, LocalCommand, PermitLocalCommand, and each unknown option. Check `host` and the user against a strict pattern, refuse an empty user or a host that starts with `-`, and put `--` before the target in each `_ssh_argv` function. State in the deployment documents that a host config is equal to code for the control host.
+
+**Verification.** One verifier examined the weakness and confirmed the `ssh_args` path with low severity. The verifier corrected two claims: the option-like `host` path works only with an OpenSSH client older than 9.6 and not for `scp`, and only three of the tools print a plan. The writer of this entry confirmed the cited lines.
+
+**Related entries.** [DAT-20](08-data-files.md#dat-20)
+
+<a id="dep-12"></a>
+### DEP-12 · Low · The host bootstrap sets no host firewall, and no document gives a rule for inbound ports
+
+- Severity: Low. Status: Verified. Category: configuration-default.
+- Components: Deployment helper bootstrap (src/algo_trading/deployment/hosts.py, services.py); Operations documents (docs/core-workflow/live-viewer/README.md)
+- Locations: `src/algo_trading/deployment/hosts.py:30`, `src/algo_trading/deployment/hosts.py:558`, `src/algo_trading/deployment/services.py:324`, `docs/core-workflow/live-viewer/README.md:82`, `src/algo_trading/signal_sampling/signal_viewer_sim.py:765`, `scripts/notebooks/start_notebook_server.sh:168`
+
+The bootstrap installs packages and makes the service user, but it installs no firewall package and adds no inbound filter rule, and no document makes such a rule a requirement. The loopback bind address is thus the only control in front of services that have no authentication: the Live Viewer strategy control, NATS, the Signal Viewer, and the notebook server. One bind value that is not loopback, which the services config accepts and a Live Viewer document shows as `0.0.0.0:8787`, opens the service to each network caller on a host with a public address and no provider filter.
+
+**Impact.** A defense-in-depth gap. If an operator binds the Live Viewer to all addresses, a caller that sends no `Origin` header passes the origin check (crates/live_viewer/src/http.rs:357) and can send strategy control requests. The defaults are loopback, so the direct effect needs an operator action.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/hosts.py:558`: `f"{env_become}DEBIAN_FRONTEND=noninteractive apt-get install -y {package_list}",` The bootstrap installs `DEFAULT_PACKAGES` (hosts.py:30), which has no firewall package. No subsequent command adds a filter rule.
+- `src/algo_trading/deployment/services.py:324`: `if ":" not in viewer.bind:` This is the only check of `viewer_service.bind`. A value such as `0.0.0.0:8787` passes.
+
+**Recommendation.** Add a bootstrap step in src/algo_trading/deployment/hosts.py that sets a default-deny inbound rule with SSH as the only open port, or add a section to docs/operations/deployment.md that makes this rule a requirement and gives the commands. In the services config validation, refuse a `viewer_service.bind` host that is not loopback unless the config has an explicit override key. Replace the `--bind 0.0.0.0:8787` example at docs/core-workflow/live-viewer/README.md:82 with a loopback address.
+
+**Verification.** One verifier examined the weakness and confirmed each cited line and the low severity, with no correction. The verifier added one mitigation, the `--read-only` flag of the Live Viewer.
+
+**Related entries.** [CTL-02](02-control.md#ctl-02), [CTL-03](02-control.md#ctl-03)
+
+<a id="dep-13"></a>
+### DEP-13 · Low · The host deploy helper accepts a repo_url with credentials and shows it in the plan output, in process arguments, and in a world-readable .git/config
+
+- Severity: Low. Status: Verified. Category: secret-exposure.
+- Components: src/algo_trading/deployment/hosts.py
+- Locations: `src/algo_trading/deployment/hosts.py:117`, `src/algo_trading/deployment/hosts.py:621`, `src/algo_trading/deployment/hosts.py:626`, `src/algo_trading/deployment/hosts.py:177`, `src/algo_trading/deployment/hosts.py:453`, `src/algo_trading/deployment/hosts.py:566`
+
+HostDeployConfig.from_dict copies repo_url with no check for a user name, password, or token in the URL. If an operator puts a token in an HTTPS repo_url, the token goes into the committed host config, the printed plan, the placeholder error text, the arguments of the ssh, sudo, and git processes, and the .git/config of a checkout in a directory with mode 0755. A local user on the host or the control host can then read the token; the token scope limits the impact.
+
+**Impact.** The repository token leaks to each local user of the host. The token gives read access to a private repository; a token with write scope also lets the attacker push to the branch that hosts pull and build, which gives code execution as the service user.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/hosts.py:117`: `repo_url=_optional_str(data.get("repo_url")),` The loader accepts the URL with no check of its content. The only content test is the placeholder test at line 452, and line 453 prints the full URL.
+- `src/algo_trading/deployment/hosts.py:626`: `f"cd {repo_path_q} && git remote set-url origin {repo_url}",` The URL is on the command line of git clone (line 621) and of git remote set-url, and git stores it in .git/config. Line 177 puts each action argv in the printed plan.
+
+**Recommendation.** In HostDeployConfig.from_dict, parse repo_url and refuse an http or https URL that has a user name or a password. Remove URL credentials from the output of the plan to_dict method and from the placeholder error at hosts.py:453. In docs/operations/deployment.md, tell the operator to use a deploy key or a git credential helper and not a URL with a token.
+
+**Verification.** One verifier confirmed the weakness at severity low with high confidence and found each quote and line number correct. The verifier added two exposure points: the placeholder error that prints the full URL, and the line that puts the argv in the printed plan.
+
+<a id="dep-14"></a>
+### DEP-14 · Low · The services.py generate command writes a CPU isolation drop-in outside the output directory for a crafted strategy unit name
+
+- Severity: Low. Status: Verified. Category: path-traversal.
+- Components: src/algo_trading/deployment/cpu_isolation.py; src/algo_trading/deployment/services.py; src/algo_trading/deployment/staging.py
+- Locations: `src/algo_trading/deployment/cpu_isolation.py:235`, `src/algo_trading/deployment/cpu_isolation.py:100`, `src/algo_trading/deployment/services.py:715`, `src/algo_trading/deployment/cpu_isolation.py:158`, `src/algo_trading/deployment/staging.py:184`
+
+CpuIsolation.from_dict accepts each string as a key of cpu_isolation.strategies, and write_dropins uses the key as a directory name. The generate command does not call validate_deployment, thus a key that is an absolute path or has '../' parts makes directories and writes cpu-isolation.conf outside the output directory. The file name and the file content are fixed, thus the result is a stray file in a directory that the operator account can write, not code execution.
+
+**Impact.** The operator account makes directories and writes a file with the fixed name cpu-isolation.conf and fixed content in a directory of the attacker's choice whose name ends in `.d`. The possible result is damage to a config directory that reads each file in it.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/cpu_isolation.py:235`: `path = systemd_dir / directory / DROPIN_FILE_NAME` The directory name comes from the config key with no check. The next two lines make the parent directories and write the file.
+- `src/algo_trading/deployment/services.py:715`: `written = generate_deployment(config, args.output_dir)` The generate command calls the generator directly after it loads the config. It does not call validate_deployment.
+
+**Recommendation.** Apply STRATEGY_UNIT.fullmatch in CpuIsolation.from_dict, so each caller gets the check. Make the generate command in services.py main call validate_deployment and stop on an error. In staging.bundle_files, move the strategy unit check (staging.py:195-196) before the generate_deployment call (staging.py:184) as defense in depth.
+
+**Verification.** One verifier confirmed the weakness at severity low, near the info boundary, and confirmed the pathlib behavior with a snippet. The verifier corrected one point: the check order in staging.bundle_files is not reachable today, because its only caller validates first, thus it is defense in depth and not a second attack path.
+
+**Related entries.** [CTL-02](02-control.md#ctl-02), [DEP-21](#dep-21)
+
+<a id="dep-15"></a>
+### DEP-15 · Low · Run output files get their modes from the process umask, and the open and the mode change follow symbolic links
 
 - Severity: Low. Status: Verified. Category: file-permissions.
 - Components: Post-trade sink (crates/post_trade/src/csv_writer.rs); Strategy log file (crates/runtime/src/bin/algo_mm_bot/strategy_control/log_file.rs); Output access (crates/runtime/src/output_access.rs)
@@ -346,8 +456,50 @@ The strategy process creates its output directory and its post-trade and strateg
 
 **Verification.** One verifier examined the weakness and confirmed each code location and the two cases at severity low. The verifier added that fs.protected_symlinks limits the link case to a directory without the sticky bit, that the attacker must guess the process ID and the start second, and that only a member of the group of the target file gets a benefit from the mode change. Two other reports of the same weakness have no verdict; the code supports their statements that are used here.
 
-<a id="dep-12"></a>
-### DEP-12 · Low · The documented procedure to edit strategy files makes root write into a directory that the service user owns
+<a id="dep-16"></a>
+### DEP-16 · Low · The deployment documents do not tell operators to keep the deploy key read-only, to use one key for each host, or to verify the GitHub host key
+
+- Severity: Low. Status: Verified. Category: supply-chain.
+- Components: Deployment documentation (docs/operations/deployment.md, docs/operations/users-and-permissions.md); Example host config (control-repo-example/deploy/hosts/fal0/production-host.json)
+- Locations: `docs/operations/deployment.md:145`, `docs/operations/deployment.md:270`, `docs/operations/deployment.md:263`, `docs/operations/users-and-permissions.md:34`, `control-repo-example/deploy/hosts/fal0/production-host.json:8`, `src/algo_trading/deployment/hosts.py:621`
+
+The deployment guide tells the operator to install a deploy key and a github.com known_hosts entry by hand in the home of the service user, which runs each recorder, job, and strategy unit. The documents do not tell the operator to create the key without write access, to use a different key for each host, or to compare the host key with the published GitHub fingerprints. A deploy key with write access, or an unverified host key, lets an attacker put commits on the branch that hosts pull; the host deploy helper compares the host HEAD with the control host HEAD only after the pull, and no step verifies a commit signature.
+
+**Impact.** Attacker commits reach each host that pulls the branch, and code from the checkout runs as the service user, which also runs the strategy processes. With one shared key that has write access, a compromise of one host becomes a path to all hosts.
+
+**Evidence.**
+
+- `docs/operations/deployment.md:270`: `` The deploy key and `known_hosts` entry are installed by hand. `` The guide gives no instruction on key permissions, on one key for each host, or on host key fingerprints. A search of docs/, control-repo-example/, src/algo_trading/deployment, and scripts/deployment finds no such text.
+- `docs/operations/users-and-permissions.md:34`: `` | `algo` (service user and group) | System user, `/usr/sbin/nologin`, home `0750`. Owns `/srv/algo-mm`, its `target/`, the Rust toolchain, and the deploy key. Runs every recorder, job, and strategy unit. | The deploy helper (`groupadd --system`, `useradd --system`). | `` The account that holds the deploy key is the account that runs each service, thus each service process can read the key.
+
+**Recommendation.** In docs/operations/deployment.md (step 7 and the build section near line 262), tell operators to create the deploy key without write access and to use a different key for each host. Add the published GitHub SSH host key fingerprints, or the known_hosts lines, and tell operators to compare them before they add the entry. Add the same text to the service user row in docs/operations/users-and-permissions.md. In _repo_checkout_command (src/algo_trading/deployment/hosts.py), check out the exact commit of the control host checkout in place of the pull of the branch head.
+
+**Verification.** One verifier examined the weakness and confirmed the quotes, the absence of hardening text, and the severity low. The verifier corrected one claim: the documents do not say that one key is on each host; they give one file name and no instruction to use a different key for each host. The verifier also added the pull at src/algo_trading/deployment/hosts.py:621 as a location.
+
+**Related entries.** [DEP-08](#dep-08), [SUP-02](11-supply-chain.md#sup-02)
+
+<a id="dep-17"></a>
+### DEP-17 · Low · The documented manual rebuild command runs the build as the service user on the terminal of the caller, and no step makes sure that sudo uses a pty
+
+- Severity: Low. Status: Verified. Category: privilege-escalation.
+- Components: docs/operations/deployment.md; docs/operations/users-and-permissions.md; scripts/deployment/build-release.sh
+- Locations: `docs/operations/deployment.md:251`, `docs/operations/deployment.md:248`, `docs/operations/users-and-permissions.md:38`, `scripts/deployment/build-release.sh:60`, `scripts/deployment/build-release.sh:47`
+
+The documents tell each person, root included, to run the pull and the build through `sudo -u algo -H` from a login session. If the host sudo does not use a new pty and the kernel permits TIOCSTI, code that the service user controls, or a dependency build script, can put a command into the terminal input of the caller. The result is root only when root, or an account with full sudo, runs the command from an interactive terminal; in other cases the command runs as the operator account. The repository does not state the sudo and kernel settings as a requirement.
+
+**Impact.** Code that runs as the service user gets the privileges of the account that started the command: root when root runs it. The documents state that root never runs code from the checkout, thus an operator does not expect this path.
+
+**Evidence.**
+
+- `docs/operations/deployment.md:251`: `sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull` The documented manual command. Lines 247-248 say that each person who uses SSH, root included, runs the pull and the build this way.
+- `scripts/deployment/build-release.sh:60`: `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` The build runs code that the service user owns, and dependency build scripts, with the terminal of the caller as the controlling terminal. The script does not detach from the terminal.
+
+**Recommendation.** In docs/operations/deployment.md and docs/operations/users-and-permissions.md, state the requirement `Defaults use_pty` in sudoers and dev.tty.legacy_tiocsti=0, or change the documented command to run without a controlling terminal (for example `sudo -u algo -H setsid -w ...` or a systemd-run transient unit). In scripts/deployment/build-release.sh, detach from the controlling terminal before the pull and the build.
+
+**Verification.** One verifier confirmed the weakness at severity low with medium confidence and confirmed that the helper path has no terminal. The verifier added one precision: the injected input runs as root only when root or an account with full sudo runs the command; the sudo and kernel defaults of the target distributions are not confirmed from the repository.
+
+<a id="dep-18"></a>
+### DEP-18 · Low · The documented procedure to edit strategy files makes root write into a directory that the service user owns
 
 - Severity: Low. Status: Verified. Category: privilege-escalation.
 - Components: docs/operations/users-and-permissions.md (Editing A Strategy's Files)
@@ -366,8 +518,8 @@ The document tells the operator to edit strategy files as root and to make a bac
 
 **Verification.** One verifier examined the weakness, confirmed the quotes, and reproduced the write through a symbolic link with GNU coreutils 9.4. The verifier removed the `chmod g+r` path (it only adds group read and is not the same weakness), added the need for one link for each UTC second, added the location of the `Edit as root` instruction, and kept the severity low.
 
-<a id="dep-13"></a>
-### DEP-13 · Low · The documents use fixed file names in /tmp for inputs and outputs of operator commands
+<a id="dep-19"></a>
+### DEP-19 · Low · The documents use fixed file names in /tmp for inputs and outputs of operator commands
 
 - Severity: Low. Status: Verified. Category: configuration-default.
 - Components: Documentation (docs/operations, docs/core-workflow); finalize_market_data_files (crates/market_data_backfill)
@@ -386,97 +538,8 @@ Several operator examples write a file to a fixed name in /tmp and then read it 
 
 **Verification.** One verifier examined the weakness, confirmed each quote, and raised the severity from info to low, because the attack works with the default kernel settings for the two examples that have the write and the read in one code block. The verifier also corrected the mitigation statement and added the consumer locations. Two other reports have no verdict; their claim about output tools that follow symbolic links is not used here.
 
-<a id="dep-14"></a>
-### DEP-14 · Low · The bundle transfer reads a path that the build host service user controls and uses a fixed file name in /tmp on the control host
-
-- Severity: Low. Status: Verified. Category: file-permissions.
-- Components: Release ship plan (src/algo_trading/deployment/release_ship.py)
-- Locations: `src/algo_trading/deployment/release_ship.py:87`, `src/algo_trading/deployment/release_ship.py:41`
-
-The plan downloads the bundle with scp as the SSH user from a tree that the service user of the build host owns, so a symbolic link there makes scp read a file that only the SSH user can read. The content goes to the control host and to the staging directory of each target host, not back to the attacker, and `tar` then fails. The default local bundle path is a fixed name in the shared `/tmp` directory of the control host.
-
-**Impact.** The direct impact is limited. A root-only file of the build host can go to the control host, where the attacker on the build host cannot read it. A second local user of the control host can interfere with the bundle file.
-
-**Evidence.**
-
-- `src/algo_trading/deployment/release_ship.py:87`: `f"{build_host.ssh_target}:{build_repo}/{BUNDLE_FILE}",` scp reads the bundle as the SSH user from the checkout that the service user owns.
-- `src/algo_trading/deployment/release_ship.py:41`: `DEFAULT_LOCAL_BUNDLE = "/tmp/algo-mm-release.tar.gz"` The default local path is a fixed name in a shared directory.
-
-**Recommendation.** In the download action of the plan (src/algo_trading/deployment/release_ship.py:81-91), read the bundle as the service user, for example with `sudo -u <service user> cat` through SSH, not with scp as the SSH user. Replace `DEFAULT_LOCAL_BUNDLE` with a file in a new private directory, for example from `tempfile.mkdtemp`.
-
-**Verification.** Two verifiers examined the symbolic link sub-claim and refuted it as a disclosure to the attacker. One rated it info and one rated it a low hardening point. One verifier added the fixed `/tmp` name, which no second verifier examined.
-
-<a id="dep-15"></a>
-### DEP-15 · Low · ssh_args and host values from host configs and dispatch configs go to ssh and scp with no check, so a config value runs a command on the control host
-
-- Severity: Low (as reported). Status: Not verified. Category: injection.
-- Components: deployment and research tools (src/algo_trading/deployment, src/algo_trading/signal_sampling, src/algo_trading/market_data)
-- Locations: `src/algo_trading/deployment/hosts.py:115`, `src/algo_trading/deployment/hosts.py:773`, `src/algo_trading/deployment/hosts.py:787`, `src/algo_trading/deployment/release_ship.py:208`, `src/algo_trading/signal_sampling/historical_research.py:255`, `src/algo_trading/signal_sampling/historical_research.py:801`, `src/algo_trading/signal_sampling/historical_dispatch.py:115`, `src/algo_trading/signal_sampling/historical_dispatch.py:638`
-
-**Impact.** Command execution as the operator on the control host. This account holds the SSH access to each prod host, the control repo, and the object storage and database credentials of the operator. The other config fields give the config author code execution on the target hosts only; this field moves the attack to the operator workstation.
-
-**Evidence.**
-
-- `src/algo_trading/deployment/hosts.py:115`: `` `ssh_args=tuple(str(arg) for arg in data.get("ssh_args", [])),` ``
-- `hosts.py:773`: `` `argv = ["ssh", *host_config.ssh_args]` ``
-
-**Recommendation.** Accept only a fixed set of SSH options in ssh_args (for example BatchMode, ConnectTimeout, IdentityFile, StrictHostKeyChecking=yes, UserKnownHostsFile, ProxyJump) and refuse ProxyCommand, LocalCommand, PermitLocalCommand, and unknown options. Validate host and user against a strict pattern and put `--` before the target. Document that a host config is equal to code for the control host.
-
-**Verification.** No verifier examined this report.
-
-<a id="dep-16"></a>
-### DEP-16 · Low · The documented rebuild command runs the build as the service user on the terminal of root, and no step makes sure that sudo uses a pty
-
-- Severity: Low (as reported). Status: Not verified. Category: privilege-escalation.
-- Components: deployment documentation and scripts/deployment/build-release.sh
-- Locations: `docs/operations/deployment.md:248`, `docs/operations/deployment.md:251`, `docs/operations/users-and-permissions.md:38`, `scripts/deployment/build-release.sh:60`, `scripts/deployment/build-release.sh:47`
-
-**Impact.** The service user, or a dependency build script, becomes root on the host. The documents state that root never runs code from the checkout (users-and-permissions.md:50), thus an operator does not expect this path.
-
-**Evidence.**
-
-- `docs/operations/deployment.md:247-248`: `` `Whoever SSHes in, root included, runs them through `sudo -u algo -H`:` docs/operations/deployment.md:251 `sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull` docs/operations/users-and-permissions.md:38 `Run commands as the service user with `sudo -u algo -H`, as the deploy helper does, never by giving it a shell.` scripts/deployment/build-release.sh:60 `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` docs/operations/deployment.md:59 `The helper targets Debian or Ubuntu.` (no release, no sudo setting). A search of docs/, src/algo_trading/deployment, and scripts/deployment finds no use_pty, setsid, or legacy_tiocsti text. Related index findings with a different path to root: deployment-tooling-3, deployment-tooling-12, deployment-tooling-15. ``
-
-**Recommendation.** State the requirement in the documents and in the script header: `Defaults use_pty` in sudoers and dev.tty.legacy_tiocsti=0, or run the build with no controlling terminal (for example `sudo -u algo -H setsid -w ...`, or a systemd-run transient unit, or the deployment helper). The script can refuse to continue when its standard input is a terminal that sudo did not create.
-
-**Verification.** No verifier examined this report.
-
-<a id="dep-17"></a>
-### DEP-17 · Low · The documents do not tell operators to keep the deploy key read-only or to verify the GitHub host key
-
-- Severity: Low (as reported). Status: Not verified. Category: supply-chain.
-- Components: deployment documentation (docs/operations/deployment.md, docs/operations/users-and-permissions.md)
-- Locations: `docs/operations/deployment.md:145`, `docs/operations/deployment.md:263`, `docs/operations/deployment.md:270`, `docs/operations/users-and-permissions.md:34`, `control-repo-example/deploy/hosts/fal0/production-host.json:8`
-
-**Impact.** Attacker code runs as the service user on each host that pulls and builds, and in the strategy processes that hold private keys. Case A changes a compromise of one host into a compromise of all hosts.
-
-**Evidence.**
-
-- `docs/operations/deployment.md:145-148`: `` `A private repository needs the deploy key in the service user's home, ~algo/.ssh/algo-trading-deploy, with github.com in ~algo/.ssh/known_hosts. ... install the key by hand and run it again.` docs/operations/deployment.md:270 `The deploy key and known_hosts entry are installed by hand.` docs/operations/users-and-permissions.md:34 `Owns /srv/algo-mm, its target/, the Rust toolchain, and the deploy key. Runs every recorder, job, and strategy unit.` control-repo-example/deploy/hosts/fal0/production-host.json:8 `"git_ssh_command": "ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes",` A search of docs/, control-repo-example/, src/algo_trading/deployment, and scripts/deployment finds no text about read-only deploy keys, host key fingerprints, ssh-keyscan, or StrictHostKeyChecking. ``
-
-**Recommendation.** In the deployment guide, tell operators to create the deploy key without write access and to use a different key for each host. Give the published GitHub SSH host key fingerprints (or the known_hosts lines) and tell operators to compare them. Pin and verify the commit that a host builds (see deployment-tooling-8).
-
-**Verification.** No verifier examined this report.
-
-<a id="dep-18"></a>
-### DEP-18 · Low · The host deploy helper accepts a repo_url with credentials and shows it in the plan output, in process arguments, and in a world-readable .git/config
-
-- Severity: Low (as reported). Status: Not verified. Category: secret-exposure.
-- Components: Deployment helper, repository checkout step (src/algo_trading/deployment/hosts.py)
-- Locations: `src/algo_trading/deployment/hosts.py:117`, `src/algo_trading/deployment/hosts.py:611`, `src/algo_trading/deployment/hosts.py:621`, `src/algo_trading/deployment/hosts.py:626`, `src/algo_trading/deployment/hosts.py:525`, `src/algo_trading/deployment/hosts.py:566`
-
-**Impact.** The repository token leaks to each local user of the host. The token gives read access to a private repository, for example a private fork. If the token has write scope, the attacker can push to the branch that hosts pull and build, which gives code execution as the service user (see deployment-tooling-8 for the pull-and-build path). The token scope limits the impact.
-
-**Evidence.**
-
-- `src/algo_trading/deployment/hosts.py:117`: `` `repo_url=_optional_str(data.get("repo_url")),` src/algo_trading/deployment/hosts.py:611 `repo_url = shlex.quote(host_config.repo_url)` src/algo_trading/deployment/hosts.py:621 `f"{git} clone --branch {branch} {repo_url} {repo_path_q}; "` src/algo_trading/deployment/hosts.py:626 `f"cd {repo_path_q} && git remote set-url origin {repo_url}",` src/algo_trading/deployment/hosts.py:525 `{"host": host_config.label, **plan.to_dict(), "control_repo": control.to_dict()},` src/algo_trading/deployment/hosts.py:566 `f"{become}install -d -m 0755 {dirs}",` docs/operations/deployment.md:88-90 `For a public checkout, use the HTTPS URL and remove git_ssh_command. A private repository needs a deploy key; see step 7.` The index has the same weakness class for the NATS URL (sweep-secret-exposure-7, sweep-network-20). No finding in the index names repo_url credentials. ``
-
-**Recommendation.** In HostDeployConfig.from_dict, refuse a repo_url whose parsed URL has a user name with a password, or a token as the user name of an http or https URL. Tell the operator to use a deploy key or a git credential helper. Remove URL credentials from the printed plan.
-
-**Verification.** No verifier examined this report.
-
-<a id="dep-19"></a>
-### DEP-19 · Info · An example builds a remote shell command with Python repr quoting
+<a id="dep-20"></a>
+### DEP-20 · Info · An example builds a remote shell command with Python repr quoting
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: examples/profile_build_strategy_signal_sampling_5min.py
@@ -495,8 +558,30 @@ The example quotes the remote directory with repr and not with shlex.quote. repr
 
 **Verification.** One verifier examined the finding, confirmed the code facts and the repr behavior with a test, and confirmed the severity info. The verifier added one precision: the job name filter uses str.isalnum, which also accepts non-ASCII letters and digits, and this does not change the result.
 
-<a id="dep-20"></a>
-### DEP-20 · Info · The host bootstrap runs chown -R as root on trees that the service user controls
+<a id="dep-21"></a>
+### DEP-21 · Info · Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment
+
+- Severity: Info. Status: Verified. Category: injection.
+- Components: src/algo_trading/deployment/services.py; src/algo_trading/deployment/market_stats_job.py; src/algo_trading/deployment/hosts.py
+- Locations: `src/algo_trading/deployment/services.py:398`, `src/algo_trading/deployment/services.py:384`, `src/algo_trading/deployment/market_stats_job.py:243`, `src/algo_trading/deployment/market_stats_job.py:272`, `src/algo_trading/deployment/hosts.py:501`, `src/algo_trading/deployment/services.py:720`
+
+The unit builders write user, group, repo_path, env_file, and extra_env keys and values into unit text as raw strings, thus a line break in a value adds a unit directive. hourly_market_stats_script puts output_format and database_url_env into the job script without shlex.quote, and only the validate command runs the checks in market_stats_job_errors; the generate command and the host deploy helper do not. There is no privilege boundary, because the author of a committed services config can already set the service user and the binaries; this is a robustness gap in files that root installs.
+
+**Impact.** No new privilege. A typing error or an unusual value goes into root-installed unit files and job scripts without a check, against the goal stated in staging.py that a name from the config cannot reach the install as a path or a shell word.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/services.py:398`: `lines.append(f"Environment={key}={value}")` The key and the value of extra_env go into the unit text with no check for a line break.
+- `src/algo_trading/deployment/hosts.py:501`: `errors = colo_errors(services_config, colos) + cpu_isolation.errors(services_config)` The host deploy helper runs only these two checks before it builds the plan. validate_deployment has one call site, in the validate command (services.py:720).
+
+**Recommendation.** Refuse line breaks and control characters in each string in DeploymentConfig.from_dict, and limit extra_env keys to capital letters, digits, and underscore. Check output_format and database_url_env in from_dict, or quote them in hourly_market_stats_script. Call validate_deployment in the generate command of services.py and in hosts.py before build_host_deploy_plan, and stop on an error.
+
+**Verification.** One verifier confirmed one member at severity info with no correction and confirmed that validate_deployment has one call site. Two other members report the same weakness and have no verdict; the code supports the statements used here.
+
+**Related entries.** [CTL-02](02-control.md#ctl-02), [DEP-14](#dep-14)
+
+<a id="dep-22"></a>
+### DEP-22 · Info · The host bootstrap runs chown -R as root on trees that the service user controls
 
 - Severity: Info. Status: Verified. Category: privilege-escalation.
 - Components: src/algo_trading/deployment/hosts.py
@@ -515,42 +600,24 @@ With bootstrap enabled, which is the default, each run of the deploy helper runs
 
 **Verification.** One verifier examined the finding and confirmed each code fact and the severity info. The verifier clarified that the different-filesystem mitigation applies only to the data roots, so the chown of the checkout is the relevant command.
 
-<a id="dep-21"></a>
-### DEP-21 · Info · The example host configs give the same object storage credential file to the prod host and to the research host
+<a id="dep-23"></a>
+### DEP-23 · Info · The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls
 
-- Severity: Info. Status: Verified. Category: key-management.
-- Components: control-repo-example host configs; docs/operations/host-roles.md
-- Locations: `control-repo-example/deploy/hosts/fal1/research-host.json:9`, `control-repo-example/deploy/hosts/fal0/production-host.json:11`, `docs/operations/host-roles.md:162`
+- Severity: Info. Status: Verified. Category: file-permissions.
+- Components: Release ship plan (src/algo_trading/deployment/release_ship.py)
+- Locations: `src/algo_trading/deployment/release_ship.py:87`, `src/algo_trading/deployment/hosts.py:48`
 
-The example research host config and the example prod host config name the same rclone config file. The documentation says that a research host never writes to object storage, but no document tells the reader to give the research host a read-only object storage key. An external developer who copies the examples puts a write-capable key on a host that only reads.
+The download action uses scp as the SSH user (root by default) to read `target/ship-release.tar.gz` from a tree that the service user of the build host owns. If that user puts a symbolic link at the path after the tar step, the content of a root-only file of the build host goes to the bundle file on the control host, and the plan does not remove that file. The attacker on the build host does not receive the content, and the install on each target host fails, so this is a hardening point.
 
-**Impact.** A compromise of a research host can then give write and delete access to the market data archive. The examples contain only a placeholder file, so the real permissions depend on the key that the operator supplies.
-
-**Evidence.**
-
-- `control-repo-example/deploy/hosts/fal1/research-host.json:9`: `"local_rclone_config_path": "../../rclone.conf.example",` The research host example uses the same file as the prod host example (control-repo-example/deploy/hosts/fal0/production-host.json:11).
-- `docs/operations/host-roles.md:162`: `- No NATS, recorders, strategies, LiveViewer, or upload timers. It never` The sentence continues on line 163: "writes to object storage." The role needs no write permission.
-
-**Recommendation.** Add a second example file (for example `rclone.readonly.conf.example`) and name it in control-repo-example/deploy/hosts/fal1/research-host.json. State in docs/operations/host-roles.md that research hosts and control hosts get a read-only object storage key and that only prod hosts hold the write key.
-
-**Verification.** No verifier examined this part. The writer of this entry confirmed only the three cited lines. The permissions of a real key and the effect on a real installation are not confirmed.
-
-<a id="dep-22"></a>
-### DEP-22 · Info · Deployment generators write services config values into systemd units and job scripts with no character check, and the deploy helper does not call validate_deployment
-
-- Severity: Info (as reported). Status: Not verified. Category: injection.
-- Components: src/algo_trading/deployment/services.py; src/algo_trading/deployment/market_stats_job.py; src/algo_trading/deployment/hosts.py
-- Locations: `src/algo_trading/deployment/services.py:398`, `src/algo_trading/deployment/services.py:384`, `src/algo_trading/deployment/services.py:402`, `src/algo_trading/deployment/market_stats_job.py:243`, `src/algo_trading/deployment/market_stats_job.py:272`, `src/algo_trading/deployment/hosts.py:501`, `src/algo_trading/deployment/services.py:715`, `src/algo_trading/deployment/services.py:720`
-
-The unit builders write the user, group, repo path, env file, extra environment keys and values, and binary name from the services config into unit text as raw strings, so a line break in a value adds a unit directive to a file that root installs. The market stats job script takes output_format inside double quotes without shlex.quote and takes database_url_env inside a parameter expansion; the checks for these values run only in the validate command, not in the generate command or in the host deploy helper. The author of a committed services config can already set the user, the repo path, and the binaries, so this gives no new privilege: it is a robustness gap against the stated goal that a config name cannot reach root as a path or a shell word.
-
-**Impact.** No new privilege. A typing error or an unusual value can add directives to a root-installed unit, or can add shell syntax to a job script that runs as the service user.
+**Impact.** A copy of a root-only file of the build host stays on the control host. The plan stops at the install step. There is no direct gain for the attacker on the build host.
 
 **Evidence.**
 
-- `src/algo_trading/deployment/services.py:398`: `lines.append(f"Environment={key}={value}")` The extra environment key and value go into the unit text with no check for a line break.
-- `src/algo_trading/deployment/hosts.py:501`: `errors = colo_errors(services_config, colos) + cpu_isolation.errors(services_config)` The host deploy helper runs only these two checks. It does not call validate_deployment, which has the output_format and table name checks.
+- `src/algo_trading/deployment/release_ship.py:87`: `f"{build_host.ssh_target}:{build_repo}/{BUNDLE_FILE}",` scp reads this path as the SSH user. The service user of the build host owns the directory.
+- `src/algo_trading/deployment/hosts.py:48`: `ssh_user: str = "root"` The default SSH user is root.
 
-**Recommendation.** Refuse line breaks and control characters in each string in DeploymentConfig.from_dict. Limit extra_env keys to capital letters, digits, and underscore. Call validate_deployment in the main function of hosts.py before build_host_deploy_plan, and in the generate command of services.py before generate_deployment, and stop on an error. In hourly_market_stats_script, quote output_format or refuse a value that is not csv or json, and check database_url_env against an identifier pattern.
+**Recommendation.** In `build_release_ship_plan`, read the bundle as the service user. For example, replace the scp download with an SSH action that runs `cat` on the bundle through `_as_service_user` and writes the output to the local bundle file.
 
-**Verification.** One verifier examined one of the three member findings and confirmed each code fact and the severity info, with no corrections. The other two members have no verdict; the writer of this entry read the cited lines and found that the code supports the statements that this entry uses.
+**Verification.** Two verifiers examined this sub-claim. Both refused it as a disclosure to the attacker. One verifier gave info and one gave low, and this entry uses the lower value.
+
+**Related entries.** [DEP-05](#dep-05)

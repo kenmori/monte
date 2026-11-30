@@ -19,14 +19,14 @@ This file has the findings with the prefix `SUP` of the security review of commi
 | [SUP-13](#sup-13) | Low | Verified | The CLA signature ledger has no integrity control, and the workflow silently creates a new branch or an empty ledger when one is missing |
 | [SUP-14](#sup-14) | Low | Verified | The CLA signature ledger identifies a signer by login only, so a new owner of a released login gets the signature |
 | [SUP-15](#sup-15) | Low | Verified | The CLA status belongs to the head commit, so a second pull request with the same head commit can change it |
-| [SUP-16](#sup-16) | Low | Verified | The CLA workflow records comment text with no limit in the signature ledger, and a large ledger stops the CLA check |
+| [SUP-16](#sup-16) | Low | Verified | The CLA workflow records comment text of unlimited length in the signature ledger, and a ledger larger than 1 MB stops the CLA check for all pull requests |
 | [SUP-17](#sup-17) | Low | Verified | The checked-in agent hooks run a script from the working tree, so a checkout of an untrusted branch runs the script of that branch on the operator workstation |
 | [SUP-18](#sup-18) | Low | Verified | The disk guard hook tells the agent to delete target/release, the directory from which services run |
 | [SUP-19](#sup-19) | Low | Verified | The locked crypto-bigint version on the EVM signing path is in the range of a timing advisory |
 | [SUP-20](#sup-20) | Low | Verified | The quickstart tells the reader to let an AI coding tool install production secrets and configure the execution account on the prod host |
 | [SUP-21](#sup-21) | Info | Verified | No CI job runs the Data Dashboard tests that guard its security controls |
-| [SUP-22](#sup-22) | Info | Verified | The install instructions name two different GitHub organizations for the repository |
-| [SUP-23](#sup-23) | Info | Verified | The CLA bot comment contains commit author text without Markdown escape |
+| [SUP-22](#sup-22) | Info | Verified | The build commit stamp does not show all build inputs, and a source tree in a different repository gets the commit of that repository |
+| [SUP-23](#sup-23) | Info | Verified | The install instructions name two different GitHub organizations for the repository |
 
 <a id="sup-01"></a>
 ### SUP-01 · High · The locked TLS root list and certificate verifier accept certificates from compromised emSign intermediates
@@ -67,6 +67,8 @@ Cargo.lock locks webpki-roots 1.0.7 and rustls-webpki 0.103.13. Two RustSec advi
 **Recommendation.** Run `cargo update -p rustls-webpki -p webpki-roots@1.0.7`. Make sure that Cargo.lock then has webpki-roots 1.0.10 or later and rustls-webpki 0.103.16 or later. Each update closes the path alone, but do the two updates. Build each binary again with scripts/deployment/build-release.sh, install it, and restart each recorder and each strategy process. Add an advisory check (`cargo audit` or `cargo deny check advisories`) to .github/workflows/tests.yml for each pull request and on a schedule. Set `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI` for each on-chain strategy, so a forged gas price cannot set the fee. After the update, replace the RPC provider key, the relay and venue tokens, the Databento API key, and the ClickHouse credentials as a precaution. Record the rustls update to 0.23.46 as a different item, because this weakness does not require it.
 
 **Verification.** Three verifiers examined the weakness, and each confirmed it at severity high with corrections. They added the cross-certificate to the attack path, removed the rustls update from the fix, rejected the statement that strategy risk limits bound the loss, and added the forwarded order entry, gas fee, and relay login cases. They confirmed the advisory text and the content of the locked crates from public sources, and the writer of this entry confirmed only the repository lines. No verifier ran rustls with a forged chain, so the acceptance of the path comes from code analysis and offline signature checks.
+
+**Related entries.** [SUP-11](#sup-11)
 
 <a id="sup-02"></a>
 ### SUP-02 · Medium · The default branch has no protection: code owner review, the Tests check, and the CLA status do not block a change that prod hosts then pull and build
@@ -109,6 +111,8 @@ On 2026-11-30 the GitHub API reports no branch protection and no required status
 
 **Verification.** Two verifiers examined the weakness and both confirmed it with changes at severity medium. They confirmed the settings with read-only GitHub API calls on 2026-11-30; the writer of this entry checked the file citations only and did not repeat the API calls, so the settings claim is correct only for that date. The verifiers corrected three points: a service starts the new binary only after a restart, the Data Dashboard deployment step is possible but not verifiable from the repository, and the rules become available at the public release.
 
+**Related entries.** [DEP-08](09-deploy.md#dep-08), [DEP-16](09-deploy.md#dep-16), [SUP-09](#sup-09), [SUP-13](#sup-13)
+
 <a id="sup-03"></a>
 ### SUP-03 · Low · Host builds, release builds, the Python wrappers, and the Vercel install do not enforce the lockfile
 
@@ -129,6 +133,8 @@ Only CI runs cargo with `--locked`. The release build script, the Python wrapper
 
 **Verification.** One verifier examined the weakness and confirmed each quote; two more reviewers reported parts of it independently. The verifier added the `-dirty` build stamp as a detection control, added three more command locations, found that the Live Viewer front end install has no effect today, and limited the impact to the case where a lockfile and a manifest disagree.
 
+**Related entries.** [SUP-22](#sup-22)
+
 <a id="sup-04"></a>
 ### SUP-04 · Low · One repository-wide concurrency group lets comment events cancel pending CLA runs, so statuses and signature records are lost
 
@@ -148,6 +154,8 @@ All CLA runs share one concurrency group for the repository, and GitHub keeps on
 **Recommendation.** In .github/workflows/cla.yml, use one concurrency group for each pull request for the status. Make the ledger write safe without a global group: try again with the new file sha after a 409 conflict. In each run, record each accepted signature comment that is not in the ledger, not only the comment of the event. Add `timeout-minutes` to the `cla-status` job.
 
 **Verification.** One verifier examined the weakness and confirmed it at low severity with no corrections. A read-only count of workflow runs by the verifier agrees that cancelled runs occur in normal use; the verifier did not check the run durations or the bot origin of the comment events.
+
+**Related entries.** [SUP-15](#sup-15)
 
 <a id="sup-05"></a>
 ### SUP-05 · Low · The CLA check trusts commit author data that is not authenticated, reads at most 250 commits, and exempts bot logins that a commit author can copy
@@ -209,6 +217,8 @@ The quickstart, the notebook server script, and CI install Python packages with 
 
 **Verification.** Two verifiers examined the weakness and confirmed each quote and the absence of a Python lockfile; a second reviewer reported it independently. The verifiers disagree on the severity (low and medium): this entry takes low, because the packages are research tooling that no prod host installs, and the path to prod hosts depends on the SSH setup of the operator and not on the Python setup.
 
+**Related entries.** [SUP-09](#sup-09)
+
 <a id="sup-08"></a>
 ### SUP-08 · Low · The host bootstrap pipes the rustup installer from the network into a shell with no pinned version and no digest check
 
@@ -249,6 +259,8 @@ No workflow refers to an action by a full commit SHA, and the Tests workflow ins
 
 **Verification.** One verifier examined the weakness and confirmed each quoted line and the mitigations, with no correction; a second reviewer reported the same weakness independently. The verifier could not confirm the branch protection state, the Actions secrets, or the organization policy, because these are GitHub settings.
 
+**Related entries.** [SUP-02](#sup-02), [SUP-07](#sup-07), [SUP-13](#sup-13)
+
 <a id="sup-10"></a>
 ### SUP-10 · Low · Agent instruction files make production actions a step of a code task without an operator approval gate, and the shared agent settings have no deny rule for secret files
 
@@ -268,6 +280,8 @@ The agent instructions tell an AI tool to run a new recorder as a production ser
 **Recommendation.** Add a rule to `AGENTS.md` (New Market Data Sources and New Trading Venues) and to `skills/adding-a-market-data-source/SKILL.md`: get the approval of the operator before each live order, each service change on a prod host, and each `--execute`. Change the rule in `control-repo-example/AGENTS.md` (Keeping Up With algo-trading): copy new fields and structure only, and keep each installation value unless the operator approves a change. Add a `permissions.deny` block to `.claude/settings.json` for reads of `.env`, `deploy/rclone.conf`, and `secrets.env`. Change `docs/quickstart.md:106-108` to tell the user to install the service secrets without the AI tool.
 
 **Verification.** One verifier examined the weakness and confirmed each quote, the absence of an approval gate outside the quickstart prompt, and the absence of deny rules. The verifier corrected the control repo step from an attack path to an ambiguous rule, limited the realistic attacker to prompt injection without a shown source, and limited the impact to a missing approval gate and a missing deny rule.
+
+**Related entries.** [SUP-20](#sup-20)
 
 <a id="sup-11"></a>
 ### SUP-11 · Low · CI has no dependency advisory or secret scan, and the repository has no update automation or security policy file
@@ -289,25 +303,27 @@ The Tests workflow builds and tests only: no job compares Cargo.lock or the npm 
 
 **Verification.** One verifier examined the weakness and confirmed the control gap, the locked versions, and the reachability statements; a second reviewer reported the missing automation independently. The verifier could not confirm the advisory identifiers or the count of 35 advisories in 15 crates, because that needs an external database, so a second person must run the comparison again before the count is stated as a fact.
 
+**Related entries.** [SUP-01](#sup-01)
+
 <a id="sup-12"></a>
 ### SUP-12 · Low · The CLA bot comment includes commit author names, emails, and mentions with no escape
 
 - Severity: Low. Status: Verified. Category: injection.
-- Components: CLA workflow (.github/workflows/cla.yml)
-- Locations: `.github/workflows/cla.yml:288`, `.github/workflows/cla.yml:371`, `.github/workflows/cla.yml:362`, `.github/workflows/cla.yml:381`
+- Components: CLA workflow (.github/workflows/cla.yml); CLA bot comment
+- Locations: `.github/workflows/cla.yml:288`, `.github/workflows/cla.yml:289`, `.github/workflows/cla.yml:371`, `.github/workflows/cla.yml:362`, `.github/workflows/cla.yml:381`, `.github/workflows/cla.yml:388`
 
-For a commit with no linked GitHub account, the workflow puts the author name and email from the commit into the body of its pull-request comment with no Markdown or HTML escape. It also writes an `@` mention for each login that it derives from a commit author email and that did not sign. A pull-request author can thus put links, images, and mentions of unrelated users into a comment that carries the identity of the repository bot.
+For each commit with no linked GitHub account, the workflow writes the commit author name and email into the bot comment as a Markdown list item with no escape, and it writes an `@` mention for each required login that did not sign. A pull-request author controls these values through the commit author fields, so links, images, and mentions of unrelated users show in a comment that has the identity of the workflow bot and the CLA heading. The author can post the same Markdown from the own account on the own pull request, so the only added effect is the bot identity.
 
-**Impact.** Text from the attacker shows under the bot identity and the CLA heading, which helps a phishing link, and the bot can send mention notifications to many unrelated users. The attacker can already post the same Markdown in a comment of the own account, so the only added effect is the bot identity. Each injected item is one line, because git permits no line break in the name or the email.
+**Impact.** Attacker text, limited to one line for each commit, shows in a bot comment on the pull request of the attacker. A reader can follow a phishing link that looks like a CLA instruction, and the bot can send mention notifications to users who have no relation to the pull request. No workflow in the repository gives bot comments to an automated agent, and no trading asset is affected.
 
 **Evidence.**
 
-- `.github/workflows/cla.yml:288`: `author?.name || "unknown author",` The label takes the commit author name, and the email at line 289, with no escape. Line 371 writes each label into the comment body as a list item.
-- `.github/workflows/cla.yml:362`: `` `Missing GitHub signatures: ${missing.map((login) => `@${login}`).join(", ")}`, `` The body mentions each login that comes from a commit author email and has no signature.
+- `.github/workflows/cla.yml:288`: `author?.name || "unknown author",` The label for a commit with no linked account uses the commit author name as it is. Line 289 adds the email between angle brackets, also with no escape.
+- `.github/workflows/cla.yml:371`: `` ...unmappedAuthors.map((author) => `- ${author}`), `` Each label goes into the comment body as a Markdown list item. Line 362 writes `@${login}` for each login in `missing`, and the logins come from commit authors (line 283). Lines 381-393 post the body with the workflow token.
 
-**Recommendation.** In `.github/workflows/cla.yml`, where the script builds `label` (lines 286-290), remove backticks from the name and the email and put each one in a code span, or escape Markdown and HTML characters. Limit the length of each label and the number of list items. At line 362, write a login that comes from a commit author without the `@` character, and mention only `pr.user.login`.
+**Recommendation.** In the label code at .github/workflows/cla.yml:286-290, put the author name and email in a code span and remove backticks, or escape Markdown and HTML characters. Limit the length of each label and the number of list items at line 371. At line 362, write an `@` mention only for `pr.user.login` and write each other login without the `@` character.
 
-**Verification.** One verifier examined the weakness, ran the label code with a crafted name and email, and confirmed the output at severity low with no corrections. The verifier did not test how GitHub renders the injected image tag or sends the mention notifications.
+**Verification.** One verifier examined the weakness, confirmed the cited lines, and reproduced the crafted list item with a standard-library node copy of the label code; a second reviewer reported the missing escape of the author text independently. The verifier kept the severity low because the attacker can post the same content from the own account, and the GitHub rendering and mention notifications are not confirmed from the repository.
 
 <a id="sup-13"></a>
 ### SUP-13 · Low · The CLA signature ledger has no integrity control, and the workflow silently creates a new branch or an empty ledger when one is missing
@@ -328,6 +344,8 @@ The ledger of CLA agreements is a JSON file on an ordinary branch. The workflow 
 **Recommendation.** Add a branch rule for `cla-signatures` that permits pushes from the workflow identity only, or keep the ledger in a different repository that the workflow writes with an app token. Make the branch an orphan branch that holds only `.github/cla-signatures.json`. In `ensureSignatureBranch` and `readLedger`, replace the automatic `createRef` and the `emptyLedger()` fallback on 404 with `core.setFailed`, so a missing ledger stops the run and alerts the maintainers. In `readLedger`, make sure that the tip commit of the branch comes from the workflow identity and has a valid signature.
 
 **Verification.** One verifier examined the weakness and confirmed the code facts at severity low. The verifier corrected the impact (a forged entry gives no new bypass of the gate, because write access can set the status directly), limited the attacker to principals with write access, added the comment re-read as a mitigation, and stated that the unprotected state of the branch is a GitHub setting that the checkout cannot prove.
+
+**Related entries.** [SUP-02](#sup-02), [SUP-09](#sup-09)
 
 <a id="sup-14"></a>
 ### SUP-14 · Low · The CLA signature ledger identifies a signer by login only, so a new owner of a released login gets the signature
@@ -369,25 +387,27 @@ The workflow writes the `license/cla` status for `pr.head.sha`, and the status h
 
 **Verification.** One verifier examined the weakness and confirmed each code fact at severity low. The verifier added the effect of the single concurrency group and stated that the required-check condition is a GitHub setting that the checkout cannot confirm.
 
+**Related entries.** [SUP-04](#sup-04)
+
 <a id="sup-16"></a>
-### SUP-16 · Low · The CLA workflow records comment text with no limit in the signature ledger, and a large ledger stops the CLA check
+### SUP-16 · Low · The CLA workflow records comment text of unlimited length in the signature ledger, and a ledger larger than 1 MB stops the CLA check for all pull requests
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
-- Components: CLA workflow (.github/workflows/cla.yml); signature ledger on the cla-signatures branch
+- Components: CLA workflow (.github/workflows/cla.yml); signature ledger (.github/cla-signatures.json on the cla-signatures branch)
 - Locations: `.github/workflows/cla.yml:191`, `.github/workflows/cla.yml:198`, `.github/workflows/cla.yml:240`, `.github/workflows/cla.yml:250`, `.github/workflows/cla.yml:129`, `.github/workflows/cla.yml:141`
 
-A GitHub user who writes or edits a comment on a pull request can add an entity signature with an entity name of any length, and each different name adds one entry to the signature ledger. The script does not check the length and does not require that the commenter is a required contributor of that pull request. When the ledger is larger than 1 MB, `readLedger` throws an error that is not a 404, so each later run stops before it sets the `license/cla` status until a maintainer repairs the ledger.
+The entity signature pattern accepts an entity name of any length and content, with line breaks, from each comment on a pull request, and the workflow adds one ledger entry for each new name with no check that the commenter is a required signer. A GitHub user can thus commit selected text to the `cla-signatures` branch and make the ledger larger than 1 MB with approximately 16 comments or edits of maximum size. `readLedger` then throws an error that is not a 404 on each run, so no pull request gets a `license/cla` status until a maintainer repairs the ledger.
 
-**Impact.** The workflow identity commits text that the attacker selects to the `cla-signatures` branch. The CLA check stops for all pull requests until a maintainer edits the ledger. The weakness has no effect on trading assets.
+**Impact.** The workflow identity commits attacker text to a branch of the repository. The CLA check stops for all pull requests, and no new signature goes into the ledger, until a maintainer edits the ledger by hand. No trading asset is affected.
 
 **Evidence.**
 
-- `.github/workflows/cla.yml:191`: `` `${escapeRegExp(AGREEMENT_TEXT)}\\s+I am contributing on behalf of (.+?)\\. I confirm I am authorized to bind that entity\\.`, `` The entity name group accepts all characters. The flag "s" at line 192 also accepts line breaks. Lines 198-201 reject only an empty name and the placeholder.
-- `.github/workflows/cla.yml:141`: `throw error;` `readLedger` changes only status 404 into an empty ledger (line 138). A read failure for a ledger larger than 1 MB stops the run before `createCommitStatus` at line 401.
+- `.github/workflows/cla.yml:191`: `` `${escapeRegExp(AGREEMENT_TEXT)}\\s+I am contributing on behalf of (.+?)\\. I confirm I am authorized to bind that entity\\.`, `` The capture group accepts all characters. Line 192 sets the flag "s", so line breaks also match. Lines 198-201 reject only an empty name and the placeholder ENTITY_NAME.
+- `.github/workflows/cla.yml:141`: `throw error;` `readLedger` changes only status 404 into an empty ledger (line 138). Each other error, which includes the failure of `Buffer.from` at lines 129-132 on an empty content with the encoding `none`, stops the run before `createCommitStatus` at line 401.
 
-**Recommendation.** In `.github/workflows/cla.yml`, make `parseSignature` accept an entity name of one line with a small maximum length. Record a signature only when the login of the commenter is in the `required` set of that pull request. Keep one ledger entry for each login and CLA hash, and replace it instead of the `ledger.signatures.push` at line 250. In `readLedger`, read the file with the raw media type or the Git blob API. Add `timeout-minutes` to the job.
+**Recommendation.** In `parseSignature`, limit the entity name to one line, a small length, and a safe character set. Record a signature only for a login that is in `required` for that pull request: build `required` before the `if (eventSigner)` block at line 239. Keep one entry for each login and CLA hash: replace the entry at line 250 instead of a new `push`. In `readLedger`, read the file with the raw media type or the Git blob API. Add `timeout-minutes` to the `cla-status` job.
 
-**Verification.** One verifier examined the weakness and confirmed each quote and the failure of `readLedger`; a second reviewer reported the same weakness independently. The verifier added that the `edited` event also adds entries, and found that 16 comments of maximum size are sufficient. The GitHub response for a file larger than 1 MB and the required-status setting are GitHub facts that the checkout cannot prove.
+**Verification.** One verifier examined the weakness and confirmed all cited lines, the missing length check, and the error path with a standard-library node copy of the code; a second reviewer reported the same weakness with no verdict. The verifier found that 16 comments of maximum size are sufficient (not 17) and added that the `edited` action also adds one entry for each edit; the GitHub response above 1 MB and the required-status setting are not confirmed from the repository.
 
 <a id="sup-17"></a>
 ### SUP-17 · Low · The checked-in agent hooks run a script from the working tree, so a checkout of an untrusted branch runs the script of that branch on the operator workstation
@@ -454,20 +474,22 @@ The EVM signer signs transactions and typed data with k256 0.13.4, which uses cr
 
 - Severity: Low. Status: Verified. Category: secret-exposure.
 - Components: docs/quickstart.md (steps 3, 5, and 9)
-- Locations: `docs/quickstart.md:107`, `docs/quickstart.md:78`, `docs/quickstart.md:231`, `docs/quickstart.md:234`
+- Locations: `docs/quickstart.md:107`, `docs/quickstart.md:78`, `docs/quickstart.md:231`, `docs/quickstart.md:234`, `docs/quickstart.md:103`, `docs/operations/live-strategies.md:165`, `control-repo-example/deploy/hosts/fal0/production-host.json:3`
 
-The quickstart gives an AI coding tool the SSH connection to the prod host and tells the reader to ask the tool to install the service values, which include database URLs and Venue API credentials. Step 9 tells the tool to configure the execution account, which implies that the tool writes the file that holds the signing key. The documentation has no rule that keeps secrets out of the tool session or that tells the reader to review the commands that the tool runs on the prod host.
+The quickstart gives an AI coding tool the SSH connection to the prod host (root in the example host config) and tells the reader to ask the tool to install the service values, which include database URLs and Venue API credentials. Step 9 tells the tool to configure the execution account, which implies that the tool writes the `secrets.env` file that holds the private key. The documentation has no rule that keeps secrets out of the tool session, out of the local `.env` file that the tool can read, or out of command arguments, and no rule to review the commands that the tool runs on the prod host.
 
-**Impact.** If the second fault occurs, database credentials, Venue API credentials, and possibly the signing key can leave the control of the operator, and unwanted commands can run on the prod host. The secrets are also in the local `.env` file of the checkout that the tool has open.
+**Impact.** If the second fault occurs, database credentials, Venue API credentials, and possibly the private key can leave the control of the operator, and unwanted commands can run on the prod host. This is a documentation and process gap, not a code defect.
 
 **Evidence.**
 
-- `docs/quickstart.md:107`: `remote systemd services: ask your AI to install the service values in` Step 5 explicitly sends secret service values through the tool.
-- `docs/quickstart.md:78`: `Open the local checkout in your AI coding tool and confirm its terminal can use` Step 3 gives the tool the SSH connection to the prod host. Step 9 (line 231) tells the tool to configure the execution account on prod.
+- `docs/quickstart.md:107`: `remote systemd services: ask your AI to install the service values in` Step 5 explicitly sends secret service values through the tool. Line 108 names `/etc/algo-mm/algo-mm.env` on prod as the destination. The same values are in the local `.env` file of the checkout (line 103).
+- `docs/quickstart.md:78`: `Open the local checkout in your AI coding tool and confirm its terminal can use` Step 3 gives the tool the SSH connection to the prod host. Step 9 (lines 231-232) tells the tool to configure the execution account on prod, which needs `STRATEGY_PRIVATE_KEY` (docs/operations/live-strategies.md:165).
 
-**Recommendation.** Change steps 5 and 9 of docs/quickstart.md. Tell the reader to write `/etc/algo-mm/algo-mm.env` and `secrets.env` on the host personally, with the `install -o algo -g algo -m 0600` command from docs/operations/users-and-permissions.md, and to keep credentials and the signing key out of the tool context and out of command arguments. Tell the reader to give the tool an account that is not root where possible and to review each command that the tool runs on the prod host.
+**Recommendation.** Change steps 5 and 9 of docs/quickstart.md. Tell the reader to write the secret files on the host personally: `secrets.env` with the `install -o algo -g algo -m 0600` command at docs/operations/users-and-permissions.md:127, and `/etc/algo-mm/algo-mm.env` as root with `install -m 0600 -o root -g root`. The service user must own `secrets.env` because the strategy process opens it; the shared env file can stay with root because systemd reads `EnvironmentFile=` before it changes to the unit user. Tell the reader to keep credentials and the private key out of the tool context, out of a local `.env` file that the tool can read, and out of command arguments. Tell the reader to give the tool an account that is not root where possible and to review each command that the tool runs on the prod host.
 
 **Verification.** One verifier examined the weakness and confirmed it at low severity as a documentation and process gap. The verifier corrected three points: only step 5 is an explicit instruction to send secrets through the tool, the impact is conditional on a second fault, and the local `.env` file is also in reach of the tool. A second reviewer reported the same weakness and has no verdict.
+
+**Related entries.** [DEP-03](09-deploy.md#dep-03), [DEP-07](09-deploy.md#dep-07), [SUP-10](#sup-10)
 
 <a id="sup-21"></a>
 ### SUP-21 · Info · No CI job runs the Data Dashboard tests that guard its security controls
@@ -490,7 +512,29 @@ The only test workflow has one job, which runs the Rust and Python suites. No st
 **Verification.** One verifier examined the weakness and confirmed each quote and line number, the absence of a Node test step in the two workflows, and the severity info. The verifier made no correction.
 
 <a id="sup-22"></a>
-### SUP-22 · Info · The install instructions name two different GitHub organizations for the repository
+### SUP-22 · Info · The build commit stamp does not show all build inputs, and a source tree in a different repository gets the commit of that repository
+
+- Severity: Info. Status: Verified. Category: supply-chain.
+- Components: crates/build_git_commit.rs (build script of the recorders, algo_mm_bot, and the Live Viewer); scripts/deployment/build-release.sh; control-repo-example/prod/README.md (changelog template)
+- Locations: `crates/build_git_commit.rs:12`, `crates/build_git_commit.rs:20`, `crates/build_git_commit.rs:31`, `scripts/deployment/build-release.sh:53`, `scripts/deployment/build-release.sh:60`, `control-repo-example/prod/README.md:98`, `docs/operations/deployment.md:316`
+
+The build script sets the `-dirty` mark only from the git status of `crates`, `Cargo.toml`, and `Cargo.lock`. An untracked `.cargo/config.toml`, the variables `RUSTFLAGS` and `RUSTC_WRAPPER`, and the cargo registry can change the binary while the stamp stays a clean hash, and a source tree without `.git` in a directory of a different repository gets the head hash of that repository. The changelog template tells the operator to record this stamp as the commit that the process ran, so an incident analysis can name a commit that is not the code in the binary; there is no direct effect on funds or keys.
+
+**Impact.** The `git_commit=` line in the start log and the `COMMIT` file of a staged release can name a commit that is not the code in the binary. The stamp is a label and gives no proof of the binary content. A party with this access can also replace the binaries directly.
+
+**Evidence.**
+
+- `crates/build_git_commit.rs:12`: `const SOURCE_PATHS: [&str; 3] = ["crates", "Cargo.toml", "Cargo.lock"];` The dirty check at line 31 uses only these paths. The repository root comes from `git rev-parse --show-toplevel` at line 20, which can be the root of a different repository.
+- `scripts/deployment/build-release.sh:60`: `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` The release build has no `--locked` and no check of `.cargo/config.toml` or of the compiler environment variables. The check at lines 53-54 uses the same three paths.
+
+**Recommendation.** In `docs/operations/deployment.md` and `control-repo-example/prod/README.md`, describe the stamp as a label and not as proof. In `scripts/deployment/build-release.sh`, for `--stage`, refuse the build when a `.cargo/config.toml` exists in the checkout or a parent directory, or when `RUSTFLAGS`, `RUSTC_WRAPPER`, or `CARGO_BUILD_RUSTC_WRAPPER` is set, and add `--locked` to the `cargo build` command. In `git_commit()` in `crates/build_git_commit.rs`, return `unknown` when the top level that git returns is not the workspace root. Write the SHA-256 of each staged binary next to `COMMIT`, and compare it on the target host in `src/algo_trading/deployment/release_ship.py`.
+
+**Verification.** One verifier examined the weakness and confirmed both cases with git in a temporary directory, at severity info. The verifier added that `--stage` refuses an untracked tree in the second case, that a path below `crates/` that `.gitignore` matches is also not shown, and that cargo also reads `config.toml` from parent directories and from `$CARGO_HOME`.
+
+**Related entries.** [SUP-03](#sup-03)
+
+<a id="sup-23"></a>
+### SUP-23 · Info · The install instructions name two different GitHub organizations for the repository
 
 - Severity: Info. Status: Verified. Category: supply-chain.
 - Components: docs/quickstart.md; control-repo-example/AGENTS.md
@@ -508,23 +552,3 @@ The quickstart clone command names one GitHub organization, and the control repo
 **Recommendation.** Put the canonical repository URL in docs/quickstart.md:34 before the release, in the HTTPS form, because the SSH form needs a GitHub account with an SSH key. Use the same URL in control-repo-example/AGENTS.md:4. Keep ownership of each organization name that the docs contain.
 
 **Verification.** Two verifiers examined the weakness. One confirmed the inconsistency at severity info, and one found the attack not decidable from the repository, because the state of the names on GitHub is not known. The verifiers removed the claim of code execution and key access, and they added that the quickstart line is the one to correct.
-
-<a id="sup-23"></a>
-### SUP-23 · Info · The CLA bot comment contains commit author text without Markdown escape
-
-- Severity: Info. Status: Verified. Category: ci-cd.
-- Components: CLA workflow (.github/workflows/cla.yml)
-- Locations: `.github/workflows/cla.yml:288`, `.github/workflows/cla.yml:371`
-
-For commits that have no linked GitHub account, the CLA workflow puts the commit author name and email into its bot comment with no escape. A pull request author can thus put Markdown, such as links or user mentions, into a comment that the bot signs. The effect is limited to misleading text in a pull request.
-
-**Impact.** Links and mentions that the attacker selects appear in a comment from the workflow identity. No code runs and no token is exposed.
-
-**Evidence.**
-
-- `.github/workflows/cla.yml:288`: `author?.name || "unknown author",` The label of an unmapped commit uses the raw author name and, at line 289, the raw email.
-- `.github/workflows/cla.yml:371`: `` ...unmappedAuthors.map((author) => `- ${author}`), `` The script puts each label into the Markdown body of the bot comment.
-
-**Recommendation.** In `.github/workflows/cla.yml`, escape Markdown in the label that lines 286-290 build, or put the label in an inline code span with backticks removed, before line 371 adds it to the comment.
-
-**Verification.** No verifier examined this part; one reviewer reported it. The writer of this entry confirmed the two quoted lines in the code, but did not confirm how GitHub renders or notifies for such a comment.

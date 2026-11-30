@@ -21,7 +21,7 @@ This file has the findings with the prefix `WEB` of the security review of commi
 | [WEB-15](#web-15) | Info | Verified | The Signal Viewer expands a shared signal graph into a full tree, thus a small crafted strategy file causes exponential CPU, memory, and disk use |
 | [WEB-16](#web-16) | Info | Verified | The coverage endpoint sends loosely validated `start`, `end`, and `exchange` values to Postgres, so a caller can cause database errors and error-log entries |
 | [WEB-17](#web-17) | Info | Verified | The demo page loads a stylesheet from a third-party host with no integrity check |
-| [WEB-18](#web-18) | Info | Verified | The static front end README gives a local test command that binds all interfaces |
+| [WEB-18](#web-18) | Info | Verified | The simulation event list of the Signal Viewer script prints CSV fields to the terminal and does not remove control characters |
 | [WEB-19](#web-19) | Info | Verified | Two README commands start a Python web server that listens on all network interfaces |
 | [WEB-20](#web-20) | Info | Verified | Unused object-storage code stays in the Data Dashboard function module and puts upstream error text into the response if a later change connects it |
 | [WEB-21](#web-21) | Info | Verified | The Data Dashboard deployment publishes the full data-dashboard directory, with function source, tests, and dev tools |
@@ -86,6 +86,8 @@ data-dashboard/vercel.json has no `headers` entry, so the deployment sets no Con
 
 **Verification.** One verifier examined the weakness and confirmed all locations at severity low. The verifier added that the trace cache copy on the script path gets default umask permissions, so the statement about a private directory is correct only for the temporary directory of `build_signal_viewer`. A DNS rebinding path from one report without a verdict is not confirmed; the Host header check in the recommendation covers it.
 
+**Related entries.** [WEB-11](#web-11)
+
 <a id="web-04"></a>
 ### WEB-04 · Low · The Signal Viewer page puts `packet_update_index` and `packet_update_count` into innerHTML without an escape, thus a crafted trace runs script in the viewer origin
 
@@ -106,25 +108,29 @@ The page script writes `frame.packet_update_index` and `frame.packet_update_coun
 
 **Verification.** One verifier examined the weakness and confirmed it from the code at low severity. The verifier corrected two details: the raw `packet_index` value reaches the sink only with a crafted sidecar index, and the strategy file read needs a known path to a JSON file with a `signals` or `signal_specs` list.
 
+**Related entries.** [WEB-13](#web-13)
+
 <a id="web-05"></a>
 ### WEB-05 · Low · The documented setup gives the public Data Dashboard the read-write database URL of the ingestion services
 
 - Severity: Low. Status: Verified. Category: configuration-default.
-- Components: Data Dashboard deployment documentation; docs/quickstart.md; data-dashboard/README.md
-- Locations: `docs/quickstart.md:114`, `docs/quickstart.md:187`, `docs/operations/dashboard.md:30`, `data-dashboard/README.md:25`, `data-dashboard/lib/coverage-core.js:186`, `data-dashboard/lib/hourly-stats-core.js:69`, `src/algo_trading/market_data/metadata_db.py:92`, `src/algo_trading/market_data/sync.py:416`
+- Components: Data Dashboard deployment documentation (docs/quickstart.md, docs/operations/dashboard.md, data-dashboard/README.md); Data Dashboard function (data-dashboard/lib); Segment index and market stats database
+- Locations: `docs/quickstart.md:114`, `docs/quickstart.md:187`, `data-dashboard/README.md:25`, `docs/operations/dashboard.md:30`, `data-dashboard/lib/coverage-core.js:186`, `data-dashboard/lib/hourly-stats-core.js:69`, `src/algo_trading/market_data/metadata_db.py:92`, `src/algo_trading/market_stats/hourly_market_stats_db.py:119`
 
-The quickstart tells the operator to use one database URL for the services that write the segment index and the market stats, and to give the same `DATABASE_URL` to the hosting project of the public Data Dashboard. The Data Dashboard function runs only SELECT statements, but its credential is the role that creates and replaces the tables. A leak of this credential (for example through a malicious dependency release or a preview build) thus gives write and delete access to the segment index, from which the upload job takes `local_path` and `object_key`.
+The quickstart tells the operator to use one database URL for the services that create and write the segment index and the market stats, and for the public Data Dashboard. The Data Dashboard function runs only SELECT statements, but its `DATABASE_URL` then holds a role that can change, delete, or drop the two tables. No document tells the operator to make a role with only SELECT, so a leak of the dashboard credential (for example through a malicious release of the npm dependency or a preview build) also gives write access.
 
-**Impact.** The attacker changes or deletes rows of the segment index and the market stats, or drops the tables. The attacker can also select the local file that the upload job copies to object storage and the object key that the job writes. With a read-only role, the same leak gives only data that the Data Dashboard already publishes.
+**Impact.** The attacker changes or deletes rows of the segment index and of the market stats, or drops the tables. The Data Dashboard and research then use false coverage data. The upload job on a prod host takes `local_path` and `object_key` from segment index rows (src/algo_trading/market_data/sync.py:416, src/algo_trading/market_data/sync.py:433), so a forged row selects the local file that the job copies and the object key that it writes. With a role that has only SELECT, the same leak gives only data that the Data Dashboard already shows.
 
 **Evidence.**
 
-- `docs/quickstart.md:114`: `# Segment index and hourly stats services: use the SAME database URL.` The quickstart gives one URL to the writer services and to the Data Dashboard.
-- `docs/quickstart.md:187`: `` `data-dashboard` and the same `DATABASE_URL`, then deploy. See `` The hosted public function gets the same URL. No document describes a role with only SELECT.
+- `docs/quickstart.md:114`: `# Segment index and hourly stats services: use the SAME database URL.` The quickstart gives one URL to `DATABASE_URL`, `MARKET_DATA_SEGMENTS_DATABASE_URL`, and `MARKET_STATS_DATABASE_URL` (lines 112 to 116).
+- `docs/quickstart.md:187`: `` `data-dashboard` and the same `DATABASE_URL`, then deploy. See `` The quickstart tells the operator to give the hosting project the same URL. The function reads only this variable (data-dashboard/lib/coverage-core.js:186, data-dashboard/lib/hourly-stats-core.js:69).
 
-**Recommendation.** Create a database role for the Data Dashboard that has only SELECT on `market_data_segments` and `hourly_market_stats`, with a `statement_timeout` and a connection limit. Change docs/quickstart.md (lines 112-116 and 186-187), data-dashboard/README.md, and docs/operations/dashboard.md to show a different `DATABASE_URL` for the Data Dashboard. Tell the operator to set the URL only for the production environment of the hosting project. In the upload job (src/algo_trading/market_data/sync.py:416), refuse a `local_path` that is not below the market data root.
+**Recommendation.** Create a database role for the Data Dashboard that has only SELECT on `market_data_segments` and `hourly_market_stats`, with a `statement_timeout` and a connection limit. Change docs/quickstart.md (steps 4, 5, and 7), data-dashboard/README.md, and docs/operations/dashboard.md to show a different `DATABASE_URL` for the Data Dashboard than `MARKET_DATA_SEGMENTS_DATABASE_URL` and `MARKET_STATS_DATABASE_URL`. Tell the operator to set the URL only for the production environment of the hosting project, not for preview environments.
 
-**Verification.** One verifier examined the weakness and confirmed all quotes and line numbers at severity low, with no corrections. The verifier noted that docs/operations/dashboard.md:30 says "database" and that the quickstart line is the one that says "URL". Two other reports of the same weakness have no verdict; the code supports their statements that this entry uses.
+**Verification.** One verifier examined the weakness and confirmed each quote and the severity low. The verifier noted that docs/operations/dashboard.md:30 says "the same database" and that the quickstart is the document that says the same URL. Two other reviewers reported the same weakness without a verdict; the code supports their statements that this entry uses.
+
+**Related entries.** [DAT-05](08-data-files.md#dat-05), [DAT-06](08-data-files.md#dat-06), [DEP-03](09-deploy.md#dep-03), [DIS-03](12-disclosure.md#dis-03), [WEB-09](#web-09), [WEB-10](#web-10)
 
 <a id="web-06"></a>
 ### WEB-06 · Low · The notebook launcher gives no transport security and no warning when the bind host is not loopback
@@ -206,6 +212,8 @@ The public endpoints have no rate limit, no caller check, and no statement or re
 
 **Verification.** Two verifiers examined the weakness and confirmed the path from the public endpoint to the database; they disagree on the severity (medium and low), and this entry uses low because the impact is temporary and no data is lost. They corrected these points: the claim that each request scans the full history of a colo is probable but depends on the query plan, which no one measured; `refresh=1` is not necessary to miss the cache; the instrument list query of `/api/hourly-stats` is cheap; and rounding of `start` and `end` does not limit the number of valid URLs.
 
+**Related entries.** [DIS-03](12-disclosure.md#dis-03), [WEB-05](#web-05), [WEB-10](#web-10)
+
 <a id="web-10"></a>
 ### WEB-10 · Low · The Data Dashboard API gives each DATABASE_URL to a Neon-only HTTP driver, which sends the full URL to a host that it derives from the database host name
 
@@ -226,6 +234,8 @@ The public endpoints have no rate limit, no caller check, and no statement or re
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier read the published driver package of the version that data-dashboard/package-lock.json pins and confirmed the derived endpoint and the connection string header, which the reviewer did not confirm from the checkout. The writer of this entry did not read the driver package.
 
+**Related entries.** [DIS-03](12-disclosure.md#dis-03), [WEB-05](#web-05), [WEB-09](#web-09)
+
 <a id="web-11"></a>
 ### WEB-11 · Low · The Signal Viewer HTTP server does not check the Host header, thus a hostile website can read the trace with DNS rebinding
 
@@ -245,6 +255,8 @@ The public endpoints have no rate limit, no caller check, and no statement or re
 **Recommendation.** Add a Host header check at the start of `Handler.do_GET` in `_viewer_handler` (src/algo_trading/signal_sampling/signal_viewer/_server.py). Accept only `127.0.0.1:<port>`, `localhost:<port>`, and the configured host and port. Send status 403 for all other values. A random token in the viewer URL is a second control that also stops this attack.
 
 **Verification.** One verifier examined the weakness and confirmed all code facts and the low severity. The verifier added two preconditions: the attacker page must use the viewer port, and some browsers show a permission prompt. No browser test was done.
+
+**Related entries.** [WEB-03](#web-03)
 
 <a id="web-12"></a>
 ### WEB-12 · Low · The Signal Viewer HTTP server has no request limits: each `/trace.json` request reads the full trace into memory, and connections have no timeout
@@ -286,6 +298,8 @@ The server starts one thread for each connection with no maximum, reads the full
 
 **Verification.** One verifier examined the weakness and confirmed the code facts, the locations, and the low severity. The verifier added limits: the false index adds impact only in a sticky directory and fails when the server writes the trace again at start, and the script impact depends on a separate weakness in the page script that this verifier did not examine.
 
+**Related entries.** [WEB-04](#web-04)
+
 <a id="web-14"></a>
 ### WEB-14 · Info · A request target that the URL parser refuses stops the Data Dashboard dev server
 
@@ -325,6 +339,8 @@ The request listener of the dev server calls `new URL(req.url, ...)` with no try
 **Recommendation.** In `_signal_tree_from_spec` and `_signal_tree` (src/algo_trading/signal_sampling/signal_viewer/_signals.py), build each shared signal one time with a cache by signal ID. Add a node limit (for example 10000) and stop with an error above it. In `_enrich_viewer_trace_signal_tree_from_strategy`, also catch `RecursionError`.
 
 **Verification.** One verifier examined the weakness, repeated the growth measurement, and confirmed it at severity info. The verifier corrected the node count to 2^N - 1, added the write of the expanded tree into the trace file and the `RecursionError` failure mode, and changed the recommendation to a cache plus a node limit.
+
+**Related entries.** [ROB-10](13-robustness.md#rob-10)
 
 <a id="web-16"></a>
 ### WEB-16 · Info · The coverage endpoint sends loosely validated `start`, `end`, and `exchange` values to Postgres, so a caller can cause database errors and error-log entries
@@ -366,23 +382,24 @@ The demo page loads a font stylesheet from a third-party host. The link has no i
 **Verification.** One verifier confirmed the two links, the absence of an integrity attribute and of a Content-Security-Policy, and the severity info. The verifier corrected only a line range in the mitigation text.
 
 <a id="web-18"></a>
-### WEB-18 · Info · The static front end README gives a local test command that binds all interfaces
+### WEB-18 · Info · The simulation event list of the Signal Viewer script prints CSV fields to the terminal and does not remove control characters
 
-- Severity: Info. Status: Verified. Category: configuration-default.
-- Components: Static LiveViewer front end document (apps/live-viewer/README.md)
-- Locations: `apps/live-viewer/README.md:22`
+- Severity: Info. Status: Verified. Category: injection.
+- Components: Signal Viewer simulation script, options --list-actions and --list-fills (src/algo_trading/signal_sampling/signal_viewer_sim.py)
+- Locations: `src/algo_trading/signal_sampling/signal_viewer_sim.py:898`, `src/algo_trading/signal_sampling/signal_viewer_sim.py:890`, `src/algo_trading/signal_sampling/signal_viewer_sim.py:857`
 
-The local test instructions of the static front end use python3 -m http.server 8788, and this module binds all interfaces by default. A party on the same network as the developer machine can read the static front end files in the directory. The files have low sensitivity, and the fix is to add --bind 127.0.0.1 to the command.
+The table output of `--list-actions` and `--list-fills` prints each text field of the actions or fills CSV file with `str(value)` and applies no filter. A crafted CSV file can thus send terminal escape sequences to the terminal of the operator, which can hide or change displayed text or change the window title. The code shows no path from this output to keys, funds, or command execution.
 
-**Impact.** The static front end files in the directory are visible on the local network. No strategy data and no strategy control are exposed.
+**Impact.** The attacker can change or hide text on the terminal of the operator and can change the window title. No stronger effect is confirmed.
 
 **Evidence.**
 
-- `apps/live-viewer/README.md:22`: `python3 -m http.server 8788` The command has no --bind argument. The help text of the module says that the default is all interfaces.
+- `src/algo_trading/signal_sampling/signal_viewer_sim.py:857`: `event[field] = row.get(field, "")` `_simulation_event_row` copies each CSV field with no change.
+- `src/algo_trading/signal_sampling/signal_viewer_sim.py:898`: `return "" if value is None else str(value)` `_table_value` returns the text with no removal of control characters, and `_print_event_table` prints it at line 890.
 
-**Recommendation.** Change the command at apps/live-viewer/README.md:22 to python3 -m http.server 8788 --bind 127.0.0.1.
+**Recommendation.** In `_table_value` in src/algo_trading/signal_sampling/signal_viewer_sim.py, replace each control character (below U+0020, and U+007F to U+009F) with a visible escape. Do not apply `unicode_escape` to the full string, because that also changes text that is not ASCII. Keep the column width calculation on the result of `_table_value`, as line 881 does.
 
-**Verification.** No verifier examined this item. The writer confirmed the README line and the default bind in the help text of the Python standard library module.
+**Verification.** One verifier examined the weakness and confirmed each code fact, the reachability from `main`, and the severity info. The verifier added that the row must have a timestamp in the selected window and narrowed the recommendation to control characters only.
 
 <a id="web-19"></a>
 ### WEB-19 · Info · Two README commands start a Python web server that listens on all network interfaces
@@ -391,18 +408,18 @@ The local test instructions of the static front end use python3 -m http.server 8
 - Components: demo/README.md; apps/live-viewer/README.md
 - Locations: `demo/README.md:12`, `apps/live-viewer/README.md:22`
 
-Two README files give a `python3 -m http.server` command with no `--bind` argument. Python then listens on all network interfaces, thus a party with network access to the port can get the served files. The served files are public after the release, thus the result is only an open port that is not necessary.
+Two README files give a `python3 -m http.server` command with no `--bind` argument, and this module then listens on all network interfaces. A party with network access to the port can get the served files: the demo pages, or the static Live Viewer front end files, which include the generated `config.js` with the backend URL after a build. The files hold no secret and are public after the release, thus the result is only an open port that is not necessary.
 
-**Impact.** Small. A remote party can read the files in the served directory and can send requests to a development server that is not made for hostile input. The demo directory holds only public demo files.
+**Impact.** Small. The content of `demo/` and of `apps/live-viewer` is visible on the network. The content has low sensitivity.
 
 **Evidence.**
 
-- `demo/README.md:12`: `python3 -m http.server 8000 --directory demo` The command has no `--bind` argument. The default of `http.server` is all interfaces. The README then tells the user to open a `localhost` address, thus a loopback bind is sufficient.
-- `apps/live-viewer/README.md:22`: `python3 -m http.server 8788` The same pattern. This command serves the current directory on all interfaces.
+- `demo/README.md:12`: `python3 -m http.server 8000 --directory demo` The command has no `--bind` argument. The help text of `http.server` says `(default: all interfaces)`. Line 15 tells the user to open a `localhost` address, thus a loopback bind is sufficient.
+- `apps/live-viewer/README.md:22`: `python3 -m http.server 8788` The same pattern for local static testing. The command serves the current directory, `apps/live-viewer`, on all interfaces.
 
 **Recommendation.** Add `--bind 127.0.0.1` to the command at demo/README.md:12 and to the command at apps/live-viewer/README.md:22.
 
-**Verification.** One verifier examined the weakness and confirmed it at severity info. The verifier added the second location in apps/live-viewer/README.md, and the writer of this entry confirmed that line.
+**Verification.** One verifier examined the demo command, confirmed it at severity info, and added the second location in the front end README. A second member with no verdict reports that second command, and the code supports it.
 
 <a id="web-20"></a>
 ### WEB-20 · Info · Unused object-storage code stays in the Data Dashboard function module and puts upstream error text into the response if a later change connects it

@@ -16,9 +16,9 @@ This file has the findings with the prefix `CTL` of the security review of commi
 | [CTL-10](#ctl-10) | Low | Verified | The Live Viewer page stores an unchecked control reply and writes one of its fields into HTML with no escape |
 | [CTL-11](#ctl-11) | Low | Verified | The viewer server does not bind a status or log payload to the subject or the sender of its message |
 | [CTL-12](#ctl-12) | Low | Verified | The viewer server state has no bounds for strategy data from NATS |
-| [CTL-13](#ctl-13) | Low | Verified | The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking) |
-| [CTL-14](#ctl-14) | Low | Verified | The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject |
-| [CTL-15](#ctl-15) | Low | Not verified | A number that is not finite in a status snapshot makes the viewer server drop each status of that Strategy |
+| [CTL-13](#ctl-13) | Low | Verified | A number that is not finite in a status snapshot makes the Live Viewer server drop each status of that Strategy |
+| [CTL-14](#ctl-14) | Low | Verified | The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking) |
+| [CTL-15](#ctl-15) | Low | Verified | The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject |
 | [CTL-16](#ctl-16) | Info | Verified | An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation |
 | [CTL-17](#ctl-17) | Info | Verified | The control listener publishes its response on any reply subject that a request names |
 
@@ -63,6 +63,8 @@ The strategy process accepts a set_drawdown_params command with the value 0 or w
 
 **Verification.** Two verifiers examined the weakness and confirmed it with changes at severity medium. They corrected three points: set_mode Normal alone does not keep a drawdown stop cleared, a mode change does get a log line, and the weakness needs a separate control access. They also classified the empty field in the viewer page as an operator error path, not an attacker path.
 
+**Related entries.** [BUS-02](01-bus.md#bus-02), [CTL-04](#ctl-04), [CTL-16](#ctl-16)
+
 <a id="ctl-02"></a>
 ### CTL-02 · Medium · Strategy control is on by default in the viewer server, and the services config has no key for a read-only viewer or a loopback-only bind address
 
@@ -102,43 +104,47 @@ The viewer server starts with strategy control on. Only the `--read-only` argume
 
 **Verification.** Two verifiers examined the code and confirmed each step at medium. They added that the default NATS config has no authorization, so the unit gives new access only when NATS authorization is on or the bind address is not loopback. They corrected the claim that a generated deployment cannot run a read-only viewer: an operator can use a systemd drop-in or the NATS permissions. One verifier said that the generator gaps alone, without the missing authentication, are a hardening gap (low). A second reviewer reported the same weakness at low with no verdict. This entry keeps medium because the default leaves the control endpoint open on each generated deployment.
 
+**Related entries.** [CTL-03](#ctl-03), [CTL-04](#ctl-04), [CTL-05](#ctl-05), [DEP-12](09-deploy.md#dep-12), [DEP-14](09-deploy.md#dep-14), [DEP-21](09-deploy.md#dep-21)
+
 <a id="ctl-03"></a>
 ### CTL-03 · Medium · The LiveViewer document gives a manual run command that binds the viewer server to all interfaces
 
 - Severity: Medium. Status: Verified. Category: configuration-default.
-- Components: LiveViewer document (docs/core-workflow/live-viewer/README.md); Viewer server bind and HTTP handler (crates/live_viewer/src/http.rs, crates/live_viewer/src/config.rs)
-- Locations: `docs/core-workflow/live-viewer/README.md:82`, `docs/core-workflow/live-viewer/README.md:85`, `crates/live_viewer/src/http.rs:31`, `crates/live_viewer/src/config.rs:87`, `crates/live_viewer/src/http.rs:357`, `crates/live_viewer/src/http.rs:95`, `crates/live_viewer/src/config.rs:78`
+- Components: docs/core-workflow/live-viewer/README.md; crates/live_viewer (viewer server HTTP listener and config)
+- Locations: `docs/core-workflow/live-viewer/README.md:82`, `docs/core-workflow/live-viewer/README.md:85`, `crates/live_viewer/src/http.rs:31`, `crates/live_viewer/src/http.rs:357`, `crates/live_viewer/src/http.rs:95`, `crates/live_viewer/src/config.rs:87`, `crates/live_viewer/src/config.rs:78`
 
-The section Run On A Host of the LiveViewer document gives a manual run command with --bind 0.0.0.0:8787 and without --read-only. The viewer server has no login and accepts a request without an Origin header, thus each party that reaches the port controls each strategy and reads the telemetry. The sentence after the command tells the operator to add a reverse proxy before exposure, but the bind already exposes the port, and a proxy does not close the direct path. External developers copy documented commands after the public release.
+The section Run On A Host of the LiveViewer document gives a manual run command with `--bind 0.0.0.0:8787` and without `--read-only`. The viewer server has no login and accepts a request that has no Origin header, thus each party that reaches the port can send strategy controls and read the strategy telemetry. The sentence after the command tells the operator to add an authenticating reverse proxy before exposure, but the bind address already exposes the port, and a proxy does not close the direct path to it. External developers copy documented commands after the public release.
 
-**Attacker.** A party with network access to port 8787 of the host. On a host with a public address and no firewall rule for the port, this is an anonymous internet caller.
+**Attacker.** A party with network access to port 8787 of the host. This is an anonymous internet caller when the host has a public address and no firewall rule for the port.
 
-**Preconditions.** An operator starts the viewer server with the manual run command from the document. No firewall blocks port 8787. The repository documents and deployment tools set no firewall.
+**Preconditions.** An operator starts the viewer server with the documented manual run command. This is not the default: the binary default and the generated unit bind loopback. No firewall or provider filter blocks port 8787. The command does not set `--read-only`.
 
 **Attack path.**
 
-1. The operator starts live_viewer with --bind 0.0.0.0:8787 as the document shows.
-2. The config stores the --bind value with no check, and serve_http binds the listener to all interfaces with plain HTTP.
-3. The attacker sends POST /strategy-control with a strategy_id and a command. The request has no Origin header, thus cors_headers accepts it.
-4. read_only is false by default, thus send_strategy_control publishes the command to the strategy process.
-5. The attacker reads GET /state.json, /strategy-log, and /strategy-history, which answer with no check.
+1. The operator runs `live_viewer` with `--bind 0.0.0.0:8787`, as the document shows at docs/core-workflow/live-viewer/README.md:79-83.
+2. The config parser stores the `--bind` value with no check, and `serve_http` binds the listener to all interfaces with plain HTTP.
+3. The attacker sends `POST /strategy-control` with a strategy ID and a command. The request has no Origin header, thus `cors_headers` accepts it. The server has no login.
+4. `read_only` is false by default, thus the server calls `send_strategy_control` and sends the command on NATS to the strategy process.
+5. The attacker also reads `GET /state.json`, `GET /strategy-log`, and `GET /strategy-history`, which have no check.
 
-**Impact.** A remote party sets the mode of each strategy on the host, sets the drawdown limits to off, resets the high-water mark, and reads all strategy telemetry. The requests and replies go in clear text. The party cannot sign orders or move funds directly.
+**Impact.** A remote caller changes the mode of each strategy on the host, sets the drawdown limits, and resets the high-water mark. `validate_drawdown_params` accepts 0 and each finite value that is not negative (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:490), thus the caller can remove or widen the drawdown limits. The caller also reads all strategy status and log data in clear text. The caller cannot sign orders or move funds directly.
 
 **Evidence.**
 
-- `docs/core-workflow/live-viewer/README.md:82`: `--bind 0.0.0.0:8787` The documented manual run command binds all interfaces and does not set --read-only.
-- `docs/core-workflow/live-viewer/README.md:85`: `Put an authenticating reverse proxy in front of the HTTP port before` The instruction comes after a command that already exposes the port.
-- `crates/live_viewer/src/http.rs:31`: `let listener = TcpListener::bind(&config.bind_addr)` No code refuses an address that is not loopback.
-- `crates/live_viewer/src/config.rs:87`: `config.bind_addr = next_arg(&mut args, "--bind")?;` The --bind value is stored with no check.
-- `crates/live_viewer/src/http.rs:357`: `let Some(origin) = origin else {` A request without an Origin header passes the origin check. Line 358 returns Ok.
-- `crates/live_viewer/src/config.rs:78`: `read_only: false,` Strategy control is on by default.
+- `docs/core-workflow/live-viewer/README.md:82`: `--bind 0.0.0.0:8787` The documented manual run command binds all interfaces and does not set `--read-only`.
+- `docs/core-workflow/live-viewer/README.md:85`: `Put an authenticating reverse proxy in front of the HTTP port before` The sentence continues on line 86: `exposing it outside the host.` The bind address in the command already exposes the port.
+- `crates/live_viewer/src/config.rs:87`: `config.bind_addr = next_arg(&mut args, "--bind")?;` The parser stores the bind address with no loopback check.
+- `crates/live_viewer/src/http.rs:31`: `let listener = TcpListener::bind(&config.bind_addr)` The listener binds the configured address as given.
+- `crates/live_viewer/src/http.rs:357`: `let Some(origin) = origin else {` A request with no Origin header passes `cors_headers`; line 358 returns `Ok(String::new())`.
+- `crates/live_viewer/src/http.rs:95`: `"/strategy-control" => match send_strategy_control(&config, &shared, &request.body) {` The control request goes to NATS with no authentication when `read_only` is false, which is the default (crates/live_viewer/src/config.rs:78).
 
-**Existing mitigations.** The default bind of the binary is 127.0.0.1:8787, and the default bind of the generated unit is 127.0.0.1:8787. The top of the same document tells the reader not to expose the port, to use an SSH tunnel or an authenticating proxy, and to use --read-only where control is not necessary. The manual run command is not the default path.
+**Existing mitigations.** The binary default bind is `127.0.0.1:8787` (crates/live_viewer/src/config.rs:5). The deployment default is the same (src/algo_trading/deployment/services.py:59), and the example services config uses loopback (control-repo-example/deploy/hosts/fal0/production-services.json:30). The top of the same document tells the reader not to expose the port and to use `--read-only` where control is not necessary (docs/core-workflow/live-viewer/README.md:7-15). The server rejects a cross-origin browser request unless the origin is in the allowed list, but this does not stop a direct caller.
 
-**Recommendation.** Change the example at docs/core-workflow/live-viewer/README.md:82 to --bind 127.0.0.1:8787, and say that the reverse proxy listens on the external address. In the --bind handling of crates/live_viewer/src/config.rs, refuse a bind address that is not loopback unless --read-only is set or the operator gives an explicit override flag.
+**Recommendation.** Change the example at docs/core-workflow/live-viewer/README.md:82 to `--bind 127.0.0.1:8787` and let the reverse proxy listen on the external address. A proxy on the same host needs only loopback, thus no documented case needs `0.0.0.0`. In the `--bind` handling of crates/live_viewer/src/config.rs, refuse a bind address that is not loopback unless `--read-only` is set or an explicit override flag is given.
 
-**Verification.** Two verifiers examined the weakness and confirmed each step at severity medium with no corrections. They added that a reverse proxy in front of a 0.0.0.0 bind does not close the direct path to the port, and that the repository sets no firewall.
+**Verification.** Two verifiers examined the weakness and confirmed each step of the path at severity medium, with no corrections. They added that a reverse proxy in front of a `0.0.0.0` bind does not close the direct path to the port, and that the repository tools set no firewall. A second member with no verdict reports the same weakness, and the code supports it.
+
+**Related entries.** [CTL-02](#ctl-02), [CTL-04](#ctl-04), [CTL-05](#ctl-05), [DEP-12](09-deploy.md#dep-12)
 
 <a id="ctl-04"></a>
 ### CTL-04 · Medium · The viewer server has no authentication: each caller of the HTTP port reads strategy data and sends strategy control requests
@@ -181,6 +187,8 @@ The viewer server does no check of the caller identity. A request with no `Origi
 
 **Verification.** Two verifiers examined the code and confirmed each step at medium. They added that the default NATS config has no authorization, so the HTTP port gives new access only with NATS authorization on, through the forwarded port on the control host, or with a bind address that is not loopback. They corrected the Origin mitigation: an `Origin` equal to the `Host` header passes, so a DNS rebinding page is a possible attacker, but no verifier tested this path in a browser. Two other reviewers reported the same weakness with no verdict.
 
+**Related entries.** [BUS-02](01-bus.md#bus-02), [CTL-01](#ctl-01), [CTL-02](#ctl-02), [CTL-03](#ctl-03), [CTL-05](#ctl-05), [CTL-16](#ctl-16)
+
 <a id="ctl-05"></a>
 ### CTL-05 · Medium · The viewer server accepts each Host value, which permits a DNS rebinding attack on strategy data and strategy control
 
@@ -220,6 +228,8 @@ The same-origin check of the viewer server compares the authority of the Origin 
 **Recommendation.** In handle_http_client (crates/live_viewer/src/http.rs), refuse each request whose Host header is not in a list, before the route selection. Make the list at startup from the bind address, localhost and 127.0.0.1 with the bind port, and the host names of the configured --allowed-origin values, so that a proxy that forwards the original Host continues to operate. Answer 403 for each other Host value, also for a request without an Origin header. In origin_authority, compare the full Origin value with the scheme, because the current code discards the scheme.
 
 **Verification.** Two verifiers examined the weakness and confirmed the code path at severity medium, with medium confidence because the browser controls for loopback requests are not in the repository. They corrected the preconditions: --read-only stops only the control step, the page of the attacker must use the same port, and a viewer server behind an authenticating proxy only is not open to the attack. No verifier examined the variant in which the ignored scheme helps an attacker on the network path.
+
+**Related entries.** [CTL-02](#ctl-02), [CTL-03](#ctl-03), [CTL-04](#ctl-04)
 
 <a id="ctl-06"></a>
 ### CTL-06 · Low · A control reply can say rejected for a command that the strategy process applies
@@ -321,6 +331,8 @@ The viewer server returns the raw bytes of the first NATS reply to a control req
 
 **Verification.** Two verifiers examined one member and confirmed the code path from the NATS reply to `innerHTML`. One verifier kept severity medium. The other decreased it to low, because a local NATS attacker already has strategy control in the generated deployment. This entry uses low and the corrected impact.
 
+**Related entries.** [CTL-14](#ctl-14)
+
 <a id="ctl-11"></a>
 ### CTL-11 · Low · The viewer server does not bind a status or log payload to the subject or the sender of its message
 
@@ -340,6 +352,8 @@ The viewer server returns the raw bytes of the first NATS reply to a control req
 **Recommendation.** In `run_strategy_nats_once` (crates/live_viewer/src/nats.rs), before `apply_strategy` and `apply_strategy_log`, require that `message.subject` is the configured or default subject for the `strategy_id` in the payload, and that the message type agrees with the subject suffix. The check must allow a strategy that operates with a custom status subject. Drop and log a message that fails. In `apply_control_response_status` (crates/live_viewer/src/control.rs), accept a reply status only when its `strategy_id` is equal to the requested strategy ID.
 
 **Verification.** One verifier examined one member and confirmed each code fact at severity low. The verifier corrected one mitigation (a new session line shows for log batches only) and extended the recommendation to custom subjects and to the control reply. The market data ladder path that one member without a verdict reports is not in this entry.
+
+**Related entries.** [CTL-15](#ctl-15)
 
 <a id="ctl-12"></a>
 ### CTL-12 · Low · The viewer server state has no bounds for strategy data from NATS
@@ -362,7 +376,29 @@ The viewer server returns the raw bytes of the first NATS reply to a control req
 **Verification.** One verifier examined one member and confirmed the growth without a limit at severity low. The verifier corrected three points: the snapshot is serialized one time for each change and not for each browser, the live instrument map is bounded by its TTL, and the claim that the kernel stops a strategy process is a guess. The page render failures that one member without a verdict reports are not in this entry.
 
 <a id="ctl-13"></a>
-### CTL-13 · Low · The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking)
+### CTL-13 · Low · A number that is not finite in a status snapshot makes the Live Viewer server drop each status of that Strategy
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: algo_mm_bot strategy status snapshot; crates/strategy state (high-water mark); Live Viewer server (crates/live_viewer)
+- Locations: `crates/strategy/src/state.rs:186`, `crates/live_viewer/src/state.rs:456`, `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:169`, `crates/live_viewer/src/nats.rs:419`, `crates/live_viewer/src/nats.rs:399`, `crates/market_data/src/live_consume.rs:917`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:221`
+
+The Strategy sets its high-water mark from the PnL without a finite check, and the live stream parser accepts the number text "inf". serde_json writes a high-water mark of +infinity as null in the status snapshot, and the Live Viewer server reads that field as an f64 that is not optional, so the parse of the full status fails and the server drops it. The operator console then shows the Strategy as Stale and Offline with old PnL, Position, and order data while the Strategy continues to trade.
+
+**Impact.** The operator loses the live status of one Strategy on the Live Viewer at the time when its risk state is wrong. A viewer server that starts after the event does not show the Strategy. The server writes one error line for each dropped status. The Strategy, its risk logic, and the control path continue to operate.
+
+**Evidence.**
+
+- `crates/strategy/src/state.rs:186`: `if pnl > self.high_water_mark {` The next line sets the high-water mark to the PnL. No finite check exists, so a PnL of +infinity becomes the high-water mark.
+- `crates/live_viewer/src/state.rs:456`: `pub(crate) high_water_mark: f64,` The field has no Option and no serde default. A null value fails the parse of the full status at crates/live_viewer/src/nats.rs:419.
+
+**Recommendation.** In mark_to_position_value_at (crates/strategy/src/state.rs), refuse a PnL that is not finite before the high-water mark comparison. In required_f64 and optional_f64 (crates/market_data/src/live_consume.rs), refuse a parsed value that is not finite. In ViewerStrategy (crates/live_viewer/src/state.rs), read high_water_mark, drawdown_reduce, and drawdown_shutdown as Option&lt;f64>, and show an explicit error state for the row when a status does not parse.
+
+**Verification.** One verifier examined the weakness and confirmed each cited line and the full path from the live stream parse to the dropped status, at severity low. The verifier corrected three points: the high-water mark does not stay infinite when the operator sends reset_high_water_mark, the preconditions are narrower (long Position, not the first mark), and the log volume is not measured. The alternative path through an infinite drawdown threshold in the strategy config is not confirmed.
+
+**Related entries.** [BUS-12](01-bus.md#bus-12), [RSK-23](06-risk.md#rsk-23)
+
+<a id="ctl-14"></a>
+### CTL-14 · Low · The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking)
 
 - Severity: Low. Status: Verified. Category: web-security.
 - Components: Live Viewer viewer server response headers (crates/live_viewer/src/http.rs); Live Viewer page controls (crates/live_viewer/src/ui/viewer.js)
@@ -381,8 +417,10 @@ The viewer server sends only `Content-Type`, `Content-Length`, `Cache-Control`, 
 
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low; a second reviewer reported the same weakness with no verdict. The verifier corrected the attack path: a `set_mode` change through the select element needs two guided interactions, so the realistic sequence is Details and then Reset HWM, and the headers belong in `send_response_with_headers`.
 
-<a id="ctl-14"></a>
-### CTL-14 · Low · The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject
+**Related entries.** [CTL-10](#ctl-10)
+
+<a id="ctl-15"></a>
+### CTL-15 · Low · The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject
 
 - Severity: Low. Status: Verified. Category: injection.
 - Components: viewer server control path (crates/live_viewer/src/control.rs, crates/live_viewer/src/state.rs, crates/live_viewer/src/nats.rs); NatsClient publish path (crates/market_data/src/live_consume.rs)
@@ -401,23 +439,7 @@ The viewer server sends only `Content-Type`, `Content-Length`, `Cache-Control`, 
 
 **Verification.** Two verifiers examined one member and confirmed the redirect and the line injection from the code. They did not run a NATS server. One verifier kept severity medium. The other decreased it to low because the precondition gives the same impact through other paths in the generated deployment. Both added the 250 ms replacement condition and the subject binding fix. This entry uses low.
 
-<a id="ctl-15"></a>
-### CTL-15 · Low · A number that is not finite in a status snapshot makes the viewer server drop each status of that Strategy
-
-- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
-- Components: strategy status snapshot and LiveViewer server (crates/live_viewer)
-- Locations: `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:59`, `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:169`, `crates/strategy/src/state.rs:186`, `crates/live_viewer/src/state.rs:456`, `crates/live_viewer/src/nats.rs:399`, `crates/live_viewer/src/nats.rs:419`, `crates/market_data/src/live_consume.rs:916`
-
-**Impact.** The operator console shows the Strategy as offline with old PnL, Position, and order data while the Strategy continues to trade. This occurs at the time when the risk state is wrong. A viewer server that starts after the event never shows the Strategy. The error line repeats for each status and fills the journal of the viewer.
-
-**Evidence.**
-
-- `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:59`: `` `pub(crate) high_water_mark: f64,` ``
-- `snapshot.rs:169`: `` `high_water_mark: engine.strategy.state.high_water_mark,` ``
-
-**Recommendation.** Refuse a PnL mark that is not finite before it changes the high-water mark. In the viewer server, read these numbers as Option&lt;f64> and show an explicit error state for the row when a number is null. Show a parse failure of a status in the page, not only in the journal.
-
-**Verification.** No verifier examined this report.
+**Related entries.** [CTL-11](#ctl-11)
 
 <a id="ctl-16"></a>
 ### CTL-16 · Info · An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation
@@ -438,6 +460,8 @@ The Live Viewer page converts each drawdown field with `Number()`, so an empty f
 **Recommendation.** In the `set-drawdown` branch of crates/live_viewer/src/ui/viewer.js, refuse an empty field and a value of 0 unless the operator uses an explicit control that disables the limit. Show a confirmation with the old and new values before `sendStrategyControl` sends `set_drawdown_params` or `set_mode`. Optionally, make `validate_drawdown_params` in strategy_control.rs require an explicit disable flag before it accepts 0.
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and line numbers, with severity info and no corrections. The verifier added that a status with no drawdown field also gives an empty draft; the writer of this entry did not check that added path again.
+
+**Related entries.** [BUS-02](01-bus.md#bus-02), [CTL-01](#ctl-01), [CTL-04](#ctl-04)
 
 <a id="ctl-17"></a>
 ### CTL-17 · Info · The control listener publishes its response on any reply subject that a request names

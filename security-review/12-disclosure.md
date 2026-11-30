@@ -6,15 +6,16 @@ This file has the findings with the prefix `DIS` of the security review of commi
 | --- | --- | --- | --- |
 | [DIS-01](#dis-01) | Medium | Verified | The git history of main names production strategies with their parameters and dated incidents |
 | [DIS-02](#dis-02) | Low | Verified | Backfill and fixture tools take the RPC URL as an argument and print it in the plan |
-| [DIS-03](#dis-03) | Low | Verified | The ignore rules do not cover the secret file names that the documents and the deployment tools use |
-| [DIS-04](#dis-04) | Low | Verified | The recorder RPC client writes the full RPC URL, which can contain an API key, to the log on each transport error |
-| [DIS-05](#dis-05) | Low | Verified | A commit message in the history of main contains a global IPv4 address that is probably the address of a prod host |
-| [DIS-06](#dis-06) | Low | Verified | Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator |
-| [DIS-07](#dis-07) | Low | Verified | Test code and one code comment contain mainnet wallet addresses and venue account IDs that are probably real accounts of the developers |
-| [DIS-08](#dis-08) | Low | Verified | The strategy file of a simulation test comes from the config of a production strategy |
-| [DIS-09](#dis-09) | Info | Verified | Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication |
-| [DIS-10](#dis-10) | Info | Verified | Git history of an example notebook holds stored cell outputs, and no control removes notebook outputs |
-| [DIS-11](#dis-11) | Info | Verified | Test data in the venue modules lists the markets that the installation recorded |
+| [DIS-03](#dis-03) | Low | Verified | The Data Dashboard function writes the full DATABASE_URL, with the password, to the function log when the driver cannot parse the URL |
+| [DIS-04](#dis-04) | Low | Verified | The ignore rules do not cover the secret file names that the documents and the deployment tools use |
+| [DIS-05](#dis-05) | Low | Verified | The recorder RPC client writes the full RPC URL, which can contain an API key, to the log on each transport error |
+| [DIS-06](#dis-06) | Low | Verified | A commit message in the history of main contains a global IPv4 address that is probably the address of a prod host |
+| [DIS-07](#dis-07) | Low | Verified | Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator |
+| [DIS-08](#dis-08) | Low | Verified | Test code and one code comment contain mainnet wallet addresses and venue account IDs that are probably real accounts of the developers |
+| [DIS-09](#dis-09) | Low | Verified | The strategy file of a simulation test comes from the config of a production strategy |
+| [DIS-10](#dis-10) | Info | Verified | Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication |
+| [DIS-11](#dis-11) | Info | Verified | Git history of an example notebook holds stored cell outputs, and no control removes notebook outputs |
+| [DIS-12](#dis-12) | Info | Verified | Test data in the venue modules lists the markets that the installation recorded |
 
 <a id="dis-01"></a>
 ### DIS-01 · Medium · The git history of main names production strategies with their parameters and dated incidents
@@ -56,6 +57,8 @@ The history of main (969 commits at 471d225f) holds commit messages and earlier 
 
 **Verification.** Two verifiers read each cited commit and earlier file version, and both confirmed the weakness at medium with changes. They corrected these points: the repository does not prove that the earlier registry example, the earlier runtime config example, and a directory name in the current docs are production data; the wallet identification is an inference that applies only to on-chain venues and no verifier examined chain data; the attacker can estimate quotes but not predict them exactly. They added the account ID value in the current tree and the exposure of pull-request text.
 
+**Related entries.** [DIS-06](#dis-06), [DIS-07](#dis-07), [DIS-08](#dis-08), [DIS-09](#dis-09), [DIS-11](#dis-11)
+
 <a id="dis-02"></a>
 ### DIS-02 · Low · Backfill and fixture tools take the RPC URL as an argument and print it in the plan
 
@@ -77,7 +80,29 @@ The backfill and fixture tools accept `--rpc-url`, so an RPC URL with an API key
 **Verification.** One verifier examined one member and confirmed it at severity low; the second member reports the same weakness without a verdict. The verifier added the path through `BackfillResult.to_dict` (backfill.py:191) and fixtures.py:117 and 205, and limited the process-list exposure to the Python process.
 
 <a id="dis-03"></a>
-### DIS-03 · Low · The ignore rules do not cover the secret file names that the documents and the deployment tools use
+### DIS-03 · Low · The Data Dashboard function writes the full DATABASE_URL, with the password, to the function log when the driver cannot parse the URL
+
+- Severity: Low. Status: Verified. Category: secret-exposure.
+- Components: Data Dashboard API database client (data-dashboard/lib/coverage-core.js, data-dashboard/lib/hourly-stats-core.js); Driver @neondatabase/serverless 1.1.0 (locked in data-dashboard/package-lock.json)
+- Locations: `data-dashboard/lib/coverage-core.js:55`, `data-dashboard/lib/hourly-stats-core.js:22`, `data-dashboard/lib/coverage-core.js:341`, `data-dashboard/lib/hourly-stats-core.js:86`, `data-dashboard/package-lock.json:12`
+
+The two Data Dashboard API handlers pass the full error object to `console.error` for each 5xx error. When the locked database driver cannot parse DATABASE_URL, its error message contains the full connection string, with the user name and the password. Each anonymous request to the public API then writes one more copy of the credential to the function log, but the response to the caller stays generic.
+
+**Impact.** The Postgres user name and password leave the environment variable store and stay in the log store for the log retention time. The value is a database credential, not key material, and the path gives no direct fund loss. An anonymous caller of the API does not get the value.
+
+**Evidence.**
+
+- `data-dashboard/lib/coverage-core.js:55`: `` if (status >= 500) console.error(`${genericMessage}:`, error); `` The handler writes the full error object, with the driver message, to the function log. data-dashboard/lib/hourly-stats-core.js:22 does the same for the hourly stats API.
+- `data-dashboard/lib/coverage-core.js:341`: `const sql = neon(databaseUrl, { fullResults: true });` Each request gives the DATABASE_URL value to the driver with no parse check before the call. The driver source is not in the checkout. A verifier read the 1.1.0 package and found that its parse error message appends the full connection string.
+
+**Recommendation.** Parse DATABASE_URL in `buildSegmentDbConfigFromEnv` (data-dashboard/lib/coverage-core.js:186) and `buildHourlyStatsConfigFromEnv` (data-dashboard/lib/hourly-stats-core.js:69) before the call to `neon()`. On a parse failure, throw an error that does not contain the value. In `sendError` and in the catch handler of `hourlyStatsHandler`, remove the credential part of a URL (`//user:password@`) from the error text before `console.error`, or log only the error name and code. Give the Data Dashboard a read-only database role, so a leak of this URL gives no write access.
+
+**Verification.** One verifier examined the weakness and confirmed it at severity low with no corrections. The verifier confirmed the driver error text from the 1.1.0 package, whose hash agrees with the lock file, and confirmed the URL values that cause the parse failure. The writer of this entry confirmed the cited repository lines but did not read the driver source, because it is not in the checkout.
+
+**Related entries.** [WEB-05](10-web.md#web-05), [WEB-09](10-web.md#web-09), [WEB-10](10-web.md#web-10)
+
+<a id="dis-04"></a>
+### DIS-04 · Low · The ignore rules do not cover the secret file names that the documents and the deployment tools use
 
 - Severity: Low. Status: Verified. Category: secret-exposure.
 - Components: .gitignore; control-repo-example/.gitignore; crates/runtime/src/bin/kuru2_onboard.rs; order entry and operations documents
@@ -96,8 +121,8 @@ The documents tell the operator to put the KURU2 owner key and the strategy priv
 
 **Verification.** One verifier examined one member and confirmed it at severity low, with a `git check-ignore` run. The verifier corrected the recommendation: a `*.env` rule needs no exception for `.env.example`. Three other members report the same weakness without a verdict, and the writer of this entry confirmed their ignore-rule statements against the files.
 
-<a id="dis-04"></a>
-### DIS-04 · Low · The recorder RPC client writes the full RPC URL, which can contain an API key, to the log on each transport error
+<a id="dis-05"></a>
+### DIS-05 · Low · The recorder RPC client writes the full RPC URL, which can contain an API key, to the log on each transport error
 
 - Severity: Low. Status: Verified. Category: secret-exposure.
 - Components: crates/market_data/src/evm_rpc.rs (EvmRpcClient); on-chain recorders and backfills in crates/market_data
@@ -116,8 +141,8 @@ The documents tell the operator to put the KURU2 owner key and the strategy priv
 
 **Verification.** One verifier examined one member and confirmed it with changes at severity low; four other members report the same weakness without a verdict. The verifier narrowed the attacker: an operator in the service group can read the env file directly, so the exposure applies to journal-only accounts, log forwarders, and shared log extracts, and strategy processes are affected only when they use the same key.
 
-<a id="dis-05"></a>
-### DIS-05 · Low · A commit message in the history of main contains a global IPv4 address that is probably the address of a prod host
+<a id="dis-06"></a>
+### DIS-06 · Low · A commit message in the history of main contains a global IPv4 address that is probably the address of a prod host
 
 - Severity: Low. Status: Verified. Category: information-disclosure.
 - Components: Git history of main (message of commit 0825dfee, body line 10); Remote branch keone/host-aliases (message of commit 9630c567)
@@ -136,8 +161,10 @@ Body line 10 of the message of commit 0825dfee on main gives a host alias togeth
 
 **Verification.** One verifier examined the weakness and confirmed that the address is in the commit message, that it is global, and that no other commit message on main and no file at HEAD holds a global address of this type. The verifier corrected the locations (the leak is in the commit message only; the cited files are context), added the second commit on a remote branch, and noted that the provider range of the address and the scan of all history blobs are not checked. The writer of this entry confirmed the message line, the second commit, and the cited file lines.
 
-<a id="dis-06"></a>
-### DIS-06 · Low · Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator
+**Related entries.** [DIS-01](#dis-01), [DIS-07](#dis-07), [DIS-09](#dis-09), [DIS-11](#dis-11)
+
+<a id="dis-07"></a>
+### DIS-07 · Low · Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator
 
 - Severity: Low. Status: Verified. Category: information-disclosure.
 - Components: scripts/research/kuru_xaut0usdc/; git history of main; docs/operations/live-strategies.md
@@ -156,8 +183,10 @@ A research directory holds a fitted Valuation file with its full signal graph an
 
 **Verification.** One verifier examined the finding and confirmed it with changes at severity low. The verifier corrected the title and the impact: the repository shows a generator of production runtime configs for a retired Venue, not proof of a live Strategy, and the reader cannot calculate live quotes from the files. The verifier added the production strategy ID in history and the recommendation about history and the document example.
 
-<a id="dis-07"></a>
-### DIS-07 · Low · Test code and one code comment contain mainnet wallet addresses and venue account IDs that are probably real accounts of the developers
+**Related entries.** [DIS-01](#dis-01), [DIS-06](#dis-06), [DIS-09](#dis-09), [DIS-11](#dis-11)
+
+<a id="dis-08"></a>
+### DIS-08 · Low · Test code and one code comment contain mainnet wallet addresses and venue account IDs that are probably real accounts of the developers
 
 - Severity: Low. Status: Verified. Category: information-disclosure.
 - Components: crates/venues test code (Perpl forwarded order entry, Perpl simulation tests, Kuru2 lost intent, wallet balances); crates/config test code; crates/runtime test code
@@ -176,8 +205,10 @@ A Perpl test holds a wallet snapshot frame that its comment calls a mainnet fram
 
 **Verification.** Two verifiers examined two of the four member reports and confirmed all quotes and line numbers; the two other reports have no verdict and describe the same values. One verifier gave the severity info to the Perpl values only and the other gave low to the full set; this entry keeps low because the code shows that the Perpl frame comes from a session that signed in to the account, and this is a hardening gap for the release. The verifiers removed the claim that the city of a measurement host is confidential (the public docs already name that city as an example colo), corrected that the ownership of the second Perpl address is not shown, and found that no member proves that an account is a production account.
 
-<a id="dis-08"></a>
-### DIS-08 · Low · The strategy file of a simulation test comes from the config of a production strategy
+**Related entries.** [DIS-01](#dis-01)
+
+<a id="dis-09"></a>
+### DIS-09 · Low · The strategy file of a simulation test comes from the config of a production strategy
 
 - Severity: Low. Status: Verified. Category: information-disclosure.
 - Components: tests/fixtures/simulations (strategy file of one simulation test); git history of main
@@ -196,8 +227,10 @@ The strategy file of one simulation test holds a `LinearCombination` valuation w
 
 **Verification.** Two verifiers examined the finding and both confirmed it with changes. Both decreased the severity from medium to low, because the link to production is only in history, the limits are very small, and the repository cannot show that the valuation is still in production. They also corrected the attack claim from knowledge of the quote prices to an estimate of the fair value.
 
-<a id="dis-09"></a>
-### DIS-09 · Info · Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication
+**Related entries.** [DIS-01](#dis-01), [DIS-06](#dis-06), [DIS-07](#dis-07), [DIS-11](#dis-11)
+
+<a id="dis-10"></a>
+### DIS-10 · Info · Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: docs/operations; docs/venues/market-data; Live Viewer documentation; control-repo-example; src/algo_trading/deployment/nats_server.py; src/algo_trading/signal_sampling/historical_research.py
@@ -216,8 +249,10 @@ The documents tell a reader that the production NATS server does not require aut
 
 **Verification.** Two members each had one verifier, and each verifier confirmed the member at severity info. The verifiers corrected the scope and the recommendation: the provider name is in more files and the quickstart recommends it, and the deployment helper writes the unauthenticated NATS config, so a change to the text alone is not sufficient. Four members have no verdict; the writer of this entry confirmed their quotes in the current tree, but did not confirm their statements about git history, and one cited history file path does not exist.
 
-<a id="dis-10"></a>
-### DIS-10 · Info · Git history of an example notebook holds stored cell outputs, and no control removes notebook outputs
+**Related entries.** [BUS-02](01-bus.md#bus-02), [DAT-23](08-data-files.md#dat-23)
+
+<a id="dis-11"></a>
+### DIS-11 · Info · Git history of an example notebook holds stored cell outputs, and no control removes notebook outputs
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: examples/build_strategy.ipynb; examples/run_sims.ipynb; Git history; .github/workflows
@@ -236,8 +271,10 @@ Five commits of examples/build_strategy.ipynb in the history of main contain sto
 
 **Verification.** One verifier parsed each historical version of the notebooks and confirmed the five commits, the absence of an output control, and the severity info. The verifier corrected the detail: line 228 prints a local path and line 229 prints the SSH target, only two of the five commits contain the SSH login and host alias, and the alias is already public in tracked files. The writer of this entry confirmed the current-tree lines but did not examine the history again.
 
-<a id="dis-11"></a>
-### DIS-11 · Info · Test data in the venue modules lists the markets that the installation recorded
+**Related entries.** [DIS-01](#dis-01), [DIS-06](#dis-06), [DIS-07](#dis-07), [DIS-09](#dis-09)
+
+<a id="dis-12"></a>
+### DIS-12 · Info · Test data in the venue modules lists the markets that the installation recorded
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: crates/venues test modules; control-repo-example services config

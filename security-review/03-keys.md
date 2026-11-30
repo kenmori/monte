@@ -13,10 +13,9 @@ This file has the findings with the prefix `KEY` of the security review of commi
 | [KEY-07](#key-07) | Low | Verified | The Lighter signing path sends the API private key and each signature nonce through an unaudited crate with variable-time arithmetic |
 | [KEY-08](#key-08) | Low | Verified | The key sharing rule lets the KURU2 Relay trading key also be the funded key of a second venue |
 | [KEY-09](#key-09) | Low | Verified | kuru2_onboard does not show the delegate contract, the AccountCore address, or the Kuru Relay URL before it signs, and environment variables change them |
-| [KEY-10](#key-10) | Low | Verified | The kuru2_onboard plan does not show the delegate address, the AccountCore address, or the Relay URL that environment variables can replace |
-| [KEY-11](#key-11) | Info | Verified | Private key text stays in the process environment and in config structures for the full run, and one error path can print RPC_URL |
-| [KEY-12](#key-12) | Info | Verified | The Hyperliquid adapter accepts the own key of the account without a warning |
-| [KEY-13](#key-13) | Info | Verified | The documentation for `direct` order entry on KURU2 leads to an owner key on the prod host |
+| [KEY-10](#key-10) | Info | Verified | Private key text stays in the process environment and in config structures for the full run, and one error path can print RPC_URL |
+| [KEY-11](#key-11) | Info | Verified | The Hyperliquid adapter accepts the own key of the account without a warning |
+| [KEY-12](#key-12) | Info | Verified | The documentation for `direct` order entry on KURU2 leads to an owner key on the prod host |
 
 <a id="key-01"></a>
 ### KEY-01 · Medium · The wallet lock directory is below world-writable /run/lock, and the lock code follows symbolic links, truncates the opened file, and trusts lock files of other users
@@ -58,6 +57,8 @@ The default wallet lock directory is /run/lock/algo-mm-wallets. No deployment to
 **Recommendation.** Let root create the lock directory: add RuntimeDirectory= to the strategy unit template in docs/operations/users-and-permissions.md, or a tmpfiles.d entry in the deployment helper, for example /run/algo-mm/wallets with the service user as owner and mode 0700 or 0750. Change DEFAULT_WALLET_LOCK_DIR in crates/runtime/src/wallet_lock.rs to that path and remove the set_permissions call with mode 0o1777. In acquire, do an lstat of the directory and refuse it if it is a link, if its owner is not root or the current user, or if other users can write to it. In process_lock::try_lock, open with O_NOFOLLOW, call fstat, and accept only a regular file that the current user owns with one link, before record_holder truncates it. For the wallet lock, remove the read-only fallback on PermissionDenied or accept it only for a file of root or the current user. Read a small fixed number of bytes of the holder record and remove control characters before the text goes into the error message.
 
 **Verification.** Four verifiers examined two of the member findings, and all four confirmed the weakness at medium with changes; the other members report the same root cause and have no verdict. The verifiers corrected these points: the startup block is not always possible and needs a lock name with no file since the last boot, the documentation path is at line 190, the written text is fixed, permanent key loss is not shown, the service user is not a useful attacker, and the lock bypass is a low variant. No verifier did a test with two different users.
+
+**Related entries.** [DEP-06](09-deploy.md#dep-06)
 
 <a id="key-02"></a>
 ### KEY-02 · Low · The Kuru Relay login signs a message that the server supplies, with no check of its content
@@ -103,21 +104,21 @@ kuru2_onboard signs the owner's `TRADE` grant with `expiry` 0 and has no option 
 ### KEY-04 · Low · The secrets file loader does not check the owner or the mode of the file
 
 - Severity: Low. Status: Verified. Category: file-permissions.
-- Components: Secrets file loader (crates/runtime/src/secrets_env.rs); algo_mm_bot; kuru2_onboard
+- Components: Secrets file loader (crates/runtime/src/secrets_env.rs); algo_mm_bot (crates/runtime/src/bin/algo_mm_bot.rs); kuru2_onboard (crates/runtime/src/bin/kuru2_onboard.rs)
 - Locations: `crates/runtime/src/secrets_env.rs:13`, `crates/runtime/src/bin/algo_mm_bot.rs:180`, `crates/runtime/src/bin/kuru2_onboard.rs:50`, `docs/operations/users-and-permissions.md:54`, `docs/operations/live-strategies.md:152`, `docs/venues/order-entry/kuru2.md:278`
 
-`secrets_env::load` reads the file that `--secrets-env` names and does no metadata check, so algo_mm_bot and kuru2_onboard accept a secrets file that the group or all users can read. The documents require mode `0600` for `secrets.env`, but only a manual `stat` command checks this, and the onboarding page gives no mode for the env file that holds the owner key. A mode error thus shows a private key to other local accounts with no warning.
+`secrets_env::load` gives the path to `dotenvy::from_path_override` and reads no file metadata. Thus `algo_mm_bot` and `kuru2_onboard` accept a secrets file that group or other users can read, or that a different user owns, and they give no warning. The documents specify owner and mode `0600` for `secrets.env`, but no code enforces the rule, and the onboarding instructions give no mode for the env file that holds the owner key.
 
-**Impact.** A local user reads the strategy private key and the RPC URL. For the onboarding env file, the user also reads the owner key, which controls the funds of the account.
+**Impact.** A file mode error stays silent. A local reader gets the strategy private key and the RPC URL with its provider key. For the onboarding env file, the reader also gets the owner key, which controls the funds of the account.
 
 **Evidence.**
 
-- `crates/runtime/src/secrets_env.rs:13`: `dotenvy::from_path_override(path).map_err(|error| describe(path, error))` This is the full body of `load`. It does not read the owner or the mode of the file.
-- `docs/operations/users-and-permissions.md:54`: `` | `secrets.env` | `algo:algo` | `0600` | Private key and RPC URL. Never group-readable. | `` The rule is in the documents only. No code enforces it.
+- `crates/runtime/src/secrets_env.rs:13`: `dotenvy::from_path_override(path).map_err(|error| describe(path, error))` The loader function body is this one call. It does no check of the file type, the owner, or the mode.
+- `docs/operations/users-and-permissions.md:54`: `` | `secrets.env` | `algo:algo` | `0600` | Private key and RPC URL. Never group-readable. | `` The rule is in the documents only. The check is a manual `stat` command (docs/operations/users-and-permissions.md:139).
 
-**Recommendation.** In `secrets_env::load`, open the file, read its metadata from the open handle, and return an error when the file is not a regular file, when the mode has group or other bits, or when the owner is not the effective user or root. In docs/venues/order-entry/kuru2.md, give mode `0600` for the onboarding env file and tell the operator to remove the file after use.
+**Recommendation.** In `secrets_env::load` (crates/runtime/src/secrets_env.rs:12), open the file and read the metadata of the open file before the parse. Return an error if the file is not a regular file, if the mode has a group or other permission bit (`mode & 0o077 != 0`), or if the owner is not the effective user or root. OpenSSH does the same for private key files. This one change protects `algo_mm_bot` and `kuru2_onboard`. In docs/venues/order-entry/kuru2.md (Onboarding, step 2), give mode 0600 for the env file and tell the operator to remove the file after use.
 
-**Verification.** One verifier confirmed the weakness and the low severity, and found no mode check for a secrets file in the Rust crates or the Python tools. The verifier added the `0750` strategy directory as a mitigation that limits the exposure on a prod host to the service group.
+**Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier added one mitigation: the 0750 mode of the strategy directory limits the readers of a loose `secrets.env` to the service group. Three other reports describe the same weakness and have no verdict; the writer of this entry checked their statements about the loader and the documents in the code.
 
 <a id="key-05"></a>
 ### KEY-05 · Low · Validation accepts a secret value in private_key_env, api_key_env, or api_secret_env, and the strategy process then prints it
@@ -203,44 +204,26 @@ The Lighter signer multiplies the secret nonce by the generator with a crate who
 ### KEY-09 · Low · kuru2_onboard does not show the delegate contract, the AccountCore address, or the Kuru Relay URL before it signs, and environment variables change them
 
 - Severity: Low. Status: Verified. Category: configuration-default.
-- Components: kuru2_onboard (crates/runtime/src/bin/kuru2_onboard.rs); crates/venues/src/kuru/v2/onboard.rs; crates/venues/src/kuru/v2/wallet.rs
-- Locations: `crates/runtime/src/bin/kuru2_onboard.rs:88`, `crates/venues/src/kuru/v2/wallet.rs:40`, `crates/venues/src/kuru/v2/wallet.rs:50`, `crates/venues/src/kuru/v2/onboard.rs:87`, `crates/venues/src/kuru/v2/onboard.rs:172`, `crates/venues/src/kuru/v2/onboard.rs:193`, `crates/venues/src/kuru/v2/relay_send.rs:77`, `docs/venues/order-entry/kuru2.md:288`
+- Components: kuru2_onboard (crates/runtime/src/bin/kuru2_onboard.rs); Kuru onboarding (crates/venues/src/kuru/v2/onboard.rs); Kuru deployment addresses (crates/venues/src/kuru/v2/wallet.rs); Kuru Relay client (crates/venues/src/kuru/v2/relay.rs)
+- Locations: `crates/runtime/src/bin/kuru2_onboard.rs:88`, `crates/venues/src/kuru/v2/wallet.rs:39`, `crates/venues/src/kuru/v2/wallet.rs:50`, `crates/venues/src/kuru/v2/onboard.rs:87`, `crates/venues/src/kuru/v2/onboard.rs:36`, `crates/venues/src/kuru/v2/onboard.rs:172`, `crates/venues/src/kuru/v2/onboard.rs:193`, `docs/venues/order-entry/kuru2.md:288`
 
-`KURU_TRADING_WALLET_DELEGATE`, `KURU_ACCOUNT_CORE`, and `KURU_RELAY_URL` replace the built-in targets of kuru2_onboard, also on Monad mainnet and testnet, and the plan that the operator checks does not show the three values. With `--submit`, the trading key signs an EIP-7702 authorization for the delegate address from the variable, and the tool sends the authorization and the owner's `TRADE` grant to the URL from the variable. The read-back after the submit compares the delegation with the same overridden address, so the tool reports success for a wrong delegate.
+`KURU_TRADING_WALLET_DELEGATE`, `KURU_ACCOUNT_CORE`, and `KURU_RELAY_URL` replace the built-in delegate address, AccountCore address, and Kuru Relay URL, also on the two known chains. The plan that `kuru2_onboard` prints before `--submit` shows only the chain, the owner, the account, and the trading wallet, so the operator cannot see a replaced value before the owner key and the trading key sign. The check after the receipt compares the delegation with the same replaced address, so it accepts a hostile delegate.
 
-**Impact.** The trading EOA delegates to code that the attacker selects, and that EOA has `TRADE` on the owner's root account. The on-chain effect depends on the venue contracts, which the repository does not hold. A Relay URL from the variable also receives a signature of the trading key on a login message that the endpoint selects.
+**Impact.** With `--submit`, the trading key signs an EIP-7702 authorization for the delegate address from the variable, and the owner key signs the `TRADE` grant for that trading key. The tool sends them to the URL from the variable. A URL from the variable also receives a `personal_sign` signature of a message that the endpoint selects, made with the trading key (crates/venues/src/kuru/v2/relay.rs:217). The effect of a hostile delegate on the account funds depends on the venue contracts, which are not in the repository.
 
 **Evidence.**
 
-- `crates/runtime/src/bin/kuru2_onboard.rs:88`: `"chain {}\nowner {} (account {})\ntrading wallet {}\nto do: {todo}",` The plan shows the chain, the owner, the account, and the trading wallet only. `OnboardPlan` (crates/venues/src/kuru/v2/onboard.rs:36) has no field for the delegate, the AccountCore address, or the Relay URL.
-- `crates/venues/src/kuru/v2/wallet.rs:40`: `match configured.as_deref().or(default) {` A set variable has priority over the built-in address for `KURU_ACCOUNT_CORE` and `KURU_TRADING_WALLET_DELEGATE`. crates/venues/src/kuru/v2/onboard.rs:87 does the same for `KURU_RELAY_URL`.
+- `crates/runtime/src/bin/kuru2_onboard.rs:88`: `"chain {}\nowner {} (account {})\ntrading wallet {}\nto do: {todo}",` The plan text has no delegate address, no AccountCore address, and no Relay URL. `OnboardPlan` has no field for them (crates/venues/src/kuru/v2/onboard.rs:36).
+- `crates/venues/src/kuru/v2/wallet.rs:39`: `let configured = env::var(name).ok().filter(|value| !value.trim().is_empty());` The environment value has priority over the built-in address for each chain (crates/venues/src/kuru/v2/wallet.rs:40). The Relay URL comes from `KURU_RELAY_URL` in the same manner (crates/venues/src/kuru/v2/onboard.rs:87).
 
-**Recommendation.** Add the Relay URL, the AccountCore address, and the delegate address to `OnboardPlan`, and print them in `describe` (crates/runtime/src/bin/kuru2_onboard.rs:81). Mark each value that is not the built-in default. In `Deployment::for_chain`, or in kuru2_onboard, require an explicit command-line flag to accept an override on chains 143 and 10143.
+**Recommendation.** Add the Relay URL, the AccountCore address, and the delegate address to `OnboardPlan` (crates/venues/src/kuru/v2/onboard.rs:36) and print them in `describe` (crates/runtime/src/bin/kuru2_onboard.rs:81). Mark each value that is not the built-in default. In `Deployment::for_chain` and in `Onboarding::new`, refuse an override on chains 143 and 10143 unless the operator gives an explicit command-line flag to `kuru2_onboard`. As a further step, support an owner signature from a hardware wallet or an offline step, so that the owner key and the trading key are not in one env file.
 
-**Verification.** One verifier examined the weakness and confirmed it at low severity. The verifier corrected the mitigations (the read-back accepts the overridden delegate), limited the important path to `KURU_TRADING_WALLET_DELEGATE` with `KURU_RELAY_URL`, and added the login signature to the impact. The effect of a hostile delegate on the venue contracts is not confirmed from the repository.
+**Verification.** One verifier examined the weakness and confirmed it with changes at severity low. The verifier removed the claim that the check after the receipt reports a wrong delegate, limited the path that matters to the delegate variable (with the Relay URL variable where necessary), added the `personal_sign` exposure, and stated that the on-chain effect of a hostile delegate is not confirmed from the repository.
+
+**Related entries.** [CHN-17](04-chain.md#chn-17)
 
 <a id="key-10"></a>
-### KEY-10 · Low · The kuru2_onboard plan does not show the delegate address, the AccountCore address, or the Relay URL that environment variables can replace
-
-- Severity: Low. Status: Verified. Category: configuration-default.
-- Components: kuru2_onboard (crates/runtime/src/bin/kuru2_onboard.rs); Kuru deployment addresses (crates/venues/src/kuru/v2/wallet.rs)
-- Locations: `crates/venues/src/kuru/v2/wallet.rs:39`, `crates/runtime/src/bin/kuru2_onboard.rs:88`, `crates/venues/src/kuru/v2/onboard.rs:193`, `docs/venues/order-entry/kuru2.md:288`
-
-`Deployment::for_chain` lets `KURU_ACCOUNT_CORE` and `KURU_TRADING_WALLET_DELEGATE` replace the built-in addresses, also on the known chains, and the secrets loader keeps variables that are already in the shell. The onboarding plan prints the chain, the owner, the account, and the trading wallet only, so the operator cannot see a replaced address before `--submit`. With a replaced delegate, the trading key signs an EIP-7702 authorization for other code, and the check after the receipt compares with the same replaced address.
-
-**Impact.** The trading wallet delegates to a contract that the attacker selects, and the owner grants TRADE on the account to that wallet in the same request.
-
-**Evidence.**
-
-- `crates/venues/src/kuru/v2/wallet.rs:39`: `let configured = env::var(name).ok().filter(|value| !value.trim().is_empty());` The environment value has priority over the built-in address on each chain.
-- `crates/runtime/src/bin/kuru2_onboard.rs:88`: `"chain {}\nowner {} (account {})\ntrading wallet {}\nto do: {todo}",` The plan text has no delegate address, no AccountCore address, and no Relay URL.
-
-**Recommendation.** In `describe` in crates/runtime/src/bin/kuru2_onboard.rs, print the delegate address, the AccountCore address, and the Relay host, and mark each value that comes from an override. In `Deployment::for_chain`, refuse an override on chains 143 and 10143 unless the operator gives an explicit flag.
-
-**Verification.** No verifier examined this part; the member that reports it has no verdict. The writer of this entry read the cited lines and confirms the code facts. The exploit conditions are not confirmed.
-
-<a id="key-11"></a>
-### KEY-11 · Info · Private key text stays in the process environment and in config structures for the full run, and one error path can print RPC_URL
+### KEY-10 · Info · Private key text stays in the process environment and in config structures for the full run, and one error path can print RPC_URL
 
 - Severity: Info. Status: Verified. Category: key-management.
 - Components: crates/runtime (secrets_env, OnchainSecrets); crates/venues (RpcTransportConfig, EvmLocalSigner, PerplApiConfig, LighterSigner, evm/fees.rs)
@@ -259,8 +242,8 @@ The strategy process loads the secrets file into its environment and keeps the p
 
 **Verification.** One verifier examined one member and confirmed each quote and the severity info; the second member reports the same weakness and has no verdict. The verifier corrected the mitigation statement about Debug output, added a precondition for the log path, and put the fix of the error text before the removal of environment variables. The verifier did not confirm from source that dotenvy and systemd refuse values that are not UTF-8.
 
-<a id="key-12"></a>
-### KEY-12 · Info · The Hyperliquid adapter accepts the own key of the account without a warning
+<a id="key-11"></a>
+### KEY-11 · Info · The Hyperliquid adapter accepts the own key of the account without a warning
 
 - Severity: Info. Status: Verified. Category: key-management.
 - Components: crates/runtime/src/hyperliquid.rs; crates/venues/src/hyperliquid/live.rs; docs/venues/order-entry/hyperliquid.md
@@ -279,8 +262,8 @@ When the config has no `account_address`, `hyperliquid_account` uses the address
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info with no corrections. The verifier noted that the missing warning is the real point and that the erase step gives small value, because the signing key must stay in memory and the service account can read the secrets file.
 
-<a id="key-13"></a>
-### KEY-13 · Info · The documentation for `direct` order entry on KURU2 leads to an owner key on the prod host
+<a id="key-12"></a>
+### KEY-12 · Info · The documentation for `direct` order entry on KURU2 leads to an owner key on the prod host
 
 - Severity: Info. Status: Verified. Category: key-management.
 - Components: docs/venues/order-entry/kuru2.md; crates/venues/src/kuru/v2/startup.rs (fetch_kuru2_params)

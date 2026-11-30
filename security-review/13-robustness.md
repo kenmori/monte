@@ -9,14 +9,15 @@ This file has the findings with the prefix `ROB` of the security review of commi
 | [ROB-03](#rob-03) | Low | Verified | The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt |
 | [ROB-04](#rob-04) | Low | Verified | The venue keeps every order of the session and copies the full state for each receipt |
 | [ROB-05](#rob-05) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
-| [ROB-06](#rob-06) | Low | Verified | NatsClient allocates a payload buffer of the size in the MSG line without a limit |
+| [ROB-06](#rob-06) | Low | Verified | A Perpl change that lands on a later order with a reused order number stops the venue |
 | [ROB-07](#rob-07) | Info | Verified | PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative |
 | [ROB-08](#rob-08) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
 | [ROB-09](#rob-09) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
-| [ROB-10](#rob-10) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
-| [ROB-11](#rob-11) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
-| [ROB-12](#rob-12) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
-| [ROB-13](#rob-13) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
+| [ROB-10](#rob-10) | Info | Verified | The Python signals package uses exponential time for a shared signal graph in `id` and `closure` |
+| [ROB-11](#rob-11) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
+| [ROB-12](#rob-12) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
+| [ROB-13](#rob-13) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
+| [ROB-14](#rob-14) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
 
 <a id="rob-01"></a>
 ### ROB-01 · Medium · A wake that writes its eventfd after a take clears the flag makes the default live loop spin and read no market data
@@ -58,6 +59,8 @@ LiveWake::wake sets the pending flag and then writes the eventfd as a second ste
 **Recommendation.** In LiveWake::take_with (crates/execution/src/live_wake.rs:143), read the eventfd on each call, also when the flag is clear. Alternatively, use the eventfd counter as the only state. As a second protection, in next_live_message (crates/runtime/src/bin/algo_mm_bot.rs:771-774), read the connection when wait_readable_or returns Readiness::Other and no wake is pending. As a third protection, run hold_silent_feeds from the wall clock on each pass of the loop, independently of has_pending_data. Add a test in crates/execution/src/live_wake.rs in which the write of a wake occurs after the take clears the flag.
 
 **Verification.** Two verifiers examined the weakness by reading the code and both confirmed the race and its result at medium severity. Neither ran the Strategy or measured the probability. They corrected the attacker (a defect in normal operation, not an attack by a market participant), the timed-event step (timed events stop only when unread bytes wait), and the impact (a fill ends the state only on a venue that reports fills from its own thread; status goes stale; a NATS disconnect does not stop the Strategy). The behavior of the NATS server toward a client that reads nothing is not confirmed.
+
+**Related entries.** [BUS-09](01-bus.md#bus-09)
 
 <a id="rob-02"></a>
 ### ROB-02 · Low · A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns
@@ -140,23 +143,24 @@ A Feed for an order-by-order venue has no depth cap, so it keeps each level and 
 **Verification.** One verifier examined the weakness and confirmed it at low severity. The verifier corrected three points: the level lookup in set_order_quantity is a binary search and only the scans of the orders are linear, the linear level scan applies only to Perpl and grows with the distance from the best price, and the one-thread live loop and a practical lag are not traced or measured.
 
 <a id="rob-06"></a>
-### ROB-06 · Low · NatsClient allocates a payload buffer of the size in the MSG line without a limit
+### ROB-06 · Low · A Perpl change that lands on a later order with a reused order number stops the venue
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
-- Components: NatsClient::read_message (crates/market_data/src/live_consume.rs)
-- Locations: `crates/market_data/src/live_consume.rs:371`, `crates/market_data/src/live_consume.rs:368`, `crates/market_data/src/nats_auth.rs:293`
+- Components: Perpl order entry: receipt reconcile for a change request (crates/venues/src/perpl/venue/reconcile.rs); Perpl venue health and on-chain worker stop (crates/venues/src/perpl/venue.rs, crates/venues/src/evm/live.rs)
+- Locations: `crates/venues/src/perpl/venue/reconcile.rs:308`, `crates/venues/src/perpl/venue.rs:252`, `crates/venues/src/evm/live.rs:277`, `docs/venues/order-entry/perpl.md:174`
 
-The NATS client parses the size in a MSG line and allocates a buffer of that size with no limit, and it does not read max_payload from the INFO line. A party in the position of the NATS server can send a MSG line with a very large size. A size that the allocator refuses aborts the full process, so a strategy process stops without a graceful shutdown and its orders stay on the book.
+The Perpl exchange reuses an order number after its order leaves the book. When a change request names a number that the exchange gave to a later order of the same account, the reconcile returns an error, the venue becomes unhealthy, and the strategy stops until an operator starts it again. A market participant who fills the resting orders of a Quoter in `modify` mode again and again can cause this race; the stop is a documented, fail-safe design decision, and the probability of the race is not known from the repository.
 
-**Impact.** A strategy process aborts and leaves its open orders on the venue. A size above isize::MAX causes a panic that stops only the thread that reads, for example the control listener thread.
+**Impact.** The strategy stops and stays down until an operator starts it again, and the Position stays open with no quotes. The stop sweeps the resting orders. The attacker pays for the taker fills at the prices of the strategy.
 
 **Evidence.**
 
-- `crates/market_data/src/live_consume.rs:371`: `let mut payload = vec![0_u8; size];` The size comes from the MSG line at lines 368-370 with no upper limit.
+- `crates/venues/src/perpl/venue/reconcile.rs:308`: `if owner(state, order_id)? != Some(replacement.parent.clone()) {` The reconcile returns the error `Perpl change landed on an order other than the one replaced`. The venue stores it in `health` (crates/venues/src/perpl/venue.rs:252) and the worker stops (crates/venues/src/evm/live.rs:277).
+- `docs/venues/order-entry/perpl.md:174`: `- A change that lands that way would move the later order, which the venue` The documentation records the stop as the designed behavior.
 
-**Recommendation.** In read_server_info (crates/market_data/src/nats_auth.rs:293), read max_payload from the INFO line. In the MSG parser (crates/market_data/src/live_consume.rs:368-371), refuse a size above that value, or above a fixed limit such as 8 MB plus a margin, before the allocation.
+**Recommendation.** In the change branch of `apply` in crates/venues/src/perpl/venue/reconcile.rs, do not return an error for this case: report the later order as ended and the replacement as accepted under the order number, with the price and the lot from `OrderChanged`. As an alternative, hold a change request until each placement in flight lands.
 
-**Verification.** One verifier confirmed the allocation without a limit and that no code reads max_payload. The verifier corrected the effect: a size above isize::MAX panics and stops only the thread, and only a smaller size that the allocator refuses aborts the full process.
+**Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier added that the behavior is a documented design decision, that the attacker can only repeat fills until the race occurs, and that same-account reuse of a number is shown only by a test with synthetic receipts.
 
 <a id="rob-07"></a>
 ### ROB-07 · Info · PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative
@@ -219,7 +223,29 @@ Cargo.toml has profile settings for dev only, thus release builds use the Cargo 
 **Verification.** One verifier examined the weakness and confirmed that no release profile, RUSTFLAGS setting, or .cargo config enables overflow checks, and that build-release.sh builds with --release. The verifier made no correction to the code facts and added one concrete example of unchecked addition on external data.
 
 <a id="rob-10"></a>
-### ROB-10 · Info · The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process
+### ROB-10 · Info · The Python signals package uses exponential time for a shared signal graph in `id` and `closure`
+
+- Severity: Info. Status: Verified. Category: denial-of-service.
+- Components: Python signals package (src/algo_trading/signals/signal.py, src/algo_trading/signals/serde.py); Signal Viewer builder (src/algo_trading/signal_sampling/signal_viewer)
+- Locations: `src/algo_trading/signals/signal.py:119`, `src/algo_trading/signals/signal.py:295`, `src/algo_trading/signals/signal.py:282`, `src/algo_trading/signals/serde.py:48`, `src/algo_trading/signals/component.py:694`, `src/algo_trading/signal_sampling/signal_viewer/_builder.py:218`
+
+The `id` property of a Signal has no cache, and `_collect_signal_closure` has no check for a signal that it visited before. A crafted strategy file with layers of signal specs that share dependencies makes `load_signal` and `closure()` use time that doubles for each layer. The result is a local Python tool, for example the Signal Viewer, that does not complete until the operator stops it. No fund, key, or data impact exists.
+
+**Impact.** The Python tool uses one CPU core and gives no output. The operator can stop the process. The realistic effect is a CPU hang, not memory exhaustion, because `closure()` keeps only one entry for each unique signal. The label of `readable_str()` grows only when a parameter that `_readable_value` formats holds signal references, for example the `weights` of a `LinearCombination` spec.
+
+**Evidence.**
+
+- `src/algo_trading/signals/signal.py:119`: `digest = canonical_json_digest(_json_value(self.params, signal_refs=True), 16)` The `id` property has no cache. It calculates the ID of each dependency again for each reference.
+- `src/algo_trading/signals/signal.py:295`: `_collect_signal_closure(dep, signals)` The recursion has no visited check. It walks a shared dependency one time for each path to it.
+
+**Recommendation.** Keep the result of `Signal.id` after the first calculation in src/algo_trading/signals/signal.py. Give `_collect_signal_closure` a visited set, and examine it before the recursion. In `_readable_value`, show a Signal by its name or ID. In `load_signal` in src/algo_trading/signals/serde.py, refuse a strategy file with more signals or more depth than a fixed limit.
+
+**Verification.** One verifier examined the weakness and confirmed the missing cache, the missing visited check, and the Signal Viewer path. A standalone model of the recursion reproduced the growth. The verifier corrected two claims: the label growth occurs only for signal references in a parameter that `_readable_value` formats, and the effect is a CPU hang, not memory exhaustion.
+
+**Related entries.** [WEB-15](10-web.md#web-15)
+
+<a id="rob-11"></a>
+### ROB-11 · Info · The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/post_trade PostTradeCsvContext; crates/runtime post-trade sink of the strategy process
@@ -238,8 +264,8 @@ PostTradeCsvContext::record_submit inserts the internal order ID of each Submit,
 
 **Verification.** One verifier examined the weakness and confirmed it with changes: the map has no removal and the path is in the live strategy process. The verifier removed the incorrect statement that the order manager keeps each order, classified the submit_actions and cancel_actions growth as a rare path, and added the growth rate. The verifier did not confirm that a cancel_actions entry stays when an order fills before its cancel response.
 
-<a id="rob-11"></a>
-### ROB-11 · Info · The order manager keeps each Filled order for the life of the strategy process
+<a id="rob-12"></a>
+### ROB-12 · Info · The order manager keeps each Filled order for the life of the strategy process
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/execution OrderManager; crates/strategy StrategyEngine::cancel_all_intents; crates/runtime KURU2 fill match
@@ -258,8 +284,8 @@ The order manager prunes only orders with the status Canceled, Rejected, or Expi
 
 **Verification.** One verifier examined the weakness and confirmed that is_pruned_status excludes Filled and that prune_ended_unfilled is the only removal from the order map. The verifier kept the severity at info. One member has no verdict, and the code supports its statements that this entry uses.
 
-<a id="rob-12"></a>
-### ROB-12 · Info · merge_duplicate_prices adds two order counts without an overflow check
+<a id="rob-13"></a>
+### ROB-13 · Info · merge_duplicate_prices adds two order counts without an overflow check
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: crates/feed merge_duplicate_prices
@@ -278,8 +304,8 @@ The function merge_duplicate_prices adds the u32 order counts of two book levels
 
 **Verification.** One verifier examined the weakness and confirmed the unchecked addition, the path from the live consumer to it, and that nothing uses the count for trading. The verifier made no correction. The writer of this entry corrected the line of the addition to 1521.
 
-<a id="rob-13"></a>
-### ROB-13 · Info · A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope
+<a id="rob-14"></a>
+### ROB-14 · Info · A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: crates/market_data/src/binance/mod.rs (refresh_config, subscribe_market, handle_text); docs/operations/recorder-setup/README.md

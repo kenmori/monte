@@ -9,14 +9,15 @@ This file has the findings with the prefix `BUS` of the security review of commi
 | [BUS-03](#bus-03) | Medium | Verified | The strategy process applies live stream envelopes without an origin check, so a forged envelope sets books, KURU2 fills, and KURU2 order state |
 | [BUS-04](#bus-04) | Medium | Verified | The strategy process does not bind an envelope to its NATS subject, and the Engine does not bind an update to the instrument of its envelope |
 | [BUS-05](#bus-05) | Medium | Verified | The strategy process keeps each instrument name from an envelope for the life of the process, with no length limit and no count limit |
-| [BUS-06](#bus-06) | Medium | Not verified | One NATS message with a crafted reply subject makes the NatsClient read fail, and each strategy process that subscribes to the subject stops |
-| [BUS-07](#bus-07) | Low | Verified | One envelope with a very large publisher_sequence stops gap detection for a Feed |
-| [BUS-08](#bus-08) | Low | Verified | The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit |
-| [BUS-09](#bus-09) | Low | Verified | The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials |
-| [BUS-10](#bus-10) | Low | Verified | Timed safety events run only when no bytes wait on the NATS socket |
-| [BUS-11](#bus-11) | Low | Verified | NATS clients do not authenticate the server and send their credentials in cleartext to each listener on the port |
-| [BUS-12](#bus-12) | Low | Verified | The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute |
-| [BUS-13](#bus-13) | Info | Verified | The NATS monitoring endpoint gives connection names, user names, and subjects to each local user |
+| [BUS-06](#bus-06) | Low | Verified | One envelope with a very large publisher_sequence stops gap detection for a Feed |
+| [BUS-07](#bus-07) | Low | Verified | The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit |
+| [BUS-08](#bus-08) | Low | Verified | The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials |
+| [BUS-09](#bus-09) | Low | Verified | Timed safety events run only when no bytes wait on the NATS socket |
+| [BUS-10](#bus-10) | Low | Verified | NATS clients do not authenticate the server and send their credentials in clear text |
+| [BUS-11](#bus-11) | Low | Verified | The NatsClient protocol line parser treats a MSG line with a crafted reply subject as a connection failure, and the strategy process stops |
+| [BUS-12](#bus-12) | Low | Verified | The legacy MarketDataUpdate path of the live envelope parser reads an out-of-range JSON number as infinity |
+| [BUS-13](#bus-13) | Low | Verified | The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute |
+| [BUS-14](#bus-14) | Info | Verified | The NATS monitoring endpoint gives connection names, user names, and subjects to each local user |
 
 <a id="bus-01"></a>
 ### BUS-01 · Medium · One crafted envelope causes a panic in the strategy process, and the process exits without the shutdown cancels
@@ -59,6 +60,8 @@ Two inputs from the live stream reach a `panic!` or an `assert!` on the main thr
 
 **Verification.** Two verifiers examined the weakness and both confirmed the two panic paths and the missing panic handler at severity medium. They corrected three points: the flat-update form of Path A does not make the LiveViewer panic, the applicable local attacker is not the service user, and the orders that stay resting are those of KURU2 and of a venue with no cancel in its drop path. The Crystal and Perpl statement comes from reports that have no verdict; the writer of this entry confirmed the worker return at crates/venues/src/evm/live.rs:157.
 
+**Related entries.** [BUS-04](#bus-04), [RSK-17](06-risk.md#rsk-17)
+
 <a id="bus-02"></a>
 ### BUS-02 · Medium · The NATS server of the default deployment has no authentication: each local process can send strategy control commands, publish on the live stream, and read strategy telemetry
 
@@ -91,13 +94,15 @@ The deployment helper writes a NATS server config that has no authorization bloc
 - `docs/operations/nats-server.md:115`: `- **Production does not require it yet.** Turning it on needs every unit's` The documentation records that authentication is optional in production.
 - `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:417`: `let response = match serde_json::from_slice::<StrategyControlCommand>(&message.payload)` The control listener parses the payload and dispatches the command on line 419. It does not check the sender.
 - `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:214`: `engine.strategy.state.drawdown_params.drawdown_shutdown = *drawdown_shutdown;` A control command writes the drawdown limits. The value 0 passes the validation on line 490 and disables the limit (crates/strategy/src/state.rs:383-385).
-- `docs/core-workflow/live-viewer/development.md:58`: `ssh -N -L 4222:127.0.0.1:4222 prod` The development document forwards the production NATS port to a workstation. Each local process on that workstation then has the same access.
+- `docs/core-workflow/live-viewer/development.md:58`: `ssh -N -L 4222:127.0.0.1:4222 prod` The development document forwards the production NATS port to a workstation. Each local process on that workstation then has the same access (line 70 says that other NATS clients can use the tunnel).
 
 **Existing mitigations.** The helper binds the client port and the monitoring port to 127.0.0.1 (src/algo_trading/deployment/nats_server.py:14), so a remote party without a tunnel cannot connect. The documentation gives an optional authorization block with one user for each identity and subject permissions (docs/operations/nats-server.md:119-165), and each client in the repository can send credentials from its NATS URL. A control command can set only three modes and finite limits that are not negative (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:474-500). A strategy process starts in Stopped mode by default (crates/runtime/src/bin/algo_mm_bot.rs:238), but one set_mode command ends that state. These controls do not stop a local account, and a control request has no authentication of its own (docs/architecture/prod-strategy-architecture.md:562).
 
-**Recommendation.** Make authentication the default. Change NATS_SERVER_CONF and nats_server_command in src/algo_trading/deployment/nats_server.py to write an authorization block with one user for each recorder, each strategy process, and the viewer server, with the publish and subscribe lists from docs/operations/nats-server.md, and with no no_auth_user. Make the unit generator in src/algo_trading/deployment/services.py write one EnvironmentFile for each unit, with owner root and mode 0600, for its NATS URL. All units run as one OS user (docs/operations/nats-server.md:224-227), thus also give the strategy processes a separate OS user, or the per-unit credentials do not hold after a compromise of that user. Make a strategy process in --live mode refuse a NATS server that accepts CONNECT without credentials, unless the operator sets an explicit flag. Use a read-only NATS identity for the SSH forward in docs/core-workflow/live-viewer/development.md. Turn on authentication on the production hosts and remove the statement at docs/operations/nats-server.md:115 before the public release. NATS authorization alone does not close the local path through the viewer server, which holds the control identity and accepts a request with no login; that weakness needs its own fix.
+**Recommendation.** Make authentication the default. Change NATS_SERVER_CONF and nats_server_command in src/algo_trading/deployment/nats_server.py to write an authorization block with one user for each recorder, each strategy process, and the viewer server, with the publish and subscribe lists from docs/operations/nats-server.md, and with no no_auth_user. Make the unit generator in src/algo_trading/deployment/services.py write one EnvironmentFile for each unit for its NATS URL, with owner root, group root, and mode 0600. systemd reads EnvironmentFile= as root before it changes to the unit user, so the unit does not need group read access. Mode 0640 with the service group is not sufficient for these files, because the operator account in that group is the primary attacker of this weakness. For the same reason, do not put NATS credentials in the shared env file while the helper installs it with mode 0640 and the service group (src/algo_trading/deployment/staging.py:279). All units run as one OS user (docs/operations/nats-server.md:224-227), thus also give the strategy processes a separate OS user, or the per-unit credentials do not hold after a compromise of that user. Make a strategy process in --live mode refuse a NATS server that accepts CONNECT without credentials, unless the operator sets an explicit flag. Use a read-only NATS identity for the SSH forward in docs/core-workflow/live-viewer/development.md. Turn on authentication on the production hosts and remove the statement at docs/operations/nats-server.md:115 before the public release. NATS authorization alone does not close the local path through the viewer server, which holds the control identity and accepts a request with no login (crates/live_viewer/src/http.rs:95, :357); that weakness needs its own fix.
 
-**Verification.** Five verifier examinations across four member findings confirmed the weakness, and each rated the control path medium (the telemetry read path alone is low). The verifiers made these corrections: a process of the service user gets nothing new, position limits and order sizes stay in force, and the condition is a documented default that the owners must change. The verifiers did not trace the claim that fast mode changes use gas on on-chain venues, and no verifier traced the forged KURU2 fill path to its end, so this entry states only what the cited code shows.
+**Verification.** Five verifier examinations across four of the seven reports confirmed the weakness, and each rated the control path medium (the telemetry read path alone is low). The verifiers made these corrections: a process of the service user gets nothing new, position limits and order sizes stay in force, and the condition is a documented default that the owners must change. The verifiers did not trace the claim that fast mode changes use gas on on-chain venues, and no verifier traced the forged KURU2 fill path to its end, so this entry states only what the cited code shows.
+
+**Related entries.** [BUS-03](#bus-03), [BUS-04](#bus-04), [BUS-08](#bus-08), [CTL-01](02-control.md#ctl-01), [CTL-04](02-control.md#ctl-04), [CTL-16](02-control.md#ctl-16), [DEP-07](09-deploy.md#dep-07), [DIS-10](12-disclosure.md#dis-10), [RSK-04](06-risk.md#rsk-04)
 
 <a id="bus-03"></a>
 ### BUS-03 · Medium · The strategy process applies live stream envelopes without an origin check, so a forged envelope sets books, KURU2 fills, and KURU2 order state
@@ -141,6 +146,8 @@ The strategy process does not bind an envelope to a recorder, to its NATS subjec
 
 **Verification.** Two verifiers examined the weakness and both confirmed each step at severity medium. They corrected the attacker (a compromised service user already reads the signing key, so the applicable attacker is a different local account or process), added that a forged fill that fails the side or quantity check causes a graceful shutdown, and added that the attacker must publish continuously to keep a forged level book. The statement that no running comparison of the KURU2 position with the account exists has medium confidence, because the verifier did not read each venue module.
 
+**Related entries.** [BUS-02](#bus-02), [BUS-04](#bus-04), [RSK-04](06-risk.md#rsk-04)
+
 <a id="bus-04"></a>
 ### BUS-04 · Medium · The strategy process does not bind an envelope to its NATS subject, and the Engine does not bind an update to the instrument of its envelope
 
@@ -183,6 +190,8 @@ The live loop parses only the payload of a NATS message and takes the venue and 
 
 **Verification.** Two verifiers examined the weakness in the code and both confirmed it at medium. They added these limits: the missing binding adds nothing while NATS authentication is off, the one OS user for all units reduces the value of the binding to a leaked credential or a defective recorder, a forged fill must agree with the side and the remaining quantity of the order, and the Signal detach lasts only until the next real snapshot. One verifier rates the case with authentication on, taken alone, as low.
 
+**Related entries.** [BUS-01](#bus-01), [BUS-02](#bus-02), [BUS-03](#bus-03), [RSK-04](06-risk.md#rsk-04), [RSK-17](06-risk.md#rsk-17)
+
 <a id="bus-05"></a>
 ### BUS-05 · Medium · The strategy process keeps each instrument name from an envelope for the life of the process, with no length limit and no count limit
 
@@ -224,38 +233,7 @@ venue_envelope builds an InstrumentId from the instrument string in the payload 
 **Verification.** Two verifiers examined the weakness in the code and both confirmed the growth at medium, with changes. They corrected the impact: the kernel kill without cancels is a possible result that no run confirmed, the effect on other processes is memory pressure only, and the LiveViewer part is low. They also noted that the fallback report map in the parser is a separate map that does not grow in the empty updates path.
 
 <a id="bus-06"></a>
-### BUS-06 · Medium · One NATS message with a crafted reply subject makes the NatsClient read fail, and each strategy process that subscribes to the subject stops
-
-- Severity: Medium (as reported). Status: Not verified. Category: denial-of-service.
-- Components: NatsClient protocol line parser (crates/market_data/src/live_consume.rs) and the live loop of the strategy process (crates/runtime/src/bin/algo_mm_bot/live.rs)
-- Locations: `crates/market_data/src/live_consume.rs:263`, `crates/market_data/src/live_consume.rs:266`, `crates/market_data/src/live_consume.rs:354`, `crates/market_data/src/live_consume.rs:358`, `crates/runtime/src/bin/algo_mm_bot/live.rs:154`, `crates/runtime/src/bin/algo_mm_bot/live.rs:307`, `crates/runtime/src/bin/algo_mm_bot/live.rs:292`
-
-**Attacker.** A party that can publish on a NATS subject that a consumer reads. With the default deployment (no NATS authentication) this is each local process on the host. With authentication this is an identity that has publish permission on the subject, for example a compromised recorder identity.
-
-**Preconditions.** A strategy process runs with the live stream (live or shadow-live). The attacker has a NATS connection. nats-server accepts the bytes: I read the nats-server source for v2.10.7, v2.10.27, and v2.12.0 and did not run a server.
-
-**Attack path.**
-
-1. The attacker sends `PUB <live stream subject> <reply> 0` where the reply subject contains a vertical tab (0x0B), a form feed (0x0C), a no-break space (0xC2 0xA0), or a byte that is not valid UTF-8 (0xFF).
-2. nats-server processPub splits the PUB arguments on space and tab only. It checks the subject only for a pedantic client and does not check the reply. msgHeader copies the reply bytes into the MSG line for each subscriber.
-3. In the strategy process, next_message_inner reads the line with read_line (live_consume.rs:263). A byte that is not valid UTF-8 gives an InvalidData error, which the function returns (live_consume.rs:266).
-4. For a Unicode space, read_message splits the line with split_whitespace (live_consume.rs:354). The reply becomes two parts, the part count is 6, and the function fails with `invalid NATS MSG line` (live_consume.rs:358-359).
-5. The live loop receives the error from next_live_message and calls stop_after_feed_error (live.rs:154). The process does a graceful shutdown and exits with an error (live.rs:307-311).
-
-**Impact.** One message stops each strategy process that reads the subject. The process cancels its orders and exits. The strategy unit uses Restart=no (docs/operations/users-and-permissions.md:89), so it stays down until an operator starts it. The attacker can repeat the message after each start. The same attacker has stronger attacks in the index (nats-bus-2, nats-bus-3, sweep-memory-numeric-1), so the added risk is small. But a fix that validates envelopes does not close this path, because the failure occurs before the payload is read. The LiveViewer and the strategy control listener reconnect after the same error.
-
-**Evidence.**
-
-- `crates/market_data/src/live_consume.rs:263`: `` `let bytes = match self.reader.read_line(&mut self.pending_line) {` and :266 `Err(error) => return Err(error).context("failed to read NATS protocol line"),` crates/market_data/src/live_consume.rs:354 `let parts = line.split_whitespace().collect::<Vec<_>>();` and :358-359 `if parts.len() != 4 && parts.len() != 5 {` `bail!("invalid NATS MSG line: {line}");` crates/runtime/src/bin/algo_mm_bot/live.rs:154 `Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),` crates/runtime/src/bin/algo_mm_bot/live.rs:307 `eprintln!("live fatal error ({reason}): {error}; attempting graceful shutdown");` Contrast: an envelope that does not parse is only counted and logged (live.rs:205 `stats.bad_envelopes += 1;`). nats-server server/client.go, processPub (same text in v2.10.7, v2.10.27, v2.12.0): `case ' ', '\t':` is the only separator, `c.pa.reply = args[1]`, and the only content check is `if c.opts.Pedantic && !IsValidLiteralSubject(bytesToString(c.pa.subject))`. msgHeader does `mh = append(mh, reply...)`. Related findings: sweep-memory-numeric-1 and nats-bus-3 (panic from a crafted envelope), sweep-network-13 and sweep-memory-numeric-5 (line length and payload size). They do not include this parse path. ``
-
-**Existing mitigations.** The installed NATS server listens on 127.0.0.1 (src/algo_trading/deployment/nats_server.py:14). NATS authentication with publish permissions for each identity is available but optional (docs/operations/nats-server.md:121). The stop is a graceful shutdown that cancels orders (live.rs:311). A wrong part count cannot change the payload size that the client reads, because 6 parts always fail.
-
-**Recommendation.** Read protocol lines as bytes, not as UTF-8 text. Split a MSG line on ASCII space and tab only, as the server does. Treat the subject and the reply as opaque tokens. If a MSG line has a valid size but a subject or reply that the client does not accept, read and discard the payload and count the message as a bad envelope. Do not end the connection.
-
-**Verification.** No verifier examined this report. 2 reviewers reported it independently.
-
-<a id="bus-07"></a>
-### BUS-07 · Low · One envelope with a very large publisher_sequence stops gap detection for a Feed
+### BUS-06 · Low · One envelope with a very large publisher_sequence stops gap detection for a Feed
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: FeedSequences::observe (crates/runtime/src/bin/algo_mm_bot.rs); live loop (crates/runtime/src/bin/algo_mm_bot/live.rs)
@@ -274,48 +252,50 @@ FeedSequences::observe keeps the largest publisher_sequence that it sees for a s
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low, with the two quoted lines correct and the two call sites in production code. The verifier added the live call site at live.rs:785, stated that the effect also ends when the strategy process restarts, and stated that the forged envelope must name the instrument of the Feed. The writer of this entry corrected the lines of the hold to algo_mm_bot.rs:1752-1753.
 
-<a id="bus-08"></a>
-### BUS-08 · Low · The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit
+<a id="bus-07"></a>
+### BUS-07 · Low · The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
-- Components: NATS client (crates/market_data/src/live_consume.rs); NATS handshake (crates/market_data/src/nats_auth.rs); NATS publisher (crates/market_data/src/live_publish/nats.rs)
-- Locations: `crates/market_data/src/live_consume.rs:371`, `crates/market_data/src/live_consume.rs:263`, `crates/market_data/src/live_consume.rs:102`, `crates/market_data/src/live_consume.rs:331`, `crates/market_data/src/nats_auth.rs:335`, `crates/market_data/src/live_publish/nats.rs:373`, `crates/market_data/src/live_consume.rs:482`, `crates/market_data/src/live_consume.rs:89`
+- Components: NATS client (crates/market_data/src/live_consume.rs, nats_auth.rs, live_publish/nats.rs); Strategy control listener (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs)
+- Locations: `crates/market_data/src/live_consume.rs:371`, `crates/market_data/src/live_consume.rs:263`, `crates/market_data/src/live_consume.rs:102`, `crates/market_data/src/live_consume.rs:331`, `crates/market_data/src/live_consume.rs:482`, `crates/market_data/src/nats_auth.rs:335`, `crates/market_data/src/live_publish/nats.rs:373`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:376`
 
-NatsClient::read_message allocates a buffer of the size that the MSG line gives, and each protocol line read uses read_line with no length limit. NatsClient::connect reads the INFO line with no read timeout, and nats_auth::await_connect_accepted has a timeout for each read but no total deadline. A party that controls the server end of the connection can thus stop a strategy process, a recorder, or the LiveViewer, make it use all memory, or block its start-up.
+`NatsClient::read_message` allocates a buffer of the size in the `MSG` line with no limit, no client code reads `max_payload` from the `INFO` line, and each protocol line read has no length limit. `NatsClient::connect` reads the `INFO` line with no read timeout, and `await_connect_accepted` has a timeout for each read but no total deadline. A party that controls the server end of the NATS connection can thus stop or starve a strategy process, a recorder, or the LiveViewer, or block its start for an unlimited time.
 
-**Impact.** A very large MSG size causes a capacity-overflow panic or an allocation failure, and the process stops. A size that the allocator accepts, or a line with no line end, fills memory as the attacker sends bytes. A listener that accepts the connection and sends nothing blocks NatsClient::connect at the INFO line read with no limit. A listener that sends +OK or PING lines inside each read timeout keeps await_connect_accepted in its loop, so a recorder or a strategy process does not complete its start-up. The same attacker can already send false market data or no data, so the added impact is a stopped process or a blocked start-up.
+**Impact.** A size in the `MSG` line that is at or below isize::MAX and that the allocator refuses (for example 2^62) aborts the full process. An abort does not go through the graceful shutdown, thus a strategy process sends no cancels. A size above isize::MAX causes a capacity-overflow panic, which stops only the thread that reads. No Cargo profile sets `panic = "abort"`. When that thread is the strategy control listener, the strategy process continues without its control listener. With a size that the allocator accepts, the memory fills only as the attacker sends the bytes. A line with no line end grows the line buffer without limit. A listener that accepts and sends nothing blocks `NatsClient::connect` at the `INFO` read. A listener that sends `+OK` or `PING` lines inside each read timeout keeps `await_connect_accepted` in its loop, and `NatsPublisher::connect` calls `connect_nats` in the calling thread, thus a recorder blocks at start. Such an attacker can already send false market data or no data, thus the added impact is a stopped process, memory exhaustion, or a blocked start.
 
 **Evidence.**
 
-- `crates/market_data/src/live_consume.rs:371`: `let mut payload = vec![0_u8; size];` The size comes from the MSG line (parsed as usize at lines 368-370). No maximum applies before the allocation.
-- `crates/market_data/src/live_consume.rs:263`: `let bytes = match self.reader.read_line(&mut self.pending_line) {` The protocol line read has no length limit. The same pattern is at live_consume.rs:331, live_consume.rs:482, nats_auth.rs:335, and live_publish/nats.rs:373.
+- `crates/market_data/src/live_consume.rs:371`: `let mut payload = vec![0_u8; size];` The size comes from `parse::<usize>()` on the `MSG` line at lines 368-370. No maximum applies before the allocation.
+- `crates/market_data/src/nats_auth.rs:335`: `.read_line(&mut line)` The read is in the `loop` of `await_connect_accepted` (lines 332-353). The loop returns only on `-ERR`, `PONG`, end of stream, or a read error. It has no total deadline and no line length limit.
 
-**Recommendation.** In NatsClient::read_message (crates/market_data/src/live_consume.rs:368-371), refuse a size above a fixed constant that agrees with the server max_payload (8 MB plus a margin) before the allocation. Replace each read_line call on the NATS stream (next_message_inner, read_info_line, the line read at live_consume.rs:482, nats_auth::await_connect_accepted, and connect_nats in live_publish/nats.rs) with a read that stops at a fixed line length, for example through Read::take. In NatsClient::connect, use TcpStream::connect_timeout and set a read timeout before read_info_line. Give nats_auth::await_connect_accepted a total deadline, not only a timeout for each read.
+**Recommendation.** In `NatsClient::read_message` (crates/market_data/src/live_consume.rs:368), refuse a size above a limit before the allocation. Add `max_payload` to the `Info` struct in `read_server_info` (crates/market_data/src/nats_auth.rs:293) and to `ServerInfo`, and use the smaller of that value and a fixed constant that agrees with the 8 MB in src/algo_trading/deployment/nats_server.py:14, because a false server also controls the `INFO` line. Read protocol lines with a fixed length limit in `next_message_inner`, `read_info_line`, `answer_server`, `await_connect_accepted`, and `connect_nats`. In `NatsClient::connect`, use `TcpStream::connect_timeout` and set a read timeout before `read_info_line`. Give `await_connect_accepted` (crates/market_data/src/nats_auth.rs:328) a total deadline.
 
-**Verification.** One verifier examined one of the two members and confirmed each code fact at severity low; the other member has no verdict, and the code supports its statements about the allocation and the line reads. The verifier corrected two details: a very large size stops the process immediately while an accepted size fills memory only as bytes arrive, and the wait with no limit is the INFO line read and the await_connect_accepted loop, not the TCP connect. The writer of this entry corrected the line of the read_info_line call to live_consume.rs:102.
+**Verification.** One verifier examined one of the two reports and confirmed each code fact at severity low. The verifier corrected two details: the operating system bounds the TCP connect, thus the unlimited waits are the `INFO` read and the `await_connect_accepted` loop, and a very large size causes a panic or an abort while an accepted size fills memory only as bytes arrive. A second verifier confirmed the same allocation in a related report and added that a size above isize::MAX stops only the thread that reads and that no code reads `max_payload`. The other report has no verdict, and the writer of this entry checked its statements in the code.
 
-<a id="bus-09"></a>
-### BUS-09 · Low · The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials
+<a id="bus-08"></a>
+### BUS-08 · Low · The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials
 
 - Severity: Low. Status: Verified. Category: secret-exposure.
-- Components: algo_mm_bot CLI argument parsing and secrets loading order; services generator (src/algo_trading/deployment/services.py); deployment staging (src/algo_trading/deployment/staging.py); operations docs (nats-server.md, users-and-permissions.md)
-- Locations: `crates/runtime/src/bin/algo_mm_bot.rs:120`, `crates/runtime/src/bin/algo_mm_bot.rs:230`, `src/algo_trading/deployment/services.py:431`, `src/algo_trading/deployment/services.py:398`, `src/algo_trading/deployment/staging.py:291`, `src/algo_trading/deployment/staging.py:279`, `src/algo_trading/deployment/nats_server.py:41`, `docs/operations/users-and-permissions.md:57`
+- Components: algo_mm_bot CLI argument parsing and secrets loading order (crates/runtime/src/bin/algo_mm_bot.rs); Services generator (src/algo_trading/deployment/services.py); Deployment staging (src/algo_trading/deployment/staging.py); NATS server helper (src/algo_trading/deployment/nats_server.py); Operations documents (docs/operations/nats-server.md, docs/operations/users-and-permissions.md)
+- Locations: `crates/runtime/src/bin/algo_mm_bot.rs:120`, `crates/runtime/src/bin/algo_mm_bot.rs:230`, `src/algo_trading/deployment/services.py:431`, `src/algo_trading/deployment/services.py:398`, `src/algo_trading/deployment/staging.py:291`, `src/algo_trading/deployment/staging.py:279`, `src/algo_trading/deployment/nats_server.py:41`, `docs/operations/nats-server.md:223`
 
-The strategy process reads NATS_URL in CliArgs::parse before it loads the --secrets-env file, so a NATS_URL in the private secrets.env file has no effect on the NATS connection. The services generator writes viewer_service.nats_url and each recorder extra_env value as an Environment= line in a unit file that the staging step installs with mode 0644. When an operator turns NATS authorization on and puts a URL with credentials in one of these places or in --nats-url, a local user without privileges can read the NATS identity.
+The strategy process reads NATS_URL in CliArgs::parse before it loads the --secrets-env file, so a NATS_URL in the private secrets.env file has no effect on the NATS connection. The services generator writes viewer_service.nats_url and each recorder extra_env value as an Environment= line in a unit file that the staging step installs with mode 0644, and it writes no private credential file for each unit. When an operator turns NATS authorization on and puts a URL with credentials in one of these places or in --nats-url, a local user without privileges can read a NATS identity.
 
-**Impact.** A local user gets a NATS identity, for example the LiveViewer identity that can publish strategy control requests. Because all units share one environment file and one OS user, one compromised unit reads the credentials of each identity. A strategy process can also connect with no identity while the operator thinks that secrets.env supplies one.
+**Impact.** A local user gets a NATS identity, for example the LiveViewer identity that can publish strategy control requests. A strategy process can also connect with no identity while the operator thinks that secrets.env supplies one. All units run as one OS user, so one compromised unit can get the credentials of each identity.
 
 **Evidence.**
 
-- `crates/runtime/src/bin/algo_mm_bot.rs:230`: `let mut nats_label = env::var("NATS_URL")` CliArgs::parse reads the variable. run calls parse at line 120 and calls load_secrets_env only at line 122.
-- `src/algo_trading/deployment/services.py:431`: `f"Environment=NATS_URL={viewer.nats_url}",` The generator writes the URL into the unit. staging.py:291 installs units with mode 0644.
+- `crates/runtime/src/bin/algo_mm_bot.rs:230`: `let mut nats_label = env::var("NATS_URL")` CliArgs::parse reads the variable. The function run calls parse at line 120 and calls load_secrets_env only at line 122. The address is resolved in parse at line 350, and no later code reads NATS_URL again.
+- `src/algo_trading/deployment/services.py:431`: `f"Environment=NATS_URL={viewer.nats_url}",` The generator writes the URL into the LiveViewer unit. Line 398 does the same for each recorder extra_env pair. staging.py:291 installs the units with mode 0644.
 
-**Recommendation.** In run (crates/runtime/src/bin/algo_mm_bot.rs:119-123), load the --secrets-env file before the code reads NATS_URL, or resolve the NATS address after load_secrets_env. In viewer_unit and recorder_unit (src/algo_trading/deployment/services.py), refuse a nats_url or extra_env value that has credentials, and write a per-unit EnvironmentFile= with mode 0600 or use the systemd LoadCredential setting. In nats_server_command (src/algo_trading/deployment/nats_server.py:41), set the owner and mode of the server config to root and the NATS group with 0640. Run recorders, strategies, and the LiveViewer as different OS users when the identities must be separate.
+**Recommendation.** In run (crates/runtime/src/bin/algo_mm_bot.rs:119-123), load the --secrets-env file before the code reads NATS_URL, or resolve the NATS address after load_secrets_env. In viewer_unit and recorder_unit (src/algo_trading/deployment/services.py), refuse a nats_url or an extra_env value that has credentials. Make the generator write one EnvironmentFile for each unit for its NATS URL, with owner root, group root, and mode 0600, or use the systemd LoadCredential setting. systemd reads EnvironmentFile= as root before it changes to the unit user, so the unit does not need group read access. Do not use mode 0640 with the service group for this file: the operator accounts are members of that group, and NATS authorization must also keep those accounts off the control subjects. Give the same owner and mode for the manual drop-in file in docs/operations/nats-server.md:219-223. In nats_server_command (src/algo_trading/deployment/nats_server.py:41), set the server config to owner root, the group of the account that runs nats-server, and mode 0640. Run recorders, strategy processes, and the LiveViewer as different OS users when the identities must be separate, because a process can read the environment of another process of the same user.
 
-**Verification.** One verifier examined one member and confirmed each code fact with severity low. The verifier corrected three points: the shared environment file has mode 0640 and is not readable by a local user outside the service group, the documented unit has no credentials, and the server config file keeps the mode of the stock package file and holds only hashes. The other three members have no verdict; the writer of this entry confirmed their code citations.
+**Verification.** One verifier examined one of the four reports and confirmed each code fact with severity low. The verifier corrected three points: a local user outside the service group cannot read the shared environment file (mode 0640), the documented unit has no credentials, and the server config keeps the mode of the stock package file and holds only hashes. The other three reports have no verdict; the writer of this entry confirmed their code citations.
 
-<a id="bus-10"></a>
-### BUS-10 · Low · Timed safety events run only when no bytes wait on the NATS socket
+**Related entries.** [BUS-02](#bus-02), [DEP-07](09-deploy.md#dep-07)
+
+<a id="bus-09"></a>
+### BUS-09 · Low · Timed safety events run only when no bytes wait on the NATS socket
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: live main loop (crates/runtime/src/bin/algo_mm_bot/live.rs); shadow live loop (crates/runtime/src/bin/algo_mm_bot.rs); NatsClient::has_pending_data (crates/market_data/src/live_consume.rs)
@@ -334,28 +314,72 @@ The live loop and the shadow loop run a due timed event only when has_pending_da
 
 **Verification.** One verifier examined the weakness and confirmed all code facts and severity low. The verifier added that a flood of bad envelopes runs no packet cycle, so the trading hours boundary also waits, while a burst of real envelopes delays only the clock ticks and the silent-feed hold of other feeds.
 
-<a id="bus-11"></a>
-### BUS-11 · Low · NATS clients do not authenticate the server and send their credentials in cleartext to each listener on the port
+**Related entries.** [ROB-01](13-robustness.md#rob-01)
+
+<a id="bus-10"></a>
+### BUS-10 · Low · NATS clients do not authenticate the server and send their credentials in clear text
 
 - Severity: Low. Status: Verified. Category: network-transport.
-- Components: NATS client handshake (crates/market_data/src/nats_auth.rs); NatsClient::connect (crates/market_data/src/live_consume.rs); recorder publisher connect_nats (crates/market_data/src/live_publish/nats.rs); strategy control listener; generated NATS server config and units
-- Locations: `crates/market_data/src/nats_auth.rs:310`, `crates/market_data/src/nats_auth.rs:266`, `crates/market_data/src/live_consume.rs:104`, `crates/market_data/src/live_publish/nats.rs:379`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:376`, `src/algo_trading/deployment/nats_server.py:14`, `src/algo_trading/deployment/services.py:423`, `docs/operations/nats-server.md:109`
+- Components: NATS client handshake (crates/market_data/src/nats_auth.rs, live_consume.rs, live_publish/nats.rs); Strategy control listener (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs); Generated NATS server config (src/algo_trading/deployment/nats_server.py)
+- Locations: `crates/market_data/src/nats_auth.rs:310`, `crates/market_data/src/nats_auth.rs:266`, `crates/market_data/src/live_consume.rs:104`, `crates/market_data/src/live_consume.rs:89`, `crates/market_data/src/live_publish/nats.rs:379`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:376`, `src/algo_trading/deployment/nats_server.py:14`, `docs/operations/nats-server.md:109`
 
-The built-in NATS client opens a plain TCP connection, refuses only a server that reports tls_required, and then sends CONNECT with the user and password in cleartext. Port 4222 is not a privileged port, so a local user who binds it while the NATS server does not listen gets the credentials of each client that connects again, and can send forged control commands and envelopes to those clients. A URL with credentials for a host that is not loopback sends the credentials in cleartext on the network.
+The built-in NATS client opens a plain TCP connection, refuses only a server whose INFO line sets `tls_required`, and then sends `CONNECT` with the user and password, or the token, in clear text. Port 4222 is not a privileged port, thus a local user who binds 127.0.0.1:4222 while nats-server does not listen gets the credentials of each recorder, strategy process, and LiveViewer identity that connects, and can send forged control commands and envelopes to them. This defeats NATS authorization with per-identity permissions when the operator turns it on, and `parse_nats_url` also accepts credentials for a host that is not loopback.
 
-**Impact.** The attacker gets the NATS credentials of each unit that connects, which include the LiveViewer identity that publishes control requests. The control listener, the status publisher, the recorders, and the viewer server connect again automatically, so the attacker can send control commands and can give forged envelopes to a strategy that starts. The monitoring port 8222 is also not privileged, so the attacker can give a false answer to the connz check in the restart procedure.
+**Impact.** The attacker gets the NATS credentials of each identity that connects. These include the LiveViewer identity, which can publish strategy control requests. The control listener parses each `MSG` payload as a command with no subject check (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:417), thus the false server controls a strategy that connects to it. A strategy process that starts while the attacker holds the port reads forged envelopes. The monitoring port 8222 is also not privileged, thus the attacker can give a false answer to the `connz` check in the restart procedure (docs/operations/nats-server.md:285). In the default config NATS has no authorization, thus the new impact is the bypass of authorization and the capture of credentials.
 
 **Evidence.**
 
-- `crates/market_data/src/nats_auth.rs:310`: `if info.tls_required {` This is the only refusal in read_server_info. Each other server gets CONNECT with the credentials (nats_auth.rs:263-270).
-- `crates/market_data/src/live_consume.rs:104`: `client.write_line(&nats_auth::connect_line(client_name, auth.as_ref()))?;` The client sends the credentials on a plain TcpStream (line 89) directly after it reads the INFO line.
+- `crates/market_data/src/nats_auth.rs:310`: `if info.tls_required {` This is the only refusal in `read_server_info`. The client has no check of the server identity. A false server that omits the flag passes.
+- `crates/market_data/src/live_consume.rs:104`: `client.write_line(&nats_auth::connect_line(client_name, auth.as_ref()))?;` `NatsClient::connect` sends the credentials in clear text to the address that answered. `connect_nats` does the same at crates/market_data/src/live_publish/nats.rs:379.
 
-**Recommendation.** Move the NATS listener in NATS_SERVER_CONF (src/algo_trading/deployment/nats_server.py:14) to a port below 1024 and give the nats-server unit AmbientCapabilities=CAP_NET_BIND_SERVICE; change the default address of the clients to agree. Change Wants= to Requires= for nats-server.service in the generated units (src/algo_trading/deployment/services.py:423). In split_nats_addr or parse_nats_url (crates/market_data/src/nats_auth.rs), refuse credentials for a host that is not a loopback address unless an explicit option permits it. For traffic that leaves the host, add TLS with certificate verification or NKey authentication to the client. Correct the statement in docs/operations/nats-server.md:109-111 that plaintext on loopback gives nothing to an attacker who does not already have the host.
+**Recommendation.** Move the NATS listener in `NATS_SERVER_CONF` (src/algo_trading/deployment/nats_server.py:14) to a port below 1024, give the nats-server unit `AmbientCapabilities=CAP_NET_BIND_SERVICE`, and change `DEFAULT_NATS_ADDR` (crates/live_viewer/src/config.rs:6) and the deployment config to agree. Change `Wants=` to `Requires=` for nats-server.service in `viewer_unit` (src/algo_trading/deployment/services.py:423) and add the same dependency to the other generated units that use NATS. In `parse_nats_url`, refuse credentials for a host that is not a literal loopback address unless the operator sets an explicit override. For NATS traffic that leaves the host, add TLS with a pinned CA or NKey authentication to the client. Correct the statement in docs/operations/nats-server.md:109 that plaintext on loopback gives an attacker nothing new.
 
-**Verification.** One verifier examined one member and confirmed the code facts with severity low; the verifier said that the severity becomes medium when the owners rely on NATS authorization as a control. The verifier added the automatic reconnect of the control listener, the status publisher, and the viewer server, and the false connz answer on port 8222. The three other members have no verdict; the variant in which the name localhost resolves to ::1 is not confirmed and is not in this entry.
+**Verification.** Four reviewers reported this weakness. One verifier examined one report, confirmed the code facts with changes, and kept the severity low. The verifier added the wider reach (the control listener, the status publisher, and the LiveViewer connect again automatically), the false `connz` answer on port 8222, and the `Requires=` recommendation. The verifier also said that the severity becomes medium when the owners rely on NATS authorization. The other three reports have no verdict. The writer of this entry checked their remote-host statement in the code. No verifier examined the variant in which the name localhost resolves to ::1 first, and this entry does not use it.
+
+<a id="bus-11"></a>
+### BUS-11 · Low · The NatsClient protocol line parser treats a MSG line with a crafted reply subject as a connection failure, and the strategy process stops
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: NatsClient protocol line parser (crates/market_data/src/live_consume.rs); live loop and shadow-live loop of algo_mm_bot (crates/runtime/src/bin/algo_mm_bot/live.rs)
+- Locations: `crates/market_data/src/live_consume.rs:263`, `crates/market_data/src/live_consume.rs:266`, `crates/market_data/src/live_consume.rs:354`, `crates/market_data/src/live_consume.rs:359`, `crates/runtime/src/bin/algo_mm_bot/live.rs:154`, `crates/runtime/src/bin/algo_mm_bot/live.rs:292`, `crates/runtime/src/bin/algo_mm_bot/live.rs:311`, `crates/runtime/src/bin/algo_mm_bot/live.rs:205`
+
+NatsClient reads each protocol line as UTF-8 text and splits a MSG line on Unicode white space. A reply subject that contains a byte that is not valid UTF-8, or a Unicode space such as a vertical tab or a no-break space, makes the read fail. The live loop then does a graceful shutdown and the strategy process exits, while an envelope that does not parse is only counted (crates/runtime/src/bin/algo_mm_bot/live.rs:205). This is a hardening gap: a party that can publish on the live stream subject can already send forged envelopes or, without NATS authentication, a strategy control request.
+
+**Impact.** One message stops each strategy process that reads the subject. The stop is a graceful shutdown that cancels the open orders. The documented strategy unit uses Restart=no (docs/operations/users-and-permissions.md:89), so the process stays down until an operator starts it. No funds, keys, or risk limits are exposed. The attacker gets no new capability, but a fix that only validates envelopes does not close this path, because the failure occurs before the client reads the payload.
+
+**Evidence.**
+
+- `crates/market_data/src/live_consume.rs:354`: `let parts = line.split_whitespace().collect::<Vec<_>>();` The MSG line is split on Unicode white space. A reply subject with a Unicode space gives 6 parts, and line 359 fails with `invalid NATS MSG line`. Line 263 reads the line with read_line into a String, so a byte that is not valid UTF-8 also gives an error that line 266 returns.
+- `crates/runtime/src/bin/algo_mm_bot/live.rs:154`: `Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),` Each read error from the NATS client ends the live loop. stop_after_feed_error (line 292) leads to the graceful shutdown call at line 311, and the process exits with an error.
+
+**Recommendation.** In next_message_inner in crates/market_data/src/live_consume.rs, read protocol lines as bytes (read_until) and not with read_line into a String. In read_message, split the MSG line on ASCII space and tab only, as the server does, and treat the subject and the reply as opaque tokens. When a MSG line has a valid size but a subject or reply that the client does not accept, read and discard the payload, count the message as a bad envelope, and continue; do not end the connection. As the primary control, enable NATS authentication with publish permissions for each identity (docs/operations/nats-server.md), and run recorders as an OS user different from the strategy user.
+
+**Verification.** Two verifiers examined one member and confirmed the code path and all quotes; the second member has no verdict and describes the same weakness. One verifier kept medium and one corrected the severity to low, because each attacker that can use the path already has an equal or stronger attack through the same publish right; this entry uses low. The NATS server behavior (reply bytes sent without validation) is not confirmed by a test, and the repository does not contain the server source.
 
 <a id="bus-12"></a>
-### BUS-12 · Low · The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute
+### BUS-12 · Low · The legacy MarketDataUpdate path of the live envelope parser reads an out-of-range JSON number as infinity
+
+- Severity: Low. Status: Verified. Category: input-validation.
+- Components: crates/market_data live_consume (parse_venue_envelope, parse_normalized_update); crates/market_data live_consume/wire.rs (WireUpdate visitor); serde_json feature `arbitrary_precision`
+- Locations: `crates/market_data/src/live_consume.rs:795`, `crates/market_data/src/live_consume/wire.rs:155`, `crates/market_data/src/live_consume/wire.rs:422`, `crates/market_data/src/live_consume.rs:618`, `crates/market_data/src/live_consume.rs:827`, `crates/config/Cargo.toml:20`, `crates/feed/src/lib.rs:1245`
+
+Production binaries have the serde_json feature `arbitrary_precision`, which the repository states at crates/config/Cargo.toml:20. On the legacy path, the live envelope parser deserializes a `MarketDataUpdate` from a `serde_json::Value`, and with this feature an out-of-range JSON number such as `1e999` becomes infinity with no range check. The direct parse refuses the same number, so the two paths disagree, and a plain JSON number can put a value that is not finite into each `MarketDataUpdate` type, including order-by-order updates and on-chain trade updates.
+
+**Impact.** An infinite price, quantity, or fee enters the packet and then the Feed, which has plain `f64` fields and no finite check. Arithmetic on such values can give NaN. A correction that changes only the string parse in `optional_f64` does not close this path. The attacker gets no more than a publisher of forged envelopes with finite values gets, so this is a hardening gap.
+
+**Evidence.**
+
+- `crates/market_data/src/live_consume/wire.rs:155`: `if first_key.as_str() == "type" && is_market_data_update(first_value) {` This is the only gate to the direct parse, which refuses an out-of-range number; each other key order keeps raw fields for the legacy path.
+- `crates/market_data/src/live_consume.rs:795`: `MarketDataUpdate::deserialize(update).context("invalid MarketDataUpdate")?,` The legacy path deserializes from a `serde_json::Value`; with `arbitrary_precision` an `f64` field reads the number text with the Rust float parse, which returns infinity for `1e999`.
+
+**Recommendation.** In `parse_market_data_envelope` (crates/market_data/src/live_consume.rs:575), refuse an envelope when a parsed update contains a number that is not finite, so one check applies to each parse path. As an alternative, deserialize the `update` field of the legacy path from its raw JSON text and not from a `Value` (crates/market_data/src/live_consume/wire.rs:422). Do not rely on key order. Add a test with `1e999` in the two key orders. A finite check in the Feed gives a second layer.
+
+**Verification.** One verifier examined the weakness and confirmed it at low from the repository code and the serde_json 1.0.150 source, with no run of Rust code. The verifier added that each update with an unknown key before `type`, or with its type in an alias key, takes the same path, and did not verify the downstream effects in the drawdown check.
+
+**Related entries.** [CTL-13](02-control.md#ctl-13), [RSK-02](06-risk.md#rsk-02), [RSK-23](06-risk.md#rsk-23)
+
+<a id="bus-13"></a>
+### BUS-13 · Low · The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: live stream publisher (crates/market_data/src/live_publish/nats.rs, live_publish.rs); on-chain live sink (crates/market_data/src/onchain/live.rs); NATS INFO parser (crates/market_data/src/nats_auth.rs); generated NATS server config
@@ -374,8 +398,10 @@ The publisher writes a PUB frame of each length when its backlog is empty, and r
 
 **Verification.** One verifier examined the weakness and confirmed all code facts and severity low with medium confidence. The verifier added that the envelopes of the markets after the large one are also lost, and said that two points are not shown by the repository: the server close on a payload above max_payload is NATS server behavior, and the cost to rest about 100000 orders is not known.
 
-<a id="bus-13"></a>
-### BUS-13 · Info · The NATS monitoring endpoint gives connection names, user names, and subjects to each local user
+**Related entries.** [REC-34](07-recorders.md#rec-34)
+
+<a id="bus-14"></a>
+### BUS-14 · Info · The NATS monitoring endpoint gives connection names, user names, and subjects to each local user
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: NATS server config from the deployment helper; docs/operations/nats-server.md
