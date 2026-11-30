@@ -347,6 +347,8 @@ When no fee cap is set, `GasFees::current` returns the `eth_gasPrice` answer of 
 
 **Verification.** Five verifier verdicts on two members confirmed the path from the `eth_gasPrice` answer to the signed transaction and found no check that blocks it. Two verdicts gave high and three gave medium; this entry takes medium, because the loss has the native gas balance as its limit and the attacker gains only as a block producer. The verifiers removed the claim that Crystal native trading funds are in reach, limited the default exposure to Crystal and Perpl `direct`, and could not confirm from the repository that one transaction is always sufficient.
 
+**Related entries.** [RSK-23](06-risk.md#rsk-23)
+
 <a id="chn-08"></a>
 ### CHN-08 · Medium · One exchange transaction with an oversized request field stops each forwarded-mode Perpl venue
 
@@ -675,7 +677,7 @@ Config validation requires only a non-empty `venue.market_address`. KURU2 startu
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier limited the certain false-fill impact to `order_entry` `direct` and to taker trades from receipts; the Relay impact is not verifiable from the repository.
 
-**Related entries.** [RSK-15](06-risk.md#rsk-15)
+**Related entries.** [RSK-16](06-risk.md#rsk-16)
 
 <a id="chn-17"></a>
 ### CHN-17 · Low · KURU_RELAY_URL accepts a cleartext http URL and any host, also on the production chain
@@ -697,7 +699,7 @@ Config validation requires only a non-empty `venue.market_address`. KURU2 startu
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier removed the claim that the bearer token alone lets the attacker act as the wallet, and restated the impact as read, delay, drop, or replay of signed intents and changed replies.
 
-**Related entries.** [CHN-19](#chn-19), [KEY-09](03-keys.md#key-09), [REC-22](07-recorders.md#rec-22)
+**Related entries.** [CHN-19](#chn-19), [DIS-13](12-disclosure.md#dis-13), [KEY-09](03-keys.md#key-09), [REC-22](07-recorders.md#rec-22)
 
 <a id="chn-18"></a>
 ### CHN-18 · Low · RPC response bodies and error messages go into error text, the journal, and the strategy log with no limit and no filter
@@ -741,7 +743,7 @@ rpc_url returns the RPC_URL value with no scheme check, and JsonRpc::new builds 
 
 **Verification.** One verifier examined the JSON-RPC client and confirmed it at low severity with high confidence and no correction; the verifier read the pinned reqwest defaults for redirects and the Referer header. The report on the other endpoints has no verdict; the writer of this entry confirmed the cited relay, websocket, ClickHouse, and Databento lines.
 
-**Related entries.** [CHN-17](#chn-17), [REC-22](07-recorders.md#rec-22)
+**Related entries.** [CHN-17](#chn-17), [DIS-13](12-disclosure.md#dis-13), [REC-22](07-recorders.md#rec-22)
 
 <a id="chn-20"></a>
 ### CHN-20 · Low · The Perpl REST client follows redirects and sends its API key and signature headers to the redirect target
@@ -909,6 +911,8 @@ With `order_entry: relay`, each cancel, including the shutdown sweep, is a signe
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with changes. The verifier corrected the error class: only a refused or reset connection or a name-resolution failure gives the immediate fatal, and a silent drop most probably gives a timeout that goes through the lost-reply path, which the verifier did not run to confirm.
 
+**Related entries.** [CHN-28](#chn-28), [CHN-36](#chn-36)
+
 <a id="chn-28"></a>
 ### CHN-28 · Low · KURU2 Relay order entry takes each intent deadline and nonce from the host clock with no comparison with block time, so a clock error makes each cancel invalid
 
@@ -928,6 +932,8 @@ With `order_entry: relay`, each cancel, including the shutdown sweep, is a signe
 **Recommendation.** In `Kuru2Relay::connect`, and at intervals during the run, read the timestamp of the latest block and compare it with the host clock. Refuse to start, hold quoting, and raise an alarm when the difference is above a small limit (for example 2 s). In `Kuru2Relay::submit`, calculate the deadline from the block timestamp plus `Instant` time since the read. In `next_nonce`, limit the lead of the nonce against block time. Give the sleeps at crates/venues/src/kuru/v2/shutdown.rs:107 and crates/venues/src/kuru/v2/lost_intent.rs:74 an upper limit of the configured deadline plus `BLOCK_TIME_MARGIN`. Add `After=time-sync.target` to the unit example in docs/operations/users-and-permissions.md, and state in the deployment documents that the prod host must have an authenticated time source. Correct docs/architecture/kuru-relay.md:265, or make it true with the sleep limit.
 
 **Verification.** Two verifiers examined the weakness and confirmed each code fact: the clock source of the deadline and the nonce, the absence of a block time comparison before signing, and the two sleeps without a limit. One verifier gave medium and one gave low; this entry takes low, because the attacker must control the host time source and the loss has a limit. The verifiers corrected the impact (the adverse price move on the resting orders, not their full size) and the forward case (a cancel outage of approximately the clock error, not a permanent one). The trading wallet contract is not in the repository, so the deadline check and the nonce lead limit come only from code comments and error names, and the minimum clock error for the latched nonce case is not confirmed.
+
+**Related entries.** [CHN-27](#chn-27), [CHN-36](#chn-36)
 
 <a id="chn-29"></a>
 ### CHN-29 · Low · KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction
@@ -1092,6 +1098,8 @@ After a hard stop, a new run sends no cancel intent when no slot holds an order,
 **Recommendation.** In `cancel_kuru2_resting_at_startup` (crates/venues/src/kuru/v2/startup.rs), wait until a finalized block time is past the maximum intent deadline of an earlier run, or send a no-op intent with each trading key before the slot read. Set an upper limit for `KURU_RELAY_DEADLINE_SECS` in crates/venues/src/kuru/v2/relay_send.rs, for example 30 s. In crates/venues/src/kuru/v2/shutdown.rs, use the finalized block time as crates/venues/src/kuru/v2/lost_intent.rs does. Correct the fence statement in docs/venues/order-entry/kuru2.md and add the sweep time to the `TimeoutStopSec` guidance.
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with no corrections. The verifier did not check the statement that the fills of such an order are dropped, so this entry does not make that statement.
+
+**Related entries.** [CHN-27](#chn-27), [CHN-28](#chn-28)
 
 <a id="chn-37"></a>
 ### CHN-37 · Low · The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain

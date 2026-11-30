@@ -345,7 +345,7 @@ The ledger of CLA agreements is a JSON file on an ordinary branch. The workflow 
 
 **Verification.** One verifier examined the weakness and confirmed the code facts at severity low. The verifier corrected the impact (a forged entry gives no new bypass of the gate, because write access can set the status directly), limited the attacker to principals with write access, added the comment re-read as a mitigation, and stated that the unprotected state of the branch is a GitHub setting that the checkout cannot prove.
 
-**Related entries.** [SUP-02](#sup-02), [SUP-09](#sup-09)
+**Related entries.** [DIS-05](12-disclosure.md#dis-05), [SUP-02](#sup-02), [SUP-09](#sup-09)
 
 <a id="sup-14"></a>
 ### SUP-14 · Low · The CLA signature ledger identifies a signer by login only, so a new owner of a released login gets the signature

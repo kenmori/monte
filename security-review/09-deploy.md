@@ -559,6 +559,8 @@ The deployment generator writes drop-ins for user.slice that set only CPUWeight 
 
 **Verification.** One verifier examined the weakness and confirmed each code fact, the attack path, and the severity low. The verifier corrected the recorder unit location to line 403, replaced "the largest process" with the process that has the highest badness score, added the default task limit of systemd-logind as a mitigation, and added that the open NATS port gives a different stop path that ends in a graceful shutdown. No person ran the attack.
 
+**Related entries.** [REC-12](07-recorders.md#rec-12), [REC-25](07-recorders.md#rec-25), [REC-29](07-recorders.md#rec-29)
+
 <a id="dep-21"></a>
 ### DEP-21 · Info · An example builds a remote shell command with Python repr quoting
 

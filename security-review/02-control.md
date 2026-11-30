@@ -395,7 +395,7 @@ The Strategy sets its high-water mark from the PnL without a finite check, and t
 
 **Verification.** One verifier examined the weakness and confirmed each cited line and the full path from the live stream parse to the dropped status, at severity low. The verifier corrected three points: the high-water mark does not stay infinite when the operator sends reset_high_water_mark, the preconditions are narrower (long Position, not the first mark), and the log volume is not measured. The alternative path through an infinite drawdown threshold in the strategy config is not confirmed.
 
-**Related entries.** [BUS-12](01-bus.md#bus-12), [RSK-23](06-risk.md#rsk-23)
+**Related entries.** [BUS-12](01-bus.md#bus-12), [RSK-26](06-risk.md#rsk-26)
 
 <a id="ctl-14"></a>
 ### CTL-14 · Low · The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking)

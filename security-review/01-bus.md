@@ -60,7 +60,7 @@ Two inputs from the live stream reach a `panic!` or an `assert!` on the main thr
 
 **Verification.** Two verifiers examined the weakness and both confirmed the two panic paths and the missing panic handler at severity medium. They corrected three points: the flat-update form of Path A does not make the LiveViewer panic, the applicable local attacker is not the service user, and the orders that stay resting are those of KURU2 and of a venue with no cancel in its drop path. The Crystal and Perpl statement comes from reports that have no verdict; the writer of this entry confirmed the worker return at crates/venues/src/evm/live.rs:157.
 
-**Related entries.** [BUS-04](#bus-04), [RSK-17](06-risk.md#rsk-17)
+**Related entries.** [BUS-04](#bus-04), [RSK-18](06-risk.md#rsk-18)
 
 <a id="bus-02"></a>
 ### BUS-02 · Medium · The NATS server of the default deployment has no authentication: each local process can send strategy control commands, publish on the live stream, and read strategy telemetry
@@ -190,7 +190,7 @@ The live loop parses only the payload of a NATS message and takes the venue and 
 
 **Verification.** Two verifiers examined the weakness in the code and both confirmed it at medium. They added these limits: the missing binding adds nothing while NATS authentication is off, the one OS user for all units reduces the value of the binding to a leaked credential or a defective recorder, a forged fill must agree with the side and the remaining quantity of the order, and the Signal detach lasts only until the next real snapshot. One verifier rates the case with authentication on, taken alone, as low.
 
-**Related entries.** [BUS-01](#bus-01), [BUS-02](#bus-02), [BUS-03](#bus-03), [RSK-04](06-risk.md#rsk-04), [RSK-17](06-risk.md#rsk-17)
+**Related entries.** [BUS-01](#bus-01), [BUS-02](#bus-02), [BUS-03](#bus-03), [RSK-04](06-risk.md#rsk-04), [RSK-18](06-risk.md#rsk-18)
 
 <a id="bus-05"></a>
 ### BUS-05 · Medium · The strategy process keeps each instrument name from an envelope for the life of the process, with no length limit and no count limit
@@ -376,7 +376,7 @@ Production binaries have the serde_json feature `arbitrary_precision`, which the
 
 **Verification.** One verifier examined the weakness and confirmed it at low from the repository code and the serde_json 1.0.150 source, with no run of Rust code. The verifier added that each update with an unknown key before `type`, or with its type in an alias key, takes the same path, and did not verify the downstream effects in the drawdown check.
 
-**Related entries.** [CTL-13](02-control.md#ctl-13), [RSK-02](06-risk.md#rsk-02), [RSK-23](06-risk.md#rsk-23)
+**Related entries.** [CTL-13](02-control.md#ctl-13), [RSK-02](06-risk.md#rsk-02), [RSK-26](06-risk.md#rsk-26)
 
 <a id="bus-13"></a>
 ### BUS-13 · Low · The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute

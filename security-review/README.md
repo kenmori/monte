@@ -63,10 +63,10 @@ Each entry has one of these statuses:
 | --- | --- | --- | --- | --- |
 | Critical | 0 | 0 | 0 | 0 |
 | High | 6 | 0 | 0 | 6 |
-| Medium | 58 | 0 | 0 | 58 |
-| Low | 206 | 0 | 0 | 206 |
+| Medium | 59 | 0 | 0 | 59 |
+| Low | 210 | 0 | 0 | 210 |
 | Info | 57 | 0 | 0 | 57 |
-| Total | 327 | 0 | 0 | 327 |
+| Total | 332 | 0 | 0 | 332 |
 
 | Theme | File | Critical | High | Medium | Low | Info |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -74,8 +74,8 @@ Each entry has one of these statuses:
 | Strategy control and the Live Viewer (`CTL`) | [02-control.md](02-control.md) | 0 | 0 | 5 | 10 | 2 |
 | Keys, secrets, and signing (`KEY`) | [03-keys.md](03-keys.md) | 0 | 0 | 1 | 8 | 4 |
 | On-chain order entry (`CHN`) | [04-chain.md](04-chain.md) | 0 | 4 | 10 | 27 | 4 |
-| Off-chain venue order entry (`VEN`) | [05-venue-api.md](05-venue-api.md) | 0 | 0 | 4 | 20 | 4 |
-| Risk limits, order logic, and config (`RSK`) | [06-risk.md](06-risk.md) | 0 | 0 | 7 | 21 | 3 |
+| Off-chain venue order entry (`VEN`) | [05-venue-api.md](05-venue-api.md) | 0 | 0 | 4 | 22 | 4 |
+| Risk limits, order logic, and config (`RSK`) | [06-risk.md](06-risk.md) | 0 | 0 | 8 | 23 | 3 |
 | Recorders and market data parsers (`REC`) | [07-recorders.md](07-recorders.md) | 0 | 1 | 11 | 31 | 4 |
 | Segment files, replay, sync, and database tools (`DAT`) | [08-data-files.md](08-data-files.md) | 0 | 0 | 6 | 19 | 8 |
 | Deployment, hosts, and local privilege (`DEP`) | [09-deploy.md](09-deploy.md) | 0 | 0 | 5 | 15 | 4 |
@@ -89,7 +89,7 @@ The appendices are:
 - [appendix-confirmed-controls.md](appendix-confirmed-controls.md): the security controls that the review confirmed in the code.
 - [appendix-open-questions.md](appendix-open-questions.md): the questions that the review did not answer from the code.
 
-The reviewers made 545 reports, and the editor put them into 321 groups. The verifiers made 449 checks and completed the verification of 340 reports, at least one report of each verified group. They confirmed 338 reports, refuted 0, and could not decide 2 from the repository. They lowered the severity of 30 confirmed reports and raised the severity of 2. A group makes more than one entry when its reports describe weaknesses that one fix does not close, and the editor pass merges entries of different groups that describe the same weakness.
+The reviewers made 550 reports, and the editor put them into 326 groups. The verifiers made 455 checks and completed the verification of 345 reports, at least one report of each verified group. They confirmed 343 reports, refuted 0, and could not decide 2 from the repository. They lowered the severity of 30 confirmed reports and raised the severity of 2. A group makes more than one entry when its reports describe weaknesses that one fix does not close, and the editor pass merges entries of different groups that describe the same weakness.
 
 ## Main results
 
@@ -104,7 +104,7 @@ The results make these groups:
 3. **The NATS live stream and strategy control trust each party that can reach the port.** The NATS server of the default deployment has no authentication ([BUS-02](01-bus.md#bus-02)). The Strategy process applies each envelope with no check of its origin ([BUS-03](01-bus.md#bus-03)), and one crafted envelope stops the process before it sends cancels ([BUS-01](01-bus.md#bus-01)). A control command can set the drawdown limits to off ([CTL-01](02-control.md#ctl-01)). The viewer server gives strategy data and strategy control to each local process, and to a hostile website through DNS rebinding ([CTL-04](02-control.md#ctl-04), [CTL-05](02-control.md#ctl-05), [CTL-02](02-control.md#ctl-02), [CTL-03](02-control.md#ctl-03)).
 4. **A market participant can stop or mislead a component with data that the participant controls.** Examples are fill sizes that stop the Crystal adapter ([CHN-11](04-chain.md#chn-11)), a fill against a liquidation order that stops the Lighter adapter ([VEN-04](05-venue-api.md#ven-04)), one oversized request that stops each Perpl venue in forwarded mode ([CHN-08](04-chain.md#chn-08)), and dust swaps or dust positions that make a recorder publish a selected price or do unbounded work ([REC-06](07-recorders.md#rec-06), [REC-08](07-recorders.md#rec-08), [REC-12](07-recorders.md#rec-12)). A liquidity position with a very narrow price range makes the book price Signals of a pool NaN or infinite ([RSK-05](06-risk.md#rsk-05)).
 5. **Market data can be stale or wrong while the Feed stays valid.** The feed age check uses only the recorder receive time ([REC-05](07-recorders.md#rec-05)), minute book images release the stale-feed hold for a frozen book ([REC-03](07-recorders.md#rec-03)), and the Bybit recorder publishes trades that are not book trades ([REC-09](07-recorders.md#rec-09)).
-6. **Resting orders can outlive the checks that must cancel them.** A refused or unsent batch leaves cancels marked as sent ([RSK-02](06-risk.md#rsk-02)), a stored transport fault blocks the sweep after a fatal error ([CHN-06](04-chain.md#chn-06)), a Feed that loses its seed holds the Actors but cancels nothing ([RSK-01](06-risk.md#rsk-01)), and a lost KURU2 maker fill is not reconciled ([CHN-10](04-chain.md#chn-10)). An error in one order event makes the Strategy process drop the other events of the same poll, and the shutdown then does not cancel the orders of those events ([RSK-07](06-risk.md#rsk-07)).
+6. **Resting orders can outlive the checks that must cancel them.** A refused or unsent batch leaves cancels marked as sent ([RSK-02](06-risk.md#rsk-02)), a stored transport fault blocks the sweep after a fatal error ([CHN-06](04-chain.md#chn-06)), a Feed that loses its seed holds the Actors but cancels nothing ([RSK-01](06-risk.md#rsk-01)), and a lost KURU2 maker fill is not reconciled ([CHN-10](04-chain.md#chn-10)). An error in one order event makes the Strategy process drop the other events of the same poll, and the shutdown then does not cancel the orders of those events ([RSK-07](06-risk.md#rsk-07)). A short fault of forwarded order entry makes the cancel reject policy end the Strategy process while orders still rest ([RSK-08](06-risk.md#rsk-08)).
 7. **A host gives each service the secrets of each other service.** One service user builds the code and runs each recorder, each job, and each Strategy process, with no sandbox ([DEP-01](09-deploy.md#dep-01)). Remote research jobs run as root by default and execute code that the service user owns ([DEP-02](09-deploy.md#dep-02)). The wallet lock directory is world-writable ([KEY-01](03-keys.md#key-01)), and the release bundle has a fixed path in `/tmp` ([DEP-05](09-deploy.md#dep-05)).
 8. **The data tools write and upload where remote data tells them to.** A fetch writes each segment to the path that a manifest gives ([DAT-01](08-data-files.md#dat-01)), and on a recording host the fetched files go into the tree that the on-chain recorder trusts at its next start ([REC-07](07-recorders.md#rec-07)). The upload job copies each local path that a segment index row names ([DAT-05](08-data-files.md#dat-05)), the manifest archive extraction follows a symbolic link out of its destination ([DAT-04](08-data-files.md#dat-04)), and a simulation or sampling spec writes files at any path ([DAT-03](08-data-files.md#dat-03), [DAT-02](08-data-files.md#dat-02)).
 9. **The repository does not protect its default branch, and its history and branches hold confidential data.** No rule blocks a direct change of `main` ([SUP-02](11-supply-chain.md#sup-02)). The history of `main` names production strategies with their parameters ([DIS-01](12-disclosure.md#dis-01)). Two unmerged branches hold the design, the limits, and the incident history of a separate private trading system ([DIS-02](12-disclosure.md#dis-02)), and the other branches keep the history of `main` reachable after a rewrite ([DIS-05](12-disclosure.md#dis-05)). No branch holds a private key or a credential that the review found.
@@ -206,6 +206,7 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [RSK-05](06-risk.md#rsk-05) | Medium | Verified | CurveRange::solve gives infinite liquidity for a very narrow price range, so the book price Signals of a CLMM pool become NaN or infinite |
 | [RSK-06](06-risk.md#rsk-06) | Medium | Verified | No bound limits the distance of an order price from the book of the traded instrument, and Actors use each valid fair value without a check |
 | [RSK-07](06-risk.md#rsk-07) | Medium | Verified | StrategyRunner::poll_venue drops the remaining order events of a poll after the first error, and the shutdown then does not cancel orders that the venue accepted |
+| [RSK-08](06-risk.md#rsk-08) | Medium | Verified | The cancel reject policy counts `NotSent` and `OrderNotLive` cancel rejects, so a short fault of Perpl forwarded order entry ends the strategy process with orders resting and no sweep |
 | [SUP-02](11-supply-chain.md#sup-02) | Medium | Verified | The default branch has no protection: code owner review, the Tests check, and the CLA status do not block a change that prod hosts then pull and build |
 | [VEN-01](05-venue-api.md#ven-01) | Medium | Verified | HelloTrade fills settled from the order history get a fee 10,000 times too large |
 | [VEN-02](05-venue-api.md#ven-02) | Medium | Verified | Resting orders stay on Lighter and HelloTrade after a fatal stop when the closing cancel-all fails, for a maximum of 28 or 30 days |
@@ -345,27 +346,29 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [ROB-05](13-robustness.md#rob-05) | Low | Verified | A full data file system puts each recorder in a 5 s restart loop, and the strategy process continues to trade with no post-trade records and no strategy log file |
 | [ROB-06](13-robustness.md#rob-06) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
 | [ROB-07](13-robustness.md#rob-07) | Low | Verified | A Perpl change that lands on a later order with a reused order number stops the venue |
-| [RSK-08](06-risk.md#rsk-08) | Low | Verified | A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks |
-| [RSK-09](06-risk.md#rsk-09) | Low | Verified | A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel |
-| [RSK-10](06-risk.md#rsk-10) | Low | Verified | A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so |
-| [RSK-11](06-risk.md#rsk-11) | Low | Verified | Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset |
-| [RSK-12](06-risk.md#rsk-12) | Low | Verified | Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields |
-| [RSK-13](06-risk.md#rsk-13) | Low | Verified | EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples |
-| [RSK-14](06-risk.md#rsk-14) | Low | Verified | Graceful shutdown returns a success status while orders are still open |
-| [RSK-15](06-risk.md#rsk-15) | Low | Verified | HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names |
-| [RSK-16](06-risk.md#rsk-16) | Low | Verified | One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid |
-| [RSK-17](06-risk.md#rsk-17) | Low | Verified | SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels |
-| [RSK-18](06-risk.md#rsk-18) | Low | Verified | A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control |
-| [RSK-19](06-risk.md#rsk-19) | Low | Verified | An order event cycle uses the venue timestamp as the current time for reject cooldowns, rate-limit waits, and the PnL mark resume delay |
-| [RSK-20](06-risk.md#rsk-20) | Low | Verified | Feed age, feed silence, gap holds, and trading hours use the wall clock, so a clock step hides a stale or silent Feed |
-| [RSK-21](06-risk.md#rsk-21) | Low | Verified | Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN |
-| [RSK-22](06-risk.md#rsk-22) | Low | Verified | Some config sections accept unknown keys, and all sections accept duplicate keys without an error |
-| [RSK-23](06-risk.md#rsk-23) | Low | Verified | The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid |
-| [RSK-24](06-risk.md#rsk-24) | Low | Verified | The auto-ratio relative price recipe has no limit on its ratio, and its tolerance is an absolute price difference |
-| [RSK-25](06-risk.md#rsk-25) | Low | Verified | The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity |
-| [RSK-26](06-risk.md#rsk-26) | Low | Verified | The order manager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning |
-| [RSK-27](06-risk.md#rsk-27) | Low | Verified | The submit reject policy drops a blocked modify and sends no cancel, so a Quoter in `modify` mode keeps an order that it must move |
-| [RSK-28](06-risk.md#rsk-28) | Low | Verified | Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with |
+| [RSK-09](06-risk.md#rsk-09) | Low | Verified | A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks |
+| [RSK-10](06-risk.md#rsk-10) | Low | Verified | A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel |
+| [RSK-11](06-risk.md#rsk-11) | Low | Verified | A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so |
+| [RSK-12](06-risk.md#rsk-12) | Low | Verified | Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset |
+| [RSK-13](06-risk.md#rsk-13) | Low | Verified | Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields |
+| [RSK-14](06-risk.md#rsk-14) | Low | Verified | EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples |
+| [RSK-15](06-risk.md#rsk-15) | Low | Verified | Graceful shutdown returns a success status while orders are still open |
+| [RSK-16](06-risk.md#rsk-16) | Low | Verified | HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names |
+| [RSK-17](06-risk.md#rsk-17) | Low | Verified | One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid |
+| [RSK-18](06-risk.md#rsk-18) | Low | Verified | SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels |
+| [RSK-19](06-risk.md#rsk-19) | Low | Verified | The burst stop of the submit reject policy counts the `NotSent` rejects of a venue reconnect, so one connection loss can set `Stopped` mode |
+| [RSK-20](06-risk.md#rsk-20) | Low | Verified | A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control |
+| [RSK-21](06-risk.md#rsk-21) | Low | Verified | An order event cycle uses the venue timestamp as the current time for reject cooldowns, rate-limit waits, and the PnL mark resume delay |
+| [RSK-22](06-risk.md#rsk-22) | Low | Verified | Feed age, feed silence, gap holds, and trading hours use the wall clock, so a clock step hides a stale or silent Feed |
+| [RSK-23](06-risk.md#rsk-23) | Low | Verified | No control limits the order rate, the gas spend, or the venue request budget, and no native balance is kept for cancels |
+| [RSK-24](06-risk.md#rsk-24) | Low | Verified | Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN |
+| [RSK-25](06-risk.md#rsk-25) | Low | Verified | Some config sections accept unknown keys, and all sections accept duplicate keys without an error |
+| [RSK-26](06-risk.md#rsk-26) | Low | Verified | The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid |
+| [RSK-27](06-risk.md#rsk-27) | Low | Verified | The auto-ratio relative price recipe has no limit on its ratio, and its tolerance is an absolute price difference |
+| [RSK-28](06-risk.md#rsk-28) | Low | Verified | The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity |
+| [RSK-29](06-risk.md#rsk-29) | Low | Verified | The order manager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning |
+| [RSK-30](06-risk.md#rsk-30) | Low | Verified | The submit reject policy drops a blocked modify and sends no cancel, so a Quoter in `modify` mode keeps an order that it must move |
+| [RSK-31](06-risk.md#rsk-31) | Low | Verified | Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with |
 | [SUP-03](11-supply-chain.md#sup-03) | Low | Verified | Host builds, release builds, the Python wrappers, and the Vercel install do not enforce the lockfile |
 | [SUP-04](11-supply-chain.md#sup-04) | Low | Verified | One repository-wide concurrency group lets comment events cancel pending CLA runs, so statuses and signature records are lost |
 | [SUP-05](11-supply-chain.md#sup-05) | Low | Verified | The CLA check trusts commit author data that is not authenticated, reads at most 250 commits, and exempts bot logins that a commit author can copy |
@@ -387,23 +390,25 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [VEN-05](05-venue-api.md#ven-05) | Low | Verified | After a lost Hyperliquid connection, resting orders stay on the book for more than 1 minute before a cancel attempt, and without limit when REST also fails |
 | [VEN-06](05-venue-api.md#ven-06) | Low | Verified | HelloTrade adapter ignores an Executed report for an order that it no longer tracks |
 | [VEN-07](05-venue-api.md#ven-07) | Low | Verified | Hyperliquid fills that the adapter counted are not reported when a later entry of the same message is fatal |
-| [VEN-08](05-venue-api.md#ven-08) | Low | Verified | Hyperliquid order entry has no deadline for post replies and no check for a lost fill or order update |
-| [VEN-09](05-venue-api.md#ven-09) | Low | Verified | MultiLiveVenue does not pass cancel_all on, so the shutdown cancels of the Strategy go as one cancel for each known order and an order that the Strategy does not know can stay on the book |
-| [VEN-10](05-venue-api.md#ven-10) | Low | Verified | The Lighter position readers take a missing or unusual sign value as a long position |
-| [VEN-11](05-venue-api.md#ven-11) | Low | Verified | The Lighter trade history read in recovery has no page limit and no deadline |
-| [VEN-12](05-venue-api.md#ven-12) | Low | Verified | `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy |
-| [VEN-13](05-venue-api.md#ven-13) | Low | Verified | HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce |
-| [VEN-14](05-venue-api.md#ven-14) | Low | Verified | Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid |
-| [VEN-15](05-venue-api.md#ven-15) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
-| [VEN-16](05-venue-api.md#ven-16) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
-| [VEN-17](05-venue-api.md#ven-17) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
-| [VEN-18](05-venue-api.md#ven-18) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
-| [VEN-19](05-venue-api.md#ven-19) | Low | Verified | Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing |
-| [VEN-20](05-venue-api.md#ven-20) | Low | Verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
-| [VEN-21](05-venue-api.md#ven-21) | Low | Verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
-| [VEN-22](05-venue-api.md#ven-22) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
-| [VEN-23](05-venue-api.md#ven-23) | Low | Verified | HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source |
-| [VEN-24](05-venue-api.md#ven-24) | Low | Verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
+| [VEN-08](05-venue-api.md#ven-08) | Low | Verified | Hyperliquid order entry checks the tick against the five-figure price rule only at startup, so a price move across a power of ten causes local-check rejects and Stopped mode |
+| [VEN-09](05-venue-api.md#ven-09) | Low | Verified | Hyperliquid order entry has no deadline for post replies and no check for a lost fill or order update |
+| [VEN-10](05-venue-api.md#ven-10) | Low | Verified | MultiLiveVenue does not pass cancel_all on, so the shutdown cancels of the Strategy go as one cancel for each known order and an order that the Strategy does not know can stay on the book |
+| [VEN-11](05-venue-api.md#ven-11) | Low | Verified | The Lighter position readers take a missing or unusual sign value as a long position |
+| [VEN-12](05-venue-api.md#ven-12) | Low | Verified | The Lighter trade history read in recovery has no page limit and no deadline |
+| [VEN-13](05-venue-api.md#ven-13) | Low | Verified | `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy |
+| [VEN-14](05-venue-api.md#ven-14) | Low | Verified | HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce |
+| [VEN-15](05-venue-api.md#ven-15) | Low | Verified | Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid |
+| [VEN-16](05-venue-api.md#ven-16) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
+| [VEN-17](05-venue-api.md#ven-17) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
+| [VEN-18](05-venue-api.md#ven-18) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
+| [VEN-19](05-venue-api.md#ven-19) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
+| [VEN-20](05-venue-api.md#ven-20) | Low | Verified | Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing |
+| [VEN-21](05-venue-api.md#ven-21) | Low | Verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
+| [VEN-22](05-venue-api.md#ven-22) | Low | Verified | The Lighter adapter gives each cancel of a refused batch the reject reason of the refused order, not BatchRolledBack, so the cancel reject policy counts the cancel and no cancel recovery follows |
+| [VEN-23](05-venue-api.md#ven-23) | Low | Verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
+| [VEN-24](05-venue-api.md#ven-24) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
+| [VEN-25](05-venue-api.md#ven-25) | Low | Verified | HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source |
+| [VEN-26](05-venue-api.md#ven-26) | Low | Verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
 | [WEB-01](10-web.md#web-01) | Low | Verified | The Data Dashboard API sends a wildcard CORS header, and the local dev server does no Host or Origin check |
 | [WEB-02](10-web.md#web-02) | Low | Verified | The Data Dashboard deployment sets no security response headers, and the pages depend on inline scripts |
 | [WEB-03](10-web.md#web-03) | Low | Verified | The Signal Viewer HTTP server has no authentication, so each local account can read the trace |
@@ -456,16 +461,16 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [ROB-13](13-robustness.md#rob-13) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
 | [ROB-14](13-robustness.md#rob-14) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
 | [ROB-15](13-robustness.md#rob-15) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
-| [RSK-29](06-risk.md#rsk-29) | Info | Verified | A duplicate instrument in `strategy.feeds` passes config validation and causes a panic when the Engine is built |
-| [RSK-30](06-risk.md#rsk-30) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and gives no warning when they are absent |
-| [RSK-31](06-risk.md#rsk-31) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
+| [RSK-32](06-risk.md#rsk-32) | Info | Verified | A duplicate instrument in `strategy.feeds` passes config validation and causes a panic when the Engine is built |
+| [RSK-33](06-risk.md#rsk-33) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and gives no warning when they are absent |
+| [RSK-34](06-risk.md#rsk-34) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
 | [SUP-21](11-supply-chain.md#sup-21) | Info | Verified | No CI job runs the Data Dashboard tests that guard its security controls |
 | [SUP-22](11-supply-chain.md#sup-22) | Info | Verified | The build commit stamp does not show all build inputs, and a source tree in a different repository gets the commit of that repository |
 | [SUP-23](11-supply-chain.md#sup-23) | Info | Verified | The install instructions name two different GitHub organizations for the repository |
-| [VEN-25](05-venue-api.md#ven-25) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
-| [VEN-26](05-venue-api.md#ven-26) | Info | Verified | Requests that queue during a venue reconnect get no send times, thus their action records are not written |
-| [VEN-27](05-venue-api.md#ven-27) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
-| [VEN-28](05-venue-api.md#ven-28) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
+| [VEN-27](05-venue-api.md#ven-27) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
+| [VEN-28](05-venue-api.md#ven-28) | Info | Verified | Requests that queue during a venue reconnect get no send times, thus their action records are not written |
+| [VEN-29](05-venue-api.md#ven-29) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
+| [VEN-30](05-venue-api.md#ven-30) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
 | [WEB-14](10-web.md#web-14) | Info | Verified | A request target that the URL parser refuses stops the Data Dashboard dev server |
 | [WEB-15](10-web.md#web-15) | Info | Verified | The Signal Viewer expands a shared signal graph into a full tree, thus a small crafted strategy file causes exponential CPU, memory, and disk use |
 | [WEB-16](10-web.md#web-16) | Info | Verified | The coverage endpoint sends loosely validated `start`, `end`, and `exchange` values to Postgres, so a caller can cause database errors and error-log entries |

@@ -220,6 +220,8 @@ The Databento recorder builds the vendor live client with an API key and a datas
 
 **Verification.** Four verifiers examined this weakness and all confirmed the plain transport and the path from a forged record to the live stream. Three rate it medium and one rates it high because forged timestamps also defeat the stale check; this entry uses medium, because the attack needs a position on the internet path and a strategy config that the repository does not contain. The verifiers corrected the impact (the API key does not leak, and a relay gives one session, not control of the account). The writer of this entry did not read the crate source; the verifiers report that the crate archive agrees with the checksum at Cargo.lock:677.
 
+**Related entries.** [REC-17](#rec-17), [REC-25](#rec-25)
+
 <a id="rec-05"></a>
 ### REC-05 · Medium · The feed age check for off-chain venues uses only the recorder receive time, so a delayed venue stream stays valid
 
@@ -551,6 +553,8 @@ The on-chain recorder core buffers each decoded row of the open 15-minute window
 
 **Verification.** Two verifiers examined the weakness and confirmed each quoted line, the missing limit, and the restart loop, with severity medium. They corrected the calibration: the gas cost and the row size are estimates that the repository cannot confirm, and the main impact is a repeating stop of one venue recorder, not a host failure. A second reviewer reported the same path for Perpl with no verdict; the code supports its statements that this entry uses.
 
+**Related entries.** [DEP-20](09-deploy.md#dep-20), [REC-25](#rec-25), [REC-29](#rec-29)
+
 <a id="rec-13"></a>
 ### REC-13 · Low · A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay
 
@@ -654,6 +658,8 @@ The recorder reads each record with `record.get::<T>()`, which contains an `asse
 **Recommendation.** In crates/market_data/src/databento.rs:230-234 and crates/market_data/src/databento/config.rs:140-145, replace `record.get::<T>()` with `record.try_get::<T>()` (or compare `record.record_size()` with the size of the type first) and return an error, not a panic. Refuse a record whose `record_size()` is not a multiple of 8 before the recorder reads it. Report the panics in the client log path, the version upgrade path, and the metadata decoder, and the alignment check that is only a debug assertion, to the Databento maintainers. Use an encrypted and authenticated path to the gateway when the vendor supplies one.
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low from the recorder code and the locked crate sources. The verifier corrected these points: on the upgrade path the panic comes from the `assert!` in `get`, not from the `unwrap`; the two symbol check lines are reachable only in limited cases; and the alignment path needs a record type that the recorder ignores. The writer of this entry checked the repository lines only; the crate sources are not in the repository.
+
+**Related entries.** [REC-04](#rec-04), [REC-25](#rec-25)
 
 <a id="rec-18"></a>
 ### REC-18 · Low · A silent monadNewHeads websocket stops on-chain recording with no error and no restart
@@ -825,6 +831,8 @@ The recorder calls `client.start()` before its `tokio::select!` loop, with no ti
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low from the recorder code and the locked crate sources. The verifier corrected these points: a symbol length of 0 gives no multiplier (1 is the minimum), the attacker must send the full N bytes, the peak is short for each session, and two of the cited Cargo.lock checksum lines belong to other crates. The writer of this entry checked the repository lines only; the crate sources are not in the repository.
 
+**Related entries.** [DEP-20](09-deploy.md#dep-20), [REC-04](#rec-04), [REC-12](#rec-12), [REC-17](#rec-17), [REC-29](#rec-29)
+
 <a id="rec-26"></a>
 ### REC-26 · Low · The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp
 
@@ -908,6 +916,8 @@ The recorders put the full text of a venue websocket frame or REST error body in
 **Recommendation.** Add `MemoryMax` (and `MemoryHigh`) to the recorder unit that `src/algo_trading/deployment/services.py` generates, as the LiveViewer unit has. In `connect_websocket`, set `max_message_size` and `max_frame_size` to a value that fits the largest valid venue message. Read REST bodies with a byte limit in `market_rest::get_json` and in the Binance depth snapshot client. Limit the unknown field report to a fixed number of names, and cut venue text to a fixed length in errors.
 
 **Verification.** Two verifiers examined the weakness and confirmed it at severity low with no corrections. They confirmed the library limits of 64 MiB for a message and 16 MiB for a frame from the pinned crate version. A third report of the same weakness has no verdict; its statements are used only where the two confirmed members support them.
+
+**Related entries.** [DEP-20](09-deploy.md#dep-20), [REC-12](#rec-12), [REC-25](#rec-25)
 
 <a id="rec-30"></a>
 ### REC-30 · Low · A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits

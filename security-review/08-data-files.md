@@ -788,7 +788,7 @@ The replay readers copy Avro `double` prices and sizes into book updates with no
 
 **Verification.** Two verifiers examined the weakness, one for each member, and each confirmed it at severity info. One verifier corrected the panic condition: the simulated order must join the level while the quantity is finite, and in the other case the queue position holds NaN with no panic; the same path also applies to level changes.
 
-**Related entries.** [RSK-23](06-risk.md#rsk-23)
+**Related entries.** [RSK-26](06-risk.md#rsk-26)
 
 <a id="dat-31"></a>
 ### DAT-31 · Info · The Kuru backpopulate script sends ClickHouse Basic credentials on a cleartext http URL

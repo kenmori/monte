@@ -61,7 +61,7 @@ The history of main (969 commits at 471d225f) holds commit messages and earlier 
 
 **Verification.** Two verifiers read each cited commit and earlier file version, and both confirmed the weakness at medium with changes. They corrected these points: the repository does not prove that the earlier registry example, the earlier runtime config example, and a directory name in the current docs are production data; the wallet identification is an inference that applies only to on-chain venues and no verifier examined chain data; the attacker can estimate quotes but not predict them exactly. They added the account ID value in the current tree and the exposure of pull-request text.
 
-**Related entries.** [DIS-09](#dis-09), [DIS-10](#dis-10), [DIS-11](#dis-11), [DIS-12](#dis-12), [DIS-15](#dis-15)
+**Related entries.** [DIS-05](#dis-05), [DIS-09](#dis-09), [DIS-10](#dis-10), [DIS-11](#dis-11), [DIS-12](#dis-12), [DIS-15](#dis-15)
 
 <a id="dis-02"></a>
 ### DIS-02 · Medium · Two unmerged remote branches hold the design, the guard limits, and the incident history of a separate private production trading system
@@ -103,6 +103,8 @@ Two remote branches that main does not contain describe a separate private produ
 
 **Verification.** Two verifiers examined the branches and confirmed the weakness with changes; both gave medium at the low end. They corrected the name count (33 lines in strategy_migration.md, 4 lines in phase_0_5_findings.md, 3 commit messages), showed that the ID at strategy_migration.md:306 is a planned strategy name, removed .claude/CLAUDE.md from the sensitive files, added phase_0_5_findings.md and two code files as the more sensitive content, and marked the timing attack on stale quotes as not proven. The writer of this entry confirmed each cited line with git show on the two branches.
 
+**Related entries.** [DIS-04](#dis-04), [DIS-05](#dis-05), [DIS-13](#dis-13)
+
 <a id="dis-03"></a>
 ### DIS-03 · Low · Backfill and fixture tools take the RPC URL as an argument and print it in the plan
 
@@ -143,6 +145,8 @@ Four branches hold data that is in no commit of main: the internal host name and
 
 **Verification.** One verifier read each cited object on its branch and confirmed the content. The verifier corrected these points: all locations are on branches and not on main, the legacy deployment host name and the second personal address are already in the main history, the branches add a second workstation account name to the one in main, and the possible path around the sign-on is a question for the owners that the repository cannot confirm.
 
+**Related entries.** [DIS-02](#dis-02), [DIS-05](#dis-05), [DIS-13](#dis-13)
+
 <a id="dis-05"></a>
 ### DIS-05 · Low · Remote branches and pull request refs keep the confidential content of the main history reachable after a rewrite of main
 
@@ -162,6 +166,8 @@ Each sensitive commit of the main history is an ancestor of many other branch ti
 **Recommendation.** Do not change the visibility of this repository. Create a new public repository and push only a reviewed main branch with a clean history. If the current repository must become public: delete all branches other than main, create `cla-signatures` again as an orphan branch that holds only `.github/cla-signatures.json` (the `ensureSignatureBranch` function in `.github/workflows/cla.yml` accepts a branch that exists), and ask the hosting service to remove the pull request refs and the cached commits. Read the pull request descriptions and review comments for strategy IDs, addresses, and incident data before the release.
 
 **Verification.** One verifier ran the git commands again and confirmed the ref counts, the ancestor counts, the branch-only commit messages, and the three file lines; the verifier corrected the file locations to branch commits and made the label of one commit more accurate. The verifier gave line 38 for the workflow constant, but the code at commit 471d225f has it at line 39, as the writer of this entry confirmed. The counts exclude two documentation branches that this review did not read (291 refs and 697 commits with them), and the statement about pull request refs comes from general knowledge of the hosting service, not from the repository.
+
+**Related entries.** [DIS-01](#dis-01), [DIS-02](#dis-02), [DIS-04](#dis-04), [DIS-09](#dis-09), [DIS-13](#dis-13), [SUP-13](11-supply-chain.md#sup-13)
 
 <a id="dis-06"></a>
 ### DIS-06 · Low · The Data Dashboard function writes the full DATABASE_URL, with the password, to the function log when the driver cannot parse the URL
@@ -245,7 +251,7 @@ Body line 10 of the message of commit 0825dfee on main gives a host alias togeth
 
 **Verification.** One verifier examined the weakness and confirmed that the address is in the commit message, that it is global, and that no other commit message on main and no file at HEAD holds a global address of this type. The verifier corrected the locations (the leak is in the commit message only; the cited files are context), added the second commit on a remote branch, and noted that the provider range of the address and the scan of all history blobs are not checked. The writer of this entry confirmed the message line, the second commit, and the cited file lines.
 
-**Related entries.** [DIS-01](#dis-01), [DIS-10](#dis-10), [DIS-12](#dis-12), [DIS-15](#dis-15)
+**Related entries.** [DIS-01](#dis-01), [DIS-05](#dis-05), [DIS-10](#dis-10), [DIS-12](#dis-12), [DIS-15](#dis-15)
 
 <a id="dis-10"></a>
 ### DIS-10 · Low · Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator
@@ -332,6 +338,8 @@ The remote branch fix/https-rpc-relay-urls has 3 commits that main does not have
 **Recommendation.** Before the release, merge the branch fix/https-rpc-relay-urls, so that `rpc_url` in crates/venues/src/evm/fees.rs and `base_url` in crates/venues/src/kuru/v2/relay.rs call `secure_url::require_secure_url`. If the owners do not merge it, delete the branch. Compare each other remaining fix branch with main: merge the fix, or delete the branch, or record why main does not need it.
 
 **Verification.** One verifier examined the weakness and confirmed it with the severity info. The verifier corrected the locations: crates/venues/src/secure_url.rs is on the branch only, the line crates/venues/src/evm/fees.rs:260 is a test line, and the production code that accepts the value is crates/venues/src/evm/fees.rs:31-37. The writer of this entry confirmed the 3 branch commits, the branch module text, and that main has no `secure_url` module. The claim that five other fix branches have equivalent code on main is not confirmed and is not in this entry.
+
+**Related entries.** [CHN-17](04-chain.md#chn-17), [CHN-19](04-chain.md#chn-19), [DIS-02](#dis-02), [DIS-04](#dis-04), [DIS-05](#dis-05)
 
 <a id="dis-14"></a>
 ### DIS-14 · Info · Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication

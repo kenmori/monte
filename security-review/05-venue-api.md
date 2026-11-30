@@ -11,27 +11,29 @@ This file has the findings with the prefix `VEN` of the security review of commi
 | [VEN-05](#ven-05) | Low | Verified | After a lost Hyperliquid connection, resting orders stay on the book for more than 1 minute before a cancel attempt, and without limit when REST also fails |
 | [VEN-06](#ven-06) | Low | Verified | HelloTrade adapter ignores an Executed report for an order that it no longer tracks |
 | [VEN-07](#ven-07) | Low | Verified | Hyperliquid fills that the adapter counted are not reported when a later entry of the same message is fatal |
-| [VEN-08](#ven-08) | Low | Verified | Hyperliquid order entry has no deadline for post replies and no check for a lost fill or order update |
-| [VEN-09](#ven-09) | Low | Verified | MultiLiveVenue does not pass cancel_all on, so the shutdown cancels of the Strategy go as one cancel for each known order and an order that the Strategy does not know can stay on the book |
-| [VEN-10](#ven-10) | Low | Verified | The Lighter position readers take a missing or unusual sign value as a long position |
-| [VEN-11](#ven-11) | Low | Verified | The Lighter trade history read in recovery has no page limit and no deadline |
-| [VEN-12](#ven-12) | Low | Verified | `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy |
-| [VEN-13](#ven-13) | Low | Verified | HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce |
-| [VEN-14](#ven-14) | Low | Verified | Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid |
-| [VEN-15](#ven-15) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
-| [VEN-16](#ven-16) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
-| [VEN-17](#ven-17) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
-| [VEN-18](#ven-18) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
-| [VEN-19](#ven-19) | Low | Verified | Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing |
-| [VEN-20](#ven-20) | Low | Verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
-| [VEN-21](#ven-21) | Low | Verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
-| [VEN-22](#ven-22) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
-| [VEN-23](#ven-23) | Low | Verified | HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source |
-| [VEN-24](#ven-24) | Low | Verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
-| [VEN-25](#ven-25) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
-| [VEN-26](#ven-26) | Info | Verified | Requests that queue during a venue reconnect get no send times, thus their action records are not written |
-| [VEN-27](#ven-27) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
-| [VEN-28](#ven-28) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
+| [VEN-08](#ven-08) | Low | Verified | Hyperliquid order entry checks the tick against the five-figure price rule only at startup, so a price move across a power of ten causes local-check rejects and Stopped mode |
+| [VEN-09](#ven-09) | Low | Verified | Hyperliquid order entry has no deadline for post replies and no check for a lost fill or order update |
+| [VEN-10](#ven-10) | Low | Verified | MultiLiveVenue does not pass cancel_all on, so the shutdown cancels of the Strategy go as one cancel for each known order and an order that the Strategy does not know can stay on the book |
+| [VEN-11](#ven-11) | Low | Verified | The Lighter position readers take a missing or unusual sign value as a long position |
+| [VEN-12](#ven-12) | Low | Verified | The Lighter trade history read in recovery has no page limit and no deadline |
+| [VEN-13](#ven-13) | Low | Verified | `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy |
+| [VEN-14](#ven-14) | Low | Verified | HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce |
+| [VEN-15](#ven-15) | Low | Verified | Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid |
+| [VEN-16](#ven-16) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
+| [VEN-17](#ven-17) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
+| [VEN-18](#ven-18) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
+| [VEN-19](#ven-19) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
+| [VEN-20](#ven-20) | Low | Verified | Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing |
+| [VEN-21](#ven-21) | Low | Verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
+| [VEN-22](#ven-22) | Low | Verified | The Lighter adapter gives each cancel of a refused batch the reject reason of the refused order, not BatchRolledBack, so the cancel reject policy counts the cancel and no cancel recovery follows |
+| [VEN-23](#ven-23) | Low | Verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
+| [VEN-24](#ven-24) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
+| [VEN-25](#ven-25) | Low | Verified | HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source |
+| [VEN-26](#ven-26) | Low | Verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
+| [VEN-27](#ven-27) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
+| [VEN-28](#ven-28) | Info | Verified | Requests that queue during a venue reconnect get no send times, thus their action records are not written |
+| [VEN-29](#ven-29) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
+| [VEN-30](#ven-30) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
 
 <a id="ven-01"></a>
 ### VEN-01 · Medium · HelloTrade fills settled from the order history get a fee 10,000 times too large
@@ -112,7 +114,7 @@ A resting order has a fixed lifetime of 28 days on Lighter and 30 days on HelloT
 
 **Verification.** Two verifiers examined the weakness and each confirmed it with changes at medium. They corrected these points: 28 and 30 days are upper limits and the exposure ends when an operator acts, the closing attempt follows 60 seconds of cancel-all retries in recovery, a rate limit is a second fault and not the cause of the fatal, and the HelloTrade page has a wrong `No reconnect` statement. The writer of this entry did not keep one verifier statement, that a live graceful shutdown already sends one `cancelAll`: in a live run the Strategy sends one cancel for each order, because `MultiLiveVenue` has no `cancel_all` (crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:200, crates/execution/src/venue.rs:89).
 
-**Related entries.** [VEN-05](#ven-05), [VEN-09](#ven-09), [VEN-21](#ven-21), [VEN-25](#ven-25)
+**Related entries.** [VEN-05](#ven-05), [VEN-10](#ven-10), [VEN-14](#ven-14), [VEN-20](#ven-20), [VEN-23](#ven-23), [VEN-27](#ven-27)
 
 <a id="ven-03"></a>
 ### VEN-03 · Medium · The Lighter connection renewal drops messages, and a fill in the renewal window is not counted
@@ -213,7 +215,7 @@ The session finds a silent connection only on a 20 s heartbeat tick against a 50
 
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low. The verifier corrected the times: detection takes 50 s to 70 s, and a reconnect attempt in progress at the 60 s limit can continue for its connect and handshake timeouts, so the time before the REST sweep can be more than 2 minutes. The verifier also corrected the documentation quote to docs/venues/order-entry/hyperliquid.md:142.
 
-**Related entries.** [VEN-02](#ven-02), [VEN-21](#ven-21)
+**Related entries.** [VEN-02](#ven-02), [VEN-23](#ven-23)
 
 <a id="ven-06"></a>
 ### VEN-06 · Low · HelloTrade adapter ignores an Executed report for an order that it no longer tracks
@@ -235,7 +237,7 @@ The HelloTrade adapter drops an Executed report with no event when the trader or
 
 **Verification.** One verifier examined the weakness and confirmed the silent return for an ID in the issued range, with the severity low. The verifier corrected the impact (the order manager already removes a repeated matchId and refuses an overfill), made the path narrower (recovery sends a cancel-all before it settles), and changed the recommendation to prefer a periodic position check.
 
-**Related entries.** [RSK-26](06-risk.md#rsk-26)
+**Related entries.** [RSK-29](06-risk.md#rsk-29)
 
 <a id="ven-07"></a>
 ### VEN-07 · Low · Hyperliquid fills that the adapter counted are not reported when a later entry of the same message is fatal
@@ -260,7 +262,27 @@ The HelloTrade adapter drops an Executed report with no event when the trader or
 **Related entries.** [RSK-07](06-risk.md#rsk-07)
 
 <a id="ven-08"></a>
-### VEN-08 · Low · Hyperliquid order entry has no deadline for post replies and no check for a lost fill or order update
+### VEN-08 · Low · Hyperliquid order entry checks the tick against the five-figure price rule only at startup, so a price move across a power of ten causes local-check rejects and Stopped mode
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Hyperliquid order entry adapter (price units); Submit reject policy (run of local-check rejects)
+- Locations: `crates/venues/src/hyperliquid/units.rs:45`, `crates/venues/src/hyperliquid/units.rs:107`, `crates/venues/src/hyperliquid/live.rs:131`, `crates/venues/src/hyperliquid/orders.rs:297`, `crates/execution/src/reject.rs:82`, `crates/strategy/src/submit_reject_policy.rs:50`, `crates/strategy/src/submit_reject_policy.rs:197`, `crates/strategy/src/engine.rs:737`
+
+The Hyperliquid adapter checks the configured tick against the five-significant-figure price rule one time at startup, for the two multiples of the tick adjacent to the mid at that time. When the price later crosses a power of ten, most quote prices on that tick fail the local price check with `InvalidPrice`, and no code gives the valid price step to the Actor. Three such rejects in a row on one side, with no accepted submit, put the strategy in `Stopped` mode until an operator sets a mode and changes the tick.
+
+**Impact.** The strategy goes to `Stopped` mode: it cancels its orders and sends no new ones until an operator acts. A participant who moves the price across the boundary removes a competitor from the market at the time of the move, but the participant must pay for the move. No fund loss follows directly, because the stop is fail-safe.
+
+**Evidence.**
+
+- `crates/venues/src/hyperliquid/units.rs:45`: `if text.contains('.') && significant_figures(&text) > PRICE_SIGNIFICANT_FIGURES {` `OrderUnits::price` refuses each price that is not a whole number and has more than five significant figures. `open_order` maps the error to `RejectReason::InvalidPrice` (crates/venues/src/hyperliquid/orders.rs:297), which is a local check (crates/execution/src/reject.rs:82), and the limit for a run of local-check rejects is 3 (crates/strategy/src/submit_reject_policy.rs:50).
+- `crates/venues/src/hyperliquid/units.rs:108`: `for ticks in [near, near + 1.0] {` `check_tick_size` examines only the two multiples of the tick adjacent to the mid. `start` calls it one time (crates/venues/src/hyperliquid/live.rs:131).
+
+**Recommendation.** Make the Hyperliquid adapter give the valid price step at the current price to the Actor, or make the Quoter round a quote away from the market to the nearest valid price, so that a move across a power of ten changes the grid and does not stop the strategy. In `check_tick_size` in crates/venues/src/hyperliquid/units.rs, also examine the first multiples of the tick above the next power of ten, and write a warning at startup when the tick fails there and the boundary is near the mid.
+
+**Verification.** One verifier examined the weakness and confirmed each code fact, the default use of the live reject limits, and the severity low. The verifier made no corrections and noted that the behavior is fail-safe and that the venue page documents it.
+
+<a id="ven-09"></a>
+### VEN-09 · Low · Hyperliquid order entry has no deadline for post replies and no check for a lost fill or order update
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: Hyperliquid order state (crates/venues/src/hyperliquid/orders.rs, orders/replies.rs, orders/modify.rs); Hyperliquid trade loop (crates/venues/src/hyperliquid/live.rs)
@@ -279,8 +301,8 @@ A sent post stays in `in_flight` until a reply arrives or the connection is lost
 
 **Verification.** One verifier examined the weakness and confirmed both paths and each cited line at severity low, with no corrections. The verifier added that only the venue endpoint can drop selected messages.
 
-<a id="ven-09"></a>
-### VEN-09 · Low · MultiLiveVenue does not pass cancel_all on, so the shutdown cancels of the Strategy go as one cancel for each known order and an order that the Strategy does not know can stay on the book
+<a id="ven-10"></a>
+### VEN-10 · Low · MultiLiveVenue does not pass cancel_all on, so the shutdown cancels of the Strategy go as one cancel for each known order and an order that the Strategy does not know can stay on the book
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: MultiLiveVenue (crates/runtime/src/bin/algo_mm_bot/multi_venue.rs); ExecutionVenue trait defaults (crates/execution/src/venue.rs); HelloTrade and Lighter order entry workers
@@ -301,8 +323,8 @@ A sent post stays in `in_flight` until a reply arrives or the connection is lost
 
 **Related entries.** [VEN-02](#ven-02)
 
-<a id="ven-10"></a>
-### VEN-10 · Low · The Lighter position readers take a missing or unusual sign value as a long position
+<a id="ven-11"></a>
+### VEN-11 · Low · The Lighter position readers take a missing or unusual sign value as a long position
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: Lighter account position read (crates/venues/src/lighter/orders/settle.rs); lighter_balances in crates/venues/src/wallet_balances.rs; Starting position read (crates/runtime/src/venue_position.rs)
@@ -321,8 +343,8 @@ The two Lighter position parsers do not refuse an unknown `sign` value. The sett
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier added that the two parsers are different: the settle parser takes each negative integer as short, and the balance parser takes only -1 as short. A second reviewer reported the same weakness without a verdict.
 
-<a id="ven-11"></a>
-### VEN-11 · Low · The Lighter trade history read in recovery has no page limit and no deadline
+<a id="ven-12"></a>
+### VEN-12 · Low · The Lighter trade history read in recovery has no page limit and no deadline
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Lighter order entry recovery (crates/venues/src/lighter/live/rest.rs, crates/venues/src/lighter/live/recovery.rs); Order entry worker (crates/venues/src/worker.rs)
@@ -341,10 +363,10 @@ The two Lighter position parsers do not refuse an unknown `sign` value. The sett
 
 **Verification.** One verifier examined the weakness and confirmed all quotes, line numbers, and the severity low. The verifier corrected the impact: a strategy that fills the queue of 1024 requests gets an error and starts its shutdown, so the statement "no alarm" is correct only for a strategy that sends fewer requests. The second member has no verdict and reports the same weakness.
 
-**Related entries.** [VEN-18](#ven-18)
+**Related entries.** [VEN-19](#ven-19)
 
-<a id="ven-12"></a>
-### VEN-12 · Low · `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy
+<a id="ven-13"></a>
+### VEN-13 · Low · `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: Shared venue worker `WorkerVenue` (crates/venues/src/worker.rs); Venues that use `WorkerVenue`: Hyperliquid, Lighter, HelloTrade, and the EVM venues
@@ -363,8 +385,8 @@ The two Lighter position parsers do not refuse an unknown `sign` value. The sett
 
 **Verification.** One verifier examined one of the two reports and confirmed it at severity low, with no corrections. The second report describes the same weakness and has no verdict; its examples of panics that venue data can reach in other venues are not confirmed and are not in this entry.
 
-<a id="ven-13"></a>
-### VEN-13 · Low · HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce
+<a id="ven-14"></a>
+### VEN-14 · Low · HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/venues (HelloTrade order entry)
@@ -383,8 +405,10 @@ The two Lighter position parsers do not refuse an unknown `sign` value. The sett
 
 **Verification.** One verifier examined the weakness and confirmed each cited line and the severity low. The verifier corrected three points: the effect ends when real time is within one minute of the latched nonce, a virtual machine pause causes only the backward case, and a venue error reply without `traderOrderId` is fatal and gives the operator warning. The venue rules are known only from code comments.
 
-<a id="ven-14"></a>
-### VEN-14 · Low · Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid
+**Related entries.** [VEN-02](#ven-02), [VEN-20](#ven-20)
+
+<a id="ven-15"></a>
+### VEN-15 · Low · Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: NonceClock and HyperliquidSigner::sign (crates/venues/src/hyperliquid/signing.rs); Hyperliquid session and REST actions (crates/venues/src/hyperliquid/orders.rs, live.rs, live/recovery.rs); now_timestamp_ns (crates/venues/src/worker.rs)
@@ -403,8 +427,8 @@ Each Hyperliquid action nonce comes from the host wall clock, and `NonceClock::n
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier corrected the impact: the first case continues until the process restarts with a correct clock, and the second case blocks only a later restart after at least 100 accepted actions. The upper limit that the venue applies to a nonce is not in the repository, so the case that applies to a given clock step is not confirmed.
 
-<a id="ven-15"></a>
-### VEN-15 · Low · Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management
+<a id="ven-16"></a>
+### VEN-16 · Low · Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management
 
 - Severity: Low. Status: Verified. Category: cryptography-signing.
 - Components: Hyperliquid signing (crates/venues/src/hyperliquid/signing.rs); Hyperliquid recovery after a reconnect (crates/venues/src/hyperliquid/live/recovery.rs, crates/venues/src/hyperliquid/orders/settle.rs); Hyperliquid order state (crates/venues/src/hyperliquid/orders.rs)
@@ -423,8 +447,8 @@ Each Hyperliquid action nonce comes from the host wall clock, and `NonceClock::n
 
 **Verification.** Two verifiers examined the weakness and confirmed each quote and location, one at severity low and one at severity info for the general statement. One verifier added three corrections: the attacker must also drop the packets from the venue to the strategy on the old connection, the fatal error after the fill can come one message later when `apply_fill` parks the fill (crates/venues/src/hyperliquid/orders.rs:791), and REST actions at orders.rs:511 also have no expiry. The venue behaviors (late acceptance, 60 s close, nonce window) are not provable from the code.
 
-<a id="ven-16"></a>
-### VEN-16 · Low · Hyperliquid startup does not confirm that the signing key trades the configured account
+<a id="ven-17"></a>
+### VEN-17 · Low · Hyperliquid startup does not confirm that the signing key trades the configured account
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: Hyperliquid startup and session (crates/venues/src/hyperliquid/live.rs); Account selection (crates/runtime/src/hyperliquid.rs); Signed payload (crates/venues/src/hyperliquid/signing.rs)
@@ -443,8 +467,8 @@ Startup reads open orders, the position, and the fill and order streams from the
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with no corrections. The verifier added one later control: recovery after a lost connection reads the order status for the configured account and stops the Strategy on an order that it cannot settle. The venue behavior for API wallet actions is not proven from the repository.
 
-<a id="ven-17"></a>
-### VEN-17 · Low · Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch
+<a id="ven-18"></a>
+### VEN-18 · Low · Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: Lighter REST send (crates/venues/src/lighter/live/rest.rs); Lighter batch state (crates/venues/src/lighter/orders.rs, orders/updates.rs)
@@ -463,8 +487,8 @@ Startup reads open orders, the position, and the fill and order streams from the
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the path at severity low, with no corrections. The verifier noted that the precondition (an error status for an accepted batch) is not confirmed from the repository.
 
-<a id="ven-18"></a>
-### VEN-18 · Low · Lighter recovery applies trade history from before the process start and stops on it
+<a id="ven-19"></a>
+### VEN-19 · Low · Lighter recovery applies trade history from before the process start and stops on it
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Lighter recovery (crates/venues/src/lighter/live/rest.rs `trades_since`, live/recovery.rs); Lighter order state (crates/venues/src/lighter/orders/settle.rs `apply_trades`, orders/updates.rs `apply_trade`)
@@ -483,10 +507,10 @@ Startup reads open orders, the position, and the fill and order streams from the
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low, with no corrections. The verifier made the precondition exact: the last page that recovery reads must contain a trade that this process did not count.
 
-**Related entries.** [VEN-11](#ven-11)
+**Related entries.** [VEN-12](#ven-12)
 
-<a id="ven-19"></a>
-### VEN-19 · Low · Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing
+<a id="ven-20"></a>
+### VEN-20 · Low · Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/venues (Lighter order entry)
@@ -505,8 +529,10 @@ Each Lighter transaction signs `ExpiredAt` as the host clock time plus 599 s, an
 
 **Verification.** One verifier examined the weakness and confirmed each cited line and the severity low. The verifier added that the silent stop is conditional on the API server accepting an expired transaction, that placements expire too, and that the closing cancel-all can still succeed in the forward case. The venue rules are known only from code comments.
 
-<a id="ven-20"></a>
-### VEN-20 · Low · On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start
+**Related entries.** [VEN-02](#ven-02), [VEN-14](#ven-14), [VEN-27](#ven-27)
+
+<a id="ven-21"></a>
+### VEN-21 · Low · On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Lighter order state (crates/venues/src/lighter/orders.rs, crates/venues/src/lighter/orders/updates.rs); HelloTrade order state (crates/venues/src/hellotrade/orders.rs); Cancel-reject policy of the live loop (crates/runtime/src/bin/algo_mm_bot/live.rs)
@@ -525,8 +551,30 @@ The Lighter and HelloTrade adapters have no deadline for the outcome of an order
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low, with no correction. The verifier found that only the KURU2 code emits `RejectReason::OrderAlreadyFilled`.
 
-<a id="ven-21"></a>
-### VEN-21 · Low · The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel
+<a id="ven-22"></a>
+### VEN-22 · Low · The Lighter adapter gives each cancel of a refused batch the reject reason of the refused order, not BatchRolledBack, so the cancel reject policy counts the cancel and no cancel recovery follows
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Lighter order entry adapter (batch refusal); Cancel reject policy of the live loop (algo_mm_bot); Cancel recovery
+- Locations: `crates/venues/src/lighter/orders.rs:641`, `crates/venues/src/lighter/orders.rs:676`, `crates/venues/src/lighter/orders.rs:454`, `crates/venues/src/lighter/live.rs:326`, `crates/venues/src/lighter/live/rest.rs:108`, `crates/runtime/src/bin/algo_mm_bot/live.rs:534`, `crates/execution/src/transitions.rs:85`, `crates/strategy/src/cancel_recovery.rs:22`
+
+The Lighter adapter sends the cancel and the new order of a reprice in one batch. When the API server refuses the batch because of the new order (margin, or a price, size, or order code), the adapter emits `CancelRejected` for the cancel with the reason of the order, not `BatchRolledBack`. Cancel recovery then sends no separate cancel, the old quote rests again, and the cancel reject policy counts the reject; the third counted reject for the same order starts a graceful shutdown of the strategy process.
+
+**Impact.** A quote that the Quoter must remove stays on the book for a maximum of three reprice attempts, and other participants can fill it at the old price. Then the strategy process does a graceful shutdown, which cancels the orders, and it does not quote again until an operator starts it. The count for an order has no time window.
+
+**Evidence.**
+
+- `crates/venues/src/lighter/orders.rs:643`: `self.refuse(entry, reason.clone(), now, &mut events);` `on_send_reply` applies the one reason of the refused batch to each entry. The reason comes from `refusal_reason` (orders.rs:641), which never returns `BatchRolledBack`. `refuse` then emits `OrderEvent::CancelRejected` with that reason for a cancel entry (orders.rs:676).
+- `crates/runtime/src/bin/algo_mm_bot/live.rs:522`: `reason: RejectReason::BatchRolledBack | RejectReason::RateLimited(_),` The cancel reject policy exempts only these reasons, and `OrderAlreadyFilled` in the next arm. It counts each other `CancelRejected`, and the third one for an order sets the shutdown reason (live.rs:539). Cancel recovery acts only on `BatchRolledBack` (crates/strategy/src/cancel_recovery.rs:22).
+
+**Recommendation.** In `refuse` in crates/venues/src/lighter/orders.rs, emit `RejectReason::BatchRolledBack` for a `Carried::Cancel` entry when the refusal code is one that a placement causes (margin, `InvalidPrice`, `InvalidSize`, `InvalidOrder`). Cancel recovery then sends the cancel alone and the cancel reject policy does not count it. As an alternative, make `take_batch` send the cancels of orders already sent in a batch of their own, before the placements.
+
+**Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier corrected one location (the match arm is at rest.rs:108), limited the specific weakness to refusals that the new order causes (a gateway error also refuses a cancel that goes alone), and showed that the three counted rejects need three refused batches in sequence, which makes the path less probable.
+
+**Related entries.** [RSK-08](06-risk.md#rsk-08)
+
+<a id="ven-23"></a>
+### VEN-23 · Low · The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel
 
 - Severity: Low. Status: Verified. Category: configuration-default.
 - Components: Venue worker reconnect and recovery for Hyperliquid, Lighter, and HelloTrade (crates/venues/src/live_session.rs, crates/venues/src/\*/live/recovery.rs); WorkerVenue drop (crates/venues/src/worker.rs); Example strategy unit (docs/operations/users-and-permissions.md)
@@ -547,8 +595,8 @@ During recovery, the venue worker tries to reconnect for up to 60 s and does not
 
 **Related entries.** [VEN-02](#ven-02), [VEN-05](#ven-05)
 
-<a id="ven-22"></a>
-### VEN-22 · Low · The venue event queue has no limit and drain_venue loops until the queue is empty
+<a id="ven-24"></a>
+### VEN-24 · Low · The venue event queue has no limit and drain_venue loops until the queue is empty
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: drain_venue in the live loop (crates/runtime/src/bin/algo_mm_bot/live.rs); WorkerVenue event channel (crates/venues/src/worker.rs)
@@ -567,8 +615,8 @@ The worker sends order events to the main thread on a channel with no limit, and
 
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low. The verifier corrected the example: a repeated fill makes events only on HelloTrade, not on Hyperliquid or Lighter, and the on-chain adapters were not examined in full. The claim that events can arrive faster than the main thread applies them is plausible but not shown.
 
-<a id="ven-23"></a>
-### VEN-23 · Low · HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source
+<a id="ven-25"></a>
+### VEN-25 · Low · HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: HelloTrade order entry startup (crates/venues/src/hellotrade/live.rs); HelloTrade order units (crates/venues/src/hellotrade/instrument.rs); HelloTrade order signing (crates/venues/src/hellotrade/orders.rs)
@@ -587,10 +635,10 @@ At startup, HelloTrade order entry reads the market number (`id`) and `quantityP
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier added that the startup cancel path reads the same instruments channel. The venue-side comparison of the signed payload with the request text is not confirmed from the repository.
 
-**Related entries.** [RSK-15](06-risk.md#rsk-15)
+**Related entries.** [RSK-16](06-risk.md#rsk-16)
 
-<a id="ven-24"></a>
-### VEN-24 · Low · HelloTrade startup takes the position from one account_summary read with no check that the read is current
+<a id="ven-26"></a>
+### VEN-26 · Low · HelloTrade startup takes the position from one account_summary read with no check that the read is current
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: HelloTrade startup (crates/venues/src/hellotrade/live.rs, crates/venues/src/hellotrade/live/recovery.rs); Starting position read (crates/runtime/src/venue_position.rs, crates/venues/src/wallet_balances.rs)
@@ -609,8 +657,8 @@ At startup, the adapter sets its position from one `account_summary` read, and t
 
 **Verification.** One verifier examined the weakness and confirmed all quotes, line numbers, and the severity low, with no corrections. The verifier noted that the delay of `account_summary` is not known from the code, so the stale read is not proven.
 
-<a id="ven-25"></a>
-### VEN-25 · Info · HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs
+<a id="ven-27"></a>
+### VEN-27 · Info · HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs
 
 - Severity: Info. Status: Verified. Category: cryptography-signing.
 - Components: HelloTrade order signing (crates/venues/src/hellotrade/orders.rs); Lighter transaction signing (crates/venues/src/lighter/orders.rs)
@@ -629,10 +677,10 @@ A HelloTrade resting order signs a deadline of 30 days, although the code commen
 
 **Verification.** One verifier examined these deadlines and confirmed each constant and each signing line at severity info. The verifier found no direct attack and noted that the HelloTrade 30-day value is the life of the resting order, so the transit window that matters here is the Lighter 10 minutes.
 
-**Related entries.** [VEN-02](#ven-02)
+**Related entries.** [VEN-02](#ven-02), [VEN-20](#ven-20)
 
-<a id="ven-26"></a>
-### VEN-26 · Info · Requests that queue during a venue reconnect get no send times, thus their action records are not written
+<a id="ven-28"></a>
+### VEN-28 · Info · Requests that queue during a venue reconnect get no send times, thus their action records are not written
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: Hyperliquid, Lighter, and HelloTrade order entry workers (crates/venues/src/\*/live/recovery.rs); Strategy runner deferred action records (crates/strategy/src/runner.rs)
@@ -651,8 +699,8 @@ After a reconnect, the `recover` function of each of the three workers drains th
 
 **Verification.** One verifier examined the weakness and confirmed it in the three `recover` functions, the worker output code, and the runner. The verifier made no corrections and agreed with the severity info. The writer of this entry confirmed the cited lines.
 
-<a id="ven-27"></a>
-### VEN-27 · Info · The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade
+<a id="ven-29"></a>
+### VEN-29 · Info · The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: docs/venues/order-entry/hellotrade.md; HelloTrade order entry adapter (crates/venues/src/hellotrade)
@@ -671,8 +719,8 @@ The HelloTrade page says that a lost or silent connection is fatal and that ther
 
 **Verification.** One verifier examined the weakness and confirmed the two differences between the page and the code at severity info. The verifier did not confirm that code 4035 stops the strategy sooner than code 4029, so this entry does not make that claim.
 
-<a id="ven-28"></a>
-### VEN-28 · Info · The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status
+<a id="ven-30"></a>
+### VEN-30 · Info · The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status
 
 - Severity: Info. Status: Verified. Category: trust-in-external-data.
 - Components: Hyperliquid order entry: startup metadata (Rest::listing); Hyperliquid order entry: fill handling (apply_fill); Hyperliquid order entry: reply handling (on_post)
