@@ -102,7 +102,7 @@ The deployment helper writes a NATS server config that has no authorization bloc
 
 **Verification.** Five verifier examinations across four of the seven reports confirmed the weakness, and each rated the control path medium (the telemetry read path alone is low). The verifiers made these corrections: a process of the service user gets nothing new, position limits and order sizes stay in force, and the condition is a documented default that the owners must change. The verifiers did not trace the claim that fast mode changes use gas on on-chain venues, and no verifier traced the forged KURU2 fill path to its end, so this entry states only what the cited code shows.
 
-**Related entries.** [BUS-03](#bus-03), [BUS-04](#bus-04), [BUS-08](#bus-08), [CTL-01](02-control.md#ctl-01), [CTL-04](02-control.md#ctl-04), [CTL-16](02-control.md#ctl-16), [DEP-07](09-deploy.md#dep-07), [DIS-10](12-disclosure.md#dis-10), [RSK-04](06-risk.md#rsk-04)
+**Related entries.** [BUS-03](#bus-03), [BUS-04](#bus-04), [BUS-08](#bus-08), [CTL-01](02-control.md#ctl-01), [CTL-04](02-control.md#ctl-04), [CTL-16](02-control.md#ctl-16), [DEP-07](09-deploy.md#dep-07), [DIS-14](12-disclosure.md#dis-14), [RSK-04](06-risk.md#rsk-04)
 
 <a id="bus-03"></a>
 ### BUS-03 · Medium · The strategy process applies live stream envelopes without an origin check, so a forged envelope sets books, KURU2 fills, and KURU2 order state
@@ -398,7 +398,7 @@ The publisher writes a PUB frame of each length when its backlog is empty, and r
 
 **Verification.** One verifier examined the weakness and confirmed all code facts and severity low with medium confidence. The verifier added that the envelopes of the markets after the large one are also lost, and said that two points are not shown by the repository: the server close on a payload above max_payload is NATS server behavior, and the cost to rest about 100000 orders is not known.
 
-**Related entries.** [REC-34](07-recorders.md#rec-34)
+**Related entries.** [REC-36](07-recorders.md#rec-36)
 
 <a id="bus-14"></a>
 ### BUS-14 · Info · The NATS monitoring endpoint gives connection names, user names, and subjects to each local user

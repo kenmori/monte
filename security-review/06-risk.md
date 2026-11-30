@@ -122,7 +122,7 @@ The order manager changes a resting order to `PendingCancel` before the cancel r
 
 **Verification.** Two verifiers examined the invalid-price path and confirmed it at medium; they narrowed the `modify` and post-only cases, showed that the resting order is necessary only for the stale-order impact, and added the `sweep_after_fatal` fact. No verifier examined the per-order cap path and the send error path of the two other reports; the writer of this entry read crates/execution/src/limits.rs:167-190 and crates/strategy/src/runner.rs:489-514, and the code supports them. A forged envelope as a source of +infinity follows from the missing finite check at crates/market_data/src/live_consume.rs:917; no verifier traced that source to a Quoter.
 
-**Related entries.** [BUS-12](01-bus.md#bus-12), [CHN-28](04-chain.md#chn-28), [RSK-05](#rsk-05), [RSK-07](#rsk-07), [RSK-14](#rsk-14), [RSK-21](#rsk-21), [RSK-23](#rsk-23)
+**Related entries.** [BUS-12](01-bus.md#bus-12), [CHN-29](04-chain.md#chn-29), [RSK-05](#rsk-05), [RSK-07](#rsk-07), [RSK-14](#rsk-14), [RSK-21](#rsk-21), [RSK-23](#rsk-23)
 
 <a id="rsk-03"></a>
 ### RSK-03 · Medium · One far order or one very small order moves PriceForSize and PriceForNotional: the default book walk has no depth limit, and the depth limit starts at the best level
@@ -334,7 +334,7 @@ An Actor computes each order price from its fair value only. No code limits the 
 
 **Verification.** Two verifiers examined the weakness and both confirmed it at medium severity; one put it at the low end of medium, because the primary case is a fault that needs no attacker and the hostile-venue path needs two venues, the config order, and a timing coincidence. The corrections are applied: the post-trade sink write error is an added trigger, the variant with events before a fatal error is rated low (wrong records only), and one verifier did not trace the Lighter and HelloTrade price checks to the end.
 
-**Related entries.** [CHN-28](04-chain.md#chn-28), [RSK-02](#rsk-02), [RSK-14](#rsk-14), [VEN-07](05-venue-api.md#ven-07)
+**Related entries.** [CHN-29](04-chain.md#chn-29), [RSK-02](#rsk-02), [RSK-14](#rsk-14), [VEN-07](05-venue-api.md#ven-07)
 
 <a id="rsk-08"></a>
 ### RSK-08 · Low · A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks
@@ -502,7 +502,7 @@ Config validation checks only the venue prefix of `venue.instrument` and that `v
 
 **Verification.** One verifier examined the KURU2 member and confirmed it at severity low with no correction; the verifier noted that the fill match weakness has an effect only together with the wrong address. The HelloTrade and Crystal members have no verdict; the writer of this entry confirmed their cited lines in the code. The claim that a third party can create a look-alike Crystal market is not confirmed and is not used.
 
-**Related entries.** [CHN-16](04-chain.md#chn-16), [VEN-21](05-venue-api.md#ven-21)
+**Related entries.** [CHN-16](04-chain.md#chn-16), [VEN-23](05-venue-api.md#ven-23)
 
 <a id="rsk-16"></a>
 ### RSK-16 · Low · One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid

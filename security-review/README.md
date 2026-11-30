@@ -13,11 +13,11 @@ The review covers each file that git tracks at the commit:
 - the web applications in `data-dashboard/`, `apps/live-viewer/`, and `demo/`;
 - the CI workflows, the repository automation, the agent configuration, and the third-party dependencies (lockfiles and public advisories);
 - the documents in `docs/`, where they tell an operator how to configure or deploy a component;
-- the history of `main`, for secrets and confidential data only.
+- the history of `main` and the other branches of the repository, for secrets and confidential data only.
 
-The review does not cover other branches, the running hosts and their real configuration, the venues and their contracts, other third-party services, or the source code of the dependencies.
+The review does not cover pull requests and issues, the running hosts and their real configuration, the venues and their contracts, other third-party services, or the source code of the dependencies. The exceptions are the crates that decode Databento data and the crates that sign Lighter transactions: a reviewer reads their source, because they are at a trust boundary.
 
-The review is independent. The reviewers derive each finding from the code and the documents at the commit. They do not read earlier security analyses of this repository.
+The review is independent. The reviewers derive each finding from the code and the documents at the commit. They do not read earlier security analyses of this repository, and thus they do not open a branch that holds one.
 
 The reviewers consider these attackers:
 
@@ -38,7 +38,8 @@ The reviewers consider these attackers:
 2. **Grouping.** An editor puts the reports that one fix closes into one group, because a sweep reviewer and a component reviewer frequently report the same weakness.
 3. **Verification.** Independent verifiers try to refute one report of each group from the code. A report with high severity gets three checks: a trace of the attack path from the entry point to the impact, a check of the assumptions against the deployment tools and the documents, and the construction of the concrete input for the attack. A report with medium severity gets the first two checks. A report with low or info severity gets one check. When the verifiers disagree, a final judge reads the code and decides. A verifier can change the severity.
 4. **Entries.** A writer merges each group into one entry, applies the corrections of the verifiers, and compares each quote with the code at the cited line.
-5. **Second pass.** The reviewers of the first pass recorded 464 questions that they could not answer from the code of their scope. A triage sorts them: 207 are covered by a report, 125 are limits of the method or questions that the repository cannot answer, and 132 are concrete suspicions. 15 follow-up reviewers examine the 132 suspicions in the code: 49 give a new report, 57 have no issue, 22 are covered by a report, and 4 stay open. The new reports go through steps 2 to 4.
+5. **Second pass.** The reviewers of the first pass recorded 464 questions that they could not answer from the code of their scope. A triage sorts them: 207 are covered by a report, 125 are limits of the method or questions that the repository cannot answer, and 132 are concrete suspicions. 15 follow-up reviewers examine the 132 suspicions in the code: 49 give a new report, 57 have no issue, 22 are covered by a report, and 4 stay open. A completeness critic then compares the entry points of the repository with the scopes of the first pass. It names five surfaces that no scope examined: the branches other than `main`, the stop and backoff policies of a Strategy as an attack surface, the source of third-party crates at a trust boundary, identifiers and deadlines that come from the host clock, and the effect of a full host resource. Five more reviewers examine these surfaces. The new reports go through steps 2 to 4.
+6. **Editor pass.** An editor compares all entries. Entries of different groups that describe the same weakness become one entry. A statement that contradicts another entry gets a new check in the code and a correction. Related entries get links to each other.
 
 Each entry has one of these statuses:
 
@@ -62,33 +63,33 @@ Each entry has one of these statuses:
 | --- | --- | --- | --- | --- |
 | Critical | 0 | 0 | 0 | 0 |
 | High | 6 | 0 | 0 | 6 |
-| Medium | 57 | 0 | 0 | 57 |
-| Low | 197 | 0 | 0 | 197 |
-| Info | 55 | 0 | 0 | 55 |
-| Total | 315 | 0 | 0 | 315 |
+| Medium | 58 | 0 | 0 | 58 |
+| Low | 206 | 0 | 0 | 206 |
+| Info | 57 | 0 | 0 | 57 |
+| Total | 327 | 0 | 0 | 327 |
 
 | Theme | File | Critical | High | Medium | Low | Info |
 | --- | --- | --- | --- | --- | --- | --- |
 | NATS live stream and market data integrity (`BUS`) | [01-bus.md](01-bus.md) | 0 | 0 | 5 | 8 | 1 |
 | Strategy control and the Live Viewer (`CTL`) | [02-control.md](02-control.md) | 0 | 0 | 5 | 10 | 2 |
-| Keys, secrets, and signing (`KEY`) | [03-keys.md](03-keys.md) | 0 | 0 | 1 | 8 | 3 |
-| On-chain order entry (`CHN`) | [04-chain.md](04-chain.md) | 0 | 4 | 10 | 26 | 4 |
-| Off-chain venue order entry (`VEN`) | [05-venue-api.md](05-venue-api.md) | 0 | 0 | 4 | 18 | 4 |
+| Keys, secrets, and signing (`KEY`) | [03-keys.md](03-keys.md) | 0 | 0 | 1 | 8 | 4 |
+| On-chain order entry (`CHN`) | [04-chain.md](04-chain.md) | 0 | 4 | 10 | 27 | 4 |
+| Off-chain venue order entry (`VEN`) | [05-venue-api.md](05-venue-api.md) | 0 | 0 | 4 | 20 | 4 |
 | Risk limits, order logic, and config (`RSK`) | [06-risk.md](06-risk.md) | 0 | 0 | 7 | 21 | 3 |
-| Recorders and market data parsers (`REC`) | [07-recorders.md](07-recorders.md) | 0 | 1 | 11 | 29 | 4 |
+| Recorders and market data parsers (`REC`) | [07-recorders.md](07-recorders.md) | 0 | 1 | 11 | 31 | 4 |
 | Segment files, replay, sync, and database tools (`DAT`) | [08-data-files.md](08-data-files.md) | 0 | 0 | 6 | 19 | 8 |
-| Deployment, hosts, and local privilege (`DEP`) | [09-deploy.md](09-deploy.md) | 0 | 0 | 5 | 14 | 4 |
+| Deployment, hosts, and local privilege (`DEP`) | [09-deploy.md](09-deploy.md) | 0 | 0 | 5 | 15 | 4 |
 | Data Dashboard, Signal Viewer, and other web surfaces (`WEB`) | [10-web.md](10-web.md) | 0 | 0 | 0 | 13 | 8 |
 | Dependencies, CI, and repository automation (`SUP`) | [11-supply-chain.md](11-supply-chain.md) | 0 | 1 | 1 | 18 | 3 |
-| Secrets and confidential data (`DIS`) | [12-disclosure.md](12-disclosure.md) | 0 | 0 | 1 | 8 | 3 |
-| Panics, numeric safety, and resource limits (`ROB`) | [13-robustness.md](13-robustness.md) | 0 | 0 | 1 | 5 | 8 |
+| Secrets and confidential data (`DIS`) | [12-disclosure.md](12-disclosure.md) | 0 | 0 | 2 | 10 | 4 |
+| Panics, numeric safety, and resource limits (`ROB`) | [13-robustness.md](13-robustness.md) | 0 | 0 | 1 | 6 | 8 |
 
 The appendices are:
 
 - [appendix-confirmed-controls.md](appendix-confirmed-controls.md): the security controls that the review confirmed in the code.
 - [appendix-open-questions.md](appendix-open-questions.md): the questions that the review did not answer from the code.
 
-The reviewers made 536 reports, and the editor put them into 309 groups. The verifiers made 435 checks and completed the verification of 328 reports, at least one report of each verified group. They confirmed 326 reports, refuted 0, and could not decide 2 from the repository. They lowered the severity of 29 confirmed reports and raised the severity of 2. A group can make more than one entry when its reports describe weaknesses that one fix does not close.
+The reviewers made 545 reports, and the editor put them into 321 groups. The verifiers made 449 checks and completed the verification of 340 reports, at least one report of each verified group. They confirmed 338 reports, refuted 0, and could not decide 2 from the repository. They lowered the severity of 30 confirmed reports and raised the severity of 2. A group makes more than one entry when its reports describe weaknesses that one fix does not close, and the editor pass merges entries of different groups that describe the same weakness.
 
 ## Main results
 
@@ -106,7 +107,7 @@ The results make these groups:
 6. **Resting orders can outlive the checks that must cancel them.** A refused or unsent batch leaves cancels marked as sent ([RSK-02](06-risk.md#rsk-02)), a stored transport fault blocks the sweep after a fatal error ([CHN-06](04-chain.md#chn-06)), a Feed that loses its seed holds the Actors but cancels nothing ([RSK-01](06-risk.md#rsk-01)), and a lost KURU2 maker fill is not reconciled ([CHN-10](04-chain.md#chn-10)). An error in one order event makes the Strategy process drop the other events of the same poll, and the shutdown then does not cancel the orders of those events ([RSK-07](06-risk.md#rsk-07)).
 7. **A host gives each service the secrets of each other service.** One service user builds the code and runs each recorder, each job, and each Strategy process, with no sandbox ([DEP-01](09-deploy.md#dep-01)). Remote research jobs run as root by default and execute code that the service user owns ([DEP-02](09-deploy.md#dep-02)). The wallet lock directory is world-writable ([KEY-01](03-keys.md#key-01)), and the release bundle has a fixed path in `/tmp` ([DEP-05](09-deploy.md#dep-05)).
 8. **The data tools write and upload where remote data tells them to.** A fetch writes each segment to the path that a manifest gives ([DAT-01](08-data-files.md#dat-01)), and on a recording host the fetched files go into the tree that the on-chain recorder trusts at its next start ([REC-07](07-recorders.md#rec-07)). The upload job copies each local path that a segment index row names ([DAT-05](08-data-files.md#dat-05)), the manifest archive extraction follows a symbolic link out of its destination ([DAT-04](08-data-files.md#dat-04)), and a simulation or sampling spec writes files at any path ([DAT-03](08-data-files.md#dat-03), [DAT-02](08-data-files.md#dat-02)).
-9. **The repository does not protect its default branch, and its history holds confidential data.** No rule blocks a direct change of `main` ([SUP-02](11-supply-chain.md#sup-02)). The history of `main` names production strategies with their parameters ([DIS-01](12-disclosure.md#dis-01)).
+9. **The repository does not protect its default branch, and its history and branches hold confidential data.** No rule blocks a direct change of `main` ([SUP-02](11-supply-chain.md#sup-02)). The history of `main` names production strategies with their parameters ([DIS-01](12-disclosure.md#dis-01)). Two unmerged branches hold the design, the limits, and the incident history of a separate private trading system ([DIS-02](12-disclosure.md#dis-02)), and the other branches keep the history of `main` reachable after a rewrite ([DIS-05](12-disclosure.md#dis-05)). No branch holds a private key or a credential that the review found.
 
 ## Recommended order of work
 
@@ -117,7 +118,7 @@ The results make these groups:
 5. Compare the data of the RPC endpoint with a second source before the Strategy process uses it for fills, units, and the starting position ([CHN-01](04-chain.md#chn-01), [CHN-02](04-chain.md#chn-02)), and bind each Relay receipt to the signed intent ([CHN-04](04-chain.md#chn-04)).
 6. Give each Strategy its own service user, its own env file, and a systemd sandbox ([DEP-01](09-deploy.md#dep-01)), and run research jobs without root ([DEP-02](09-deploy.md#dep-02)).
 7. Keep each path from a manifest, a segment index row, or a spec inside its root directory ([DAT-01](08-data-files.md#dat-01), [DAT-05](08-data-files.md#dat-05), [DAT-04](08-data-files.md#dat-04), [DAT-03](08-data-files.md#dat-03)), and keep fetched files out of the tree that a recorder reads ([REC-07](07-recorders.md#rec-07)).
-8. Protect `main` with a ruleset ([SUP-02](11-supply-chain.md#sup-02)), and publish from a new history ([DIS-01](12-disclosure.md#dis-01)).
+8. Protect `main` with a ruleset ([SUP-02](11-supply-chain.md#sup-02)). For a public release, push only a reviewed `main` with a new history to a new repository, and do not change the visibility of this repository ([DIS-01](12-disclosure.md#dis-01), [DIS-02](12-disclosure.md#dis-02), [DIS-05](12-disclosure.md#dis-05)).
 
 ## How to read an entry
 
@@ -184,6 +185,7 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [DEP-04](09-deploy.md#dep-04) | Medium | Verified | ship-release installs binaries from the build host on target hosts with no integrity check |
 | [DEP-05](09-deploy.md#dep-05) | Medium | Verified | ship-release keeps the release bundle at a fixed path in /tmp on the control host, and the target hosts do not verify the binaries |
 | [DIS-01](12-disclosure.md#dis-01) | Medium | Verified | The git history of main names production strategies with their parameters and dated incidents |
+| [DIS-02](12-disclosure.md#dis-02) | Medium | Verified | Two unmerged remote branches hold the design, the guard limits, and the incident history of a separate private production trading system |
 | [KEY-01](03-keys.md#key-01) | Medium | Verified | The wallet lock directory is below world-writable /run/lock, and the lock code follows symbolic links, truncates the opened file, and trusts lock files of other users |
 | [REC-02](07-recorders.md#rec-02) | Medium | Verified | A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check |
 | [REC-03](07-recorders.md#rec-03) | Medium | Verified | Binance and Bybit minute book images stamp a frozen book with the current time and release the stale-feed hold |
@@ -230,19 +232,20 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [CHN-25](04-chain.md#chn-25) | Low | Verified | Direct order transactions have no execution deadline, so a delayed transaction stays valid |
 | [CHN-26](04-chain.md#chn-26) | Low | Verified | Forwarded-mode Perpl does not bind the contract and the chain that it reads to the deployment that the API key trades on |
 | [CHN-27](04-chain.md#chn-27) | Low | Verified | In relay mode each KURU2 cancel goes through the Relay, so an unreachable Relay leaves the orders resting |
-| [CHN-28](04-chain.md#chn-28) | Low | Verified | KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction |
-| [CHN-29](04-chain.md#chn-29) | Low | Verified | KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports |
-| [CHN-30](04-chain.md#chn-30) | Low | Verified | KURU2 startup checks the TRADE permission of the trading key on venue.account_id, but does not check the owner of that account |
-| [CHN-31](04-chain.md#chn-31) | Low | Verified | The Crystal adapter ignores order events and fills of the account that agree with no tracked order |
-| [CHN-32](04-chain.md#chn-32) | Low | Verified | The Crystal adapter reports each reverted transaction as Reverted, so post-only orders that cross count toward the burst stop of the strategy |
-| [CHN-33](04-chain.md#chn-33) | Low | Verified | The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them |
-| [CHN-34](04-chain.md#chn-34) | Low | Verified | The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account |
-| [CHN-35](04-chain.md#chn-35) | Low | Verified | The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock |
-| [CHN-36](04-chain.md#chn-36) | Low | Verified | The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain |
-| [CHN-37](04-chain.md#chn-37) | Low | Verified | The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION |
-| [CHN-38](04-chain.md#chn-38) | Low | Verified | With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them |
-| [CHN-39](04-chain.md#chn-39) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
-| [CHN-40](04-chain.md#chn-40) | Low | Verified | Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed |
+| [CHN-28](04-chain.md#chn-28) | Low | Verified | KURU2 Relay order entry takes each intent deadline and nonce from the host clock with no comparison with block time, so a clock error makes each cancel invalid |
+| [CHN-29](04-chain.md#chn-29) | Low | Verified | KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction |
+| [CHN-30](04-chain.md#chn-30) | Low | Verified | KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports |
+| [CHN-31](04-chain.md#chn-31) | Low | Verified | KURU2 startup checks the TRADE permission of the trading key on venue.account_id, but does not check the owner of that account |
+| [CHN-32](04-chain.md#chn-32) | Low | Verified | The Crystal adapter ignores order events and fills of the account that agree with no tracked order |
+| [CHN-33](04-chain.md#chn-33) | Low | Verified | The Crystal adapter reports each reverted transaction as Reverted, so post-only orders that cross count toward the burst stop of the strategy |
+| [CHN-34](04-chain.md#chn-34) | Low | Verified | The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them |
+| [CHN-35](04-chain.md#chn-35) | Low | Verified | The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account |
+| [CHN-36](04-chain.md#chn-36) | Low | Verified | The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock |
+| [CHN-37](04-chain.md#chn-37) | Low | Verified | The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain |
+| [CHN-38](04-chain.md#chn-38) | Low | Verified | The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION |
+| [CHN-39](04-chain.md#chn-39) | Low | Verified | With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them |
+| [CHN-40](04-chain.md#chn-40) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
+| [CHN-41](04-chain.md#chn-41) | Low | Verified | Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed |
 | [CTL-06](02-control.md#ctl-06) | Low | Verified | A control reply can say rejected for a command that the strategy process applies |
 | [CTL-07](02-control.md#ctl-07) | Low | Verified | Different strategy IDs can map to the same NATS subjects, and a control request does not name its Strategy |
 | [CTL-08](02-control.md#ctl-08) | Low | Verified | Each allowed browser origin gets strategy control, also the viewer web app that needs read access only |
@@ -286,14 +289,17 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [DEP-17](09-deploy.md#dep-17) | Low | Verified | The documented manual rebuild command runs the build as the service user on the terminal of the caller, and no step makes sure that sudo uses a pty |
 | [DEP-18](09-deploy.md#dep-18) | Low | Verified | The documented procedure to edit strategy files makes root write into a directory that the service user owns |
 | [DEP-19](09-deploy.md#dep-19) | Low | Verified | The documents use fixed file names in /tmp for inputs and outputs of operator commands |
-| [DIS-02](12-disclosure.md#dis-02) | Low | Verified | Backfill and fixture tools take the RPC URL as an argument and print it in the plan |
-| [DIS-03](12-disclosure.md#dis-03) | Low | Verified | The Data Dashboard function writes the full DATABASE_URL, with the password, to the function log when the driver cannot parse the URL |
-| [DIS-04](12-disclosure.md#dis-04) | Low | Verified | The ignore rules do not cover the secret file names that the documents and the deployment tools use |
-| [DIS-05](12-disclosure.md#dis-05) | Low | Verified | The recorder RPC client writes the full RPC URL, which can contain an API key, to the log on each transport error |
-| [DIS-06](12-disclosure.md#dis-06) | Low | Verified | A commit message in the history of main contains a global IPv4 address that is probably the address of a prod host |
-| [DIS-07](12-disclosure.md#dis-07) | Low | Verified | Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator |
-| [DIS-08](12-disclosure.md#dis-08) | Low | Verified | Test code and one code comment contain mainnet wallet addresses and venue account IDs that are probably real accounts of the developers |
-| [DIS-09](12-disclosure.md#dis-09) | Low | Verified | The strategy file of a simulation test comes from the config of a production strategy |
+| [DEP-20](09-deploy.md#dep-20) | Low | Verified | The generated systemd units and slice drop-ins set no memory limit, and the strategy unit template has no protection from the out-of-memory killer |
+| [DIS-03](12-disclosure.md#dis-03) | Low | Verified | Backfill and fixture tools take the RPC URL as an argument and print it in the plan |
+| [DIS-04](12-disclosure.md#dis-04) | Low | Verified | Branches other than main hold infrastructure names and personal data that the main history does not hold |
+| [DIS-05](12-disclosure.md#dis-05) | Low | Verified | Remote branches and pull request refs keep the confidential content of the main history reachable after a rewrite of main |
+| [DIS-06](12-disclosure.md#dis-06) | Low | Verified | The Data Dashboard function writes the full DATABASE_URL, with the password, to the function log when the driver cannot parse the URL |
+| [DIS-07](12-disclosure.md#dis-07) | Low | Verified | The ignore rules do not cover the secret file names that the documents and the deployment tools use |
+| [DIS-08](12-disclosure.md#dis-08) | Low | Verified | The recorder RPC client writes the full RPC URL, which can contain an API key, to the log on each transport error |
+| [DIS-09](12-disclosure.md#dis-09) | Low | Verified | A commit message in the history of main contains a global IPv4 address that is probably the address of a prod host |
+| [DIS-10](12-disclosure.md#dis-10) | Low | Verified | Checked-in research files and git history disclose the Valuation and Quoter parameters of a Strategy for a retired Venue that had a production config generator |
+| [DIS-11](12-disclosure.md#dis-11) | Low | Verified | Test code and one code comment contain mainnet wallet addresses and venue account IDs that are probably real accounts of the developers |
+| [DIS-12](12-disclosure.md#dis-12) | Low | Verified | The strategy file of a simulation test comes from the config of a production strategy |
 | [KEY-02](03-keys.md#key-02) | Low | Verified | The Kuru Relay login signs a message that the server supplies, with no check of its content |
 | [KEY-03](03-keys.md#key-03) | Low | Verified | The TRADE grant from kuru2_onboard has no expiry, and the repository has no revoke command |
 | [KEY-04](03-keys.md#key-04) | Low | Verified | The secrets file loader does not check the owner or the mode of the file |
@@ -306,36 +312,39 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [REC-14](07-recorders.md#rec-14) | Low | Verified | A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid |
 | [REC-15](07-recorders.md#rec-15) | Low | Verified | A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check |
 | [REC-16](07-recorders.md#rec-16) | Low | Verified | A native ID from the recorded instruments file becomes a market directory name without a path check |
-| [REC-17](07-recorders.md#rec-17) | Low | Verified | A silent monadNewHeads websocket stops on-chain recording with no error and no restart |
-| [REC-18](07-recorders.md#rec-18) | Low | Verified | Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot |
-| [REC-19](07-recorders.md#rec-19) | Low | Verified | KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill |
-| [REC-20](07-recorders.md#rec-20) | Low | Verified | RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory |
-| [REC-21](07-recorders.md#rec-21) | Low | Verified | Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings |
-| [REC-22](07-recorders.md#rec-22) | Low | Verified | The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book |
-| [REC-23](07-recorders.md#rec-23) | Low | Verified | The Perpl recorder does not compare its live book with the chain |
-| [REC-24](07-recorders.md#rec-24) | Low | Verified | The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp |
-| [REC-25](07-recorders.md#rec-25) | Low | Verified | The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit |
-| [REC-26](07-recorders.md#rec-26) | Low | Verified | Venue text goes into error logs without a size limit and without an escape |
-| [REC-27](07-recorders.md#rec-27) | Low | Verified | Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit |
-| [REC-28](07-recorders.md#rec-28) | Low | Verified | A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits |
-| [REC-29](07-recorders.md#rec-29) | Low | Verified | After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker |
-| [REC-30](07-recorders.md#rec-30) | Low | Verified | Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres |
-| [REC-31](07-recorders.md#rec-31) | Low | Verified | KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line |
-| [REC-32](07-recorders.md#rec-32) | Low | Verified | On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name |
-| [REC-33](07-recorders.md#rec-33) | Low | Verified | One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again |
-| [REC-34](07-recorders.md#rec-34) | Low | Verified | Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit |
-| [REC-35](07-recorders.md#rec-35) | Low | Verified | Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names |
-| [REC-36](07-recorders.md#rec-36) | Low | Verified | The Binance snapshot fetcher has no request budget and does not obey Retry-After |
-| [REC-37](07-recorders.md#rec-37) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
-| [REC-38](07-recorders.md#rec-38) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
-| [REC-39](07-recorders.md#rec-39) | Low | Verified | The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log |
-| [REC-40](07-recorders.md#rec-40) | Low | Verified | The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range |
-| [REC-41](07-recorders.md#rec-41) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
+| [REC-17](07-recorders.md#rec-17) | Low | Verified | A short Databento record or metadata block causes a panic in the recorder, and the locked decoder accepts a record length that is not a multiple of 8 |
+| [REC-18](07-recorders.md#rec-18) | Low | Verified | A silent monadNewHeads websocket stops on-chain recording with no error and no restart |
+| [REC-19](07-recorders.md#rec-19) | Low | Verified | Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot |
+| [REC-20](07-recorders.md#rec-20) | Low | Verified | KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill |
+| [REC-21](07-recorders.md#rec-21) | Low | Verified | RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory |
+| [REC-22](07-recorders.md#rec-22) | Low | Verified | Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings |
+| [REC-23](07-recorders.md#rec-23) | Low | Verified | The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book |
+| [REC-24](07-recorders.md#rec-24) | Low | Verified | The Perpl recorder does not compare its live book with the chain |
+| [REC-25](07-recorders.md#rec-25) | Low | Verified | The locked dbn metadata decoder lets the Databento gateway peer multiply recorder memory, and the recorder puts no time limit on `client.start()` |
+| [REC-26](07-recorders.md#rec-26) | Low | Verified | The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp |
+| [REC-27](07-recorders.md#rec-27) | Low | Verified | The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit |
+| [REC-28](07-recorders.md#rec-28) | Low | Verified | Venue text goes into error logs without a size limit and without an escape |
+| [REC-29](07-recorders.md#rec-29) | Low | Verified | Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit |
+| [REC-30](07-recorders.md#rec-30) | Low | Verified | A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits |
+| [REC-31](07-recorders.md#rec-31) | Low | Verified | After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker |
+| [REC-32](07-recorders.md#rec-32) | Low | Verified | Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres |
+| [REC-33](07-recorders.md#rec-33) | Low | Verified | KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line |
+| [REC-34](07-recorders.md#rec-34) | Low | Verified | On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name |
+| [REC-35](07-recorders.md#rec-35) | Low | Verified | One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again |
+| [REC-36](07-recorders.md#rec-36) | Low | Verified | Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit |
+| [REC-37](07-recorders.md#rec-37) | Low | Verified | Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names |
+| [REC-38](07-recorders.md#rec-38) | Low | Verified | The Binance snapshot fetcher has no request budget and does not obey Retry-After |
+| [REC-39](07-recorders.md#rec-39) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
+| [REC-40](07-recorders.md#rec-40) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
+| [REC-41](07-recorders.md#rec-41) | Low | Verified | The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log |
+| [REC-42](07-recorders.md#rec-42) | Low | Verified | The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range |
+| [REC-43](07-recorders.md#rec-43) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
 | [ROB-02](13-robustness.md#rob-02) | Low | Verified | A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns |
 | [ROB-03](13-robustness.md#rob-03) | Low | Verified | The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt |
 | [ROB-04](13-robustness.md#rob-04) | Low | Verified | The venue keeps every order of the session and copies the full state for each receipt |
-| [ROB-05](13-robustness.md#rob-05) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
-| [ROB-06](13-robustness.md#rob-06) | Low | Verified | A Perpl change that lands on a later order with a reused order number stops the venue |
+| [ROB-05](13-robustness.md#rob-05) | Low | Verified | A full data file system puts each recorder in a 5 s restart loop, and the strategy process continues to trade with no post-trade records and no strategy log file |
+| [ROB-06](13-robustness.md#rob-06) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
+| [ROB-07](13-robustness.md#rob-07) | Low | Verified | A Perpl change that lands on a later order with a reused order number stops the venue |
 | [RSK-08](06-risk.md#rsk-08) | Low | Verified | A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks |
 | [RSK-09](06-risk.md#rsk-09) | Low | Verified | A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel |
 | [RSK-10](06-risk.md#rsk-10) | Low | Verified | A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so |
@@ -383,16 +392,18 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [VEN-10](05-venue-api.md#ven-10) | Low | Verified | The Lighter position readers take a missing or unusual sign value as a long position |
 | [VEN-11](05-venue-api.md#ven-11) | Low | Verified | The Lighter trade history read in recovery has no page limit and no deadline |
 | [VEN-12](05-venue-api.md#ven-12) | Low | Verified | `WorkerVenue::check_health` reports a venue worker thread that panicked as healthy |
-| [VEN-13](05-venue-api.md#ven-13) | Low | Verified | Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid |
-| [VEN-14](05-venue-api.md#ven-14) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
-| [VEN-15](05-venue-api.md#ven-15) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
-| [VEN-16](05-venue-api.md#ven-16) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
-| [VEN-17](05-venue-api.md#ven-17) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
-| [VEN-18](05-venue-api.md#ven-18) | Low | Verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
-| [VEN-19](05-venue-api.md#ven-19) | Low | Verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
-| [VEN-20](05-venue-api.md#ven-20) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
-| [VEN-21](05-venue-api.md#ven-21) | Low | Verified | HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source |
-| [VEN-22](05-venue-api.md#ven-22) | Low | Verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
+| [VEN-13](05-venue-api.md#ven-13) | Low | Verified | HelloTrade nonces follow the host clock with no comparison with venue time, so one forward clock read makes each signed request invalid until real time is near the latched nonce |
+| [VEN-14](05-venue-api.md#ven-14) | Low | Verified | Hyperliquid action nonces follow the host clock with no comparison with venue time, so one forward clock step can make signed actions invalid |
+| [VEN-15](05-venue-api.md#ven-15) | Low | Verified | Hyperliquid signed actions carry no expiry, and an order that recovery writes off can land later and rest without management |
+| [VEN-16](05-venue-api.md#ven-16) | Low | Verified | Hyperliquid startup does not confirm that the signing key trades the configured account |
+| [VEN-17](05-venue-api.md#ven-17) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
+| [VEN-18](05-venue-api.md#ven-18) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
+| [VEN-19](05-venue-api.md#ven-19) | Low | Verified | Lighter transaction expiry and the auth token deadline use the host clock with no comparison with venue time, so a clock that is 10 minutes behind expires each cancel at signing |
+| [VEN-20](05-venue-api.md#ven-20) | Low | Verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
+| [VEN-21](05-venue-api.md#ven-21) | Low | Verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
+| [VEN-22](05-venue-api.md#ven-22) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
+| [VEN-23](05-venue-api.md#ven-23) | Low | Verified | HelloTrade order entry signs orders with a market ID and a quantity scale from the public instruments channel, with no pin and no second source |
+| [VEN-24](05-venue-api.md#ven-24) | Low | Verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
 | [WEB-01](10-web.md#web-01) | Low | Verified | The Data Dashboard API sends a wildcard CORS header, and the local dev server does no Host or Origin check |
 | [WEB-02](10-web.md#web-02) | Low | Verified | The Data Dashboard deployment sets no security response headers, and the pages depend on inline scripts |
 | [WEB-03](10-web.md#web-03) | Low | Verified | The Signal Viewer HTTP server has no authentication, so each local account can read the trace |
@@ -407,10 +418,10 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [WEB-12](10-web.md#web-12) | Low | Verified | The Signal Viewer HTTP server has no request limits: each `/trace.json` request reads the full trace into memory, and connections have no timeout |
 | [WEB-13](10-web.md#web-13) | Low | Verified | The Signal Viewer server trusts the trace index sidecar that is adjacent to the trace without an integrity check, and it writes the sidecar through a temporary file with a predictable name |
 | [BUS-14](01-bus.md#bus-14) | Info | Verified | The NATS monitoring endpoint gives connection names, user names, and subjects to each local user |
-| [CHN-41](04-chain.md#chn-41) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
-| [CHN-42](04-chain.md#chn-42) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
-| [CHN-43](04-chain.md#chn-43) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
-| [CHN-44](04-chain.md#chn-44) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
+| [CHN-42](04-chain.md#chn-42) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
+| [CHN-43](04-chain.md#chn-43) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
+| [CHN-44](04-chain.md#chn-44) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
+| [CHN-45](04-chain.md#chn-45) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
 | [CTL-16](02-control.md#ctl-16) | Info | Verified | An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation |
 | [CTL-17](02-control.md#ctl-17) | Info | Verified | The control listener publishes its response on any reply subject that a request names |
 | [DAT-26](08-data-files.md#dat-26) | Info | Verified | A crafted segment header stops the catalog and segment index tools with an error that no code catches |
@@ -421,38 +432,40 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [DAT-31](08-data-files.md#dat-31) | Info | Verified | The Kuru backpopulate script sends ClickHouse Basic credentials on a cleartext http URL |
 | [DAT-32](08-data-files.md#dat-32) | Info | Verified | The segment compactor accepts any path from a spool event |
 | [DAT-33](08-data-files.md#dat-33) | Info | Verified | The simulator section of a simulation spec ignores unknown keys, so a misspelled latency key gives zero latency |
-| [DEP-20](09-deploy.md#dep-20) | Info | Verified | An example builds a remote shell command with Python repr quoting |
-| [DEP-21](09-deploy.md#dep-21) | Info | Verified | Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment |
-| [DEP-22](09-deploy.md#dep-22) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
-| [DEP-23](09-deploy.md#dep-23) | Info | Verified | The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls |
-| [DIS-10](12-disclosure.md#dis-10) | Info | Verified | Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication |
-| [DIS-11](12-disclosure.md#dis-11) | Info | Verified | Git history of an example notebook holds stored cell outputs, and no control removes notebook outputs |
-| [DIS-12](12-disclosure.md#dis-12) | Info | Verified | Test data in the venue modules lists the markets that the installation recorded |
+| [DEP-21](09-deploy.md#dep-21) | Info | Verified | An example builds a remote shell command with Python repr quoting |
+| [DEP-22](09-deploy.md#dep-22) | Info | Verified | Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment |
+| [DEP-23](09-deploy.md#dep-23) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
+| [DEP-24](09-deploy.md#dep-24) | Info | Verified | The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls |
+| [DIS-13](12-disclosure.md#dis-13) | Info | Verified | An unmerged fix branch describes the plain-HTTP weakness of the RPC and Kuru Relay URLs that main still has |
+| [DIS-14](12-disclosure.md#dis-14) | Info | Verified | Documents, defaults, and example configs describe the production infrastructure and say that production NATS has no authentication |
+| [DIS-15](12-disclosure.md#dis-15) | Info | Verified | Git history of an example notebook holds stored cell outputs, and no control removes notebook outputs |
+| [DIS-16](12-disclosure.md#dis-16) | Info | Verified | Test data in the venue modules lists the markets that the installation recorded |
 | [KEY-10](03-keys.md#key-10) | Info | Verified | Private key text stays in the process environment and in config structures for the full run, and one error path can print RPC_URL |
 | [KEY-11](03-keys.md#key-11) | Info | Verified | The Hyperliquid adapter accepts the own key of the account without a warning |
 | [KEY-12](03-keys.md#key-12) | Info | Verified | The documentation for `direct` order entry on KURU2 leads to an owner key on the prod host |
-| [REC-42](07-recorders.md#rec-42) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
-| [REC-43](07-recorders.md#rec-43) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
-| [REC-44](07-recorders.md#rec-44) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
-| [REC-45](07-recorders.md#rec-45) | Info | Verified | The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions |
-| [ROB-07](13-robustness.md#rob-07) | Info | Verified | PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative |
-| [ROB-08](13-robustness.md#rob-08) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
-| [ROB-09](13-robustness.md#rob-09) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
-| [ROB-10](13-robustness.md#rob-10) | Info | Verified | The Python signals package uses exponential time for a shared signal graph in `id` and `closure` |
-| [ROB-11](13-robustness.md#rob-11) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
-| [ROB-12](13-robustness.md#rob-12) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
-| [ROB-13](13-robustness.md#rob-13) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
-| [ROB-14](13-robustness.md#rob-14) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
+| [KEY-13](03-keys.md#key-13) | Info | Verified | The Lighter message hash can contain a limb that is not canonical, so the signer refuses its own signature and the venue adapter stops |
+| [REC-44](07-recorders.md#rec-44) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
+| [REC-45](07-recorders.md#rec-45) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
+| [REC-46](07-recorders.md#rec-46) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
+| [REC-47](07-recorders.md#rec-47) | Info | Verified | The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions |
+| [ROB-08](13-robustness.md#rob-08) | Info | Verified | PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative |
+| [ROB-09](13-robustness.md#rob-09) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
+| [ROB-10](13-robustness.md#rob-10) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
+| [ROB-11](13-robustness.md#rob-11) | Info | Verified | The Python signals package uses exponential time for a shared signal graph in `id` and `closure` |
+| [ROB-12](13-robustness.md#rob-12) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
+| [ROB-13](13-robustness.md#rob-13) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
+| [ROB-14](13-robustness.md#rob-14) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
+| [ROB-15](13-robustness.md#rob-15) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
 | [RSK-29](06-risk.md#rsk-29) | Info | Verified | A duplicate instrument in `strategy.feeds` passes config validation and causes a panic when the Engine is built |
 | [RSK-30](06-risk.md#rsk-30) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and gives no warning when they are absent |
 | [RSK-31](06-risk.md#rsk-31) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
 | [SUP-21](11-supply-chain.md#sup-21) | Info | Verified | No CI job runs the Data Dashboard tests that guard its security controls |
 | [SUP-22](11-supply-chain.md#sup-22) | Info | Verified | The build commit stamp does not show all build inputs, and a source tree in a different repository gets the commit of that repository |
 | [SUP-23](11-supply-chain.md#sup-23) | Info | Verified | The install instructions name two different GitHub organizations for the repository |
-| [VEN-23](05-venue-api.md#ven-23) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
-| [VEN-24](05-venue-api.md#ven-24) | Info | Verified | Requests that queue during a venue reconnect get no send times, thus their action records are not written |
-| [VEN-25](05-venue-api.md#ven-25) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
-| [VEN-26](05-venue-api.md#ven-26) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
+| [VEN-25](05-venue-api.md#ven-25) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
+| [VEN-26](05-venue-api.md#ven-26) | Info | Verified | Requests that queue during a venue reconnect get no send times, thus their action records are not written |
+| [VEN-27](05-venue-api.md#ven-27) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
+| [VEN-28](05-venue-api.md#ven-28) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
 | [WEB-14](10-web.md#web-14) | Info | Verified | A request target that the URL parser refuses stops the Data Dashboard dev server |
 | [WEB-15](10-web.md#web-15) | Info | Verified | The Signal Viewer expands a shared signal graph into a full tree, thus a small crafted strategy file causes exponential CPU, memory, and disk use |
 | [WEB-16](10-web.md#web-16) | Info | Verified | The coverage endpoint sends loosely validated `start`, `end`, and `exchange` values to Postgres, so a caller can cause database errors and error-log entries |

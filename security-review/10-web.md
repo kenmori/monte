@@ -130,7 +130,7 @@ The quickstart tells the operator to use one database URL for the services that 
 
 **Verification.** One verifier examined the weakness and confirmed each quote and the severity low. The verifier noted that docs/operations/dashboard.md:30 says "the same database" and that the quickstart is the document that says the same URL. Two other reviewers reported the same weakness without a verdict; the code supports their statements that this entry uses.
 
-**Related entries.** [DAT-05](08-data-files.md#dat-05), [DAT-06](08-data-files.md#dat-06), [DEP-03](09-deploy.md#dep-03), [DIS-03](12-disclosure.md#dis-03), [WEB-09](#web-09), [WEB-10](#web-10)
+**Related entries.** [DAT-05](08-data-files.md#dat-05), [DAT-06](08-data-files.md#dat-06), [DEP-03](09-deploy.md#dep-03), [DIS-06](12-disclosure.md#dis-06), [WEB-09](#web-09), [WEB-10](#web-10)
 
 <a id="web-06"></a>
 ### WEB-06 · Low · The notebook launcher gives no transport security and no warning when the bind host is not loopback
@@ -212,7 +212,7 @@ The public endpoints have no rate limit, no caller check, and no statement or re
 
 **Verification.** Two verifiers examined the weakness and confirmed the path from the public endpoint to the database; they disagree on the severity (medium and low), and this entry uses low because the impact is temporary and no data is lost. They corrected these points: the claim that each request scans the full history of a colo is probable but depends on the query plan, which no one measured; `refresh=1` is not necessary to miss the cache; the instrument list query of `/api/hourly-stats` is cheap; and rounding of `start` and `end` does not limit the number of valid URLs.
 
-**Related entries.** [DIS-03](12-disclosure.md#dis-03), [WEB-05](#web-05), [WEB-10](#web-10)
+**Related entries.** [DIS-06](12-disclosure.md#dis-06), [WEB-05](#web-05), [WEB-10](#web-10)
 
 <a id="web-10"></a>
 ### WEB-10 · Low · The Data Dashboard API gives each DATABASE_URL to a Neon-only HTTP driver, which sends the full URL to a host that it derives from the database host name
@@ -234,7 +234,7 @@ The public endpoints have no rate limit, no caller check, and no statement or re
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier read the published driver package of the version that data-dashboard/package-lock.json pins and confirmed the derived endpoint and the connection string header, which the reviewer did not confirm from the checkout. The writer of this entry did not read the driver package.
 
-**Related entries.** [DIS-03](12-disclosure.md#dis-03), [WEB-05](#web-05), [WEB-09](#web-09)
+**Related entries.** [DIS-06](12-disclosure.md#dis-06), [WEB-05](#web-05), [WEB-09](#web-09)
 
 <a id="web-11"></a>
 ### WEB-11 · Low · The Signal Viewer HTTP server does not check the Host header, thus a hostile website can read the trace with DNS rebinding
@@ -340,7 +340,7 @@ The request listener of the dev server calls `new URL(req.url, ...)` with no try
 
 **Verification.** One verifier examined the weakness, repeated the growth measurement, and confirmed it at severity info. The verifier corrected the node count to 2^N - 1, added the write of the expanded tree into the trace file and the `RecursionError` failure mode, and changed the recommendation to a cache plus a node limit.
 
-**Related entries.** [ROB-10](13-robustness.md#rob-10)
+**Related entries.** [ROB-11](13-robustness.md#rob-11)
 
 <a id="web-16"></a>
 ### WEB-16 · Info · The coverage endpoint sends loosely validated `start`, `end`, and `exchange` values to Postgres, so a caller can cause database errors and error-log entries

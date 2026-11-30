@@ -8,16 +8,17 @@ This file has the findings with the prefix `ROB` of the security review of commi
 | [ROB-02](#rob-02) | Low | Verified | A config can stop the process: the Expression parser and the dependency sort have no recursion limit, and TimeClock accepts an interval of 1 ns |
 | [ROB-03](#rob-03) | Low | Verified | The Crystal adapter keeps each order for the life of the process and copies the full order state for each receipt |
 | [ROB-04](#rob-04) | Low | Verified | The venue keeps every order of the session and copies the full state for each receipt |
-| [ROB-05](#rob-05) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
-| [ROB-06](#rob-06) | Low | Verified | A Perpl change that lands on a later order with a reused order number stops the venue |
-| [ROB-07](#rob-07) | Info | Verified | PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative |
-| [ROB-08](#rob-08) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
-| [ROB-09](#rob-09) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
-| [ROB-10](#rob-10) | Info | Verified | The Python signals package uses exponential time for a shared signal graph in `id` and `closure` |
-| [ROB-11](#rob-11) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
-| [ROB-12](#rob-12) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
-| [ROB-13](#rob-13) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
-| [ROB-14](#rob-14) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
+| [ROB-05](#rob-05) | Low | Verified | A full data file system puts each recorder in a 5 s restart loop, and the strategy process continues to trade with no post-trade records and no strategy log file |
+| [ROB-06](#rob-06) | Low | Verified | An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level |
+| [ROB-07](#rob-07) | Low | Verified | A Perpl change that lands on a later order with a reused order number stops the venue |
+| [ROB-08](#rob-08) | Info | Verified | PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative |
+| [ROB-09](#rob-09) | Info | Verified | Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again |
+| [ROB-10](#rob-10) | Info | Verified | Release binaries have no integer overflow checks because the workspace manifest sets no release profile |
+| [ROB-11](#rob-11) | Info | Verified | The Python signals package uses exponential time for a shared signal graph in `id` and `closure` |
+| [ROB-12](#rob-12) | Info | Verified | The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process |
+| [ROB-13](#rob-13) | Info | Verified | The order manager keeps each Filled order for the life of the strategy process |
+| [ROB-14](#rob-14) | Info | Verified | merge_duplicate_prices adds two order counts without an overflow check |
+| [ROB-15](#rob-15) | Info | Verified | A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope |
 
 <a id="rob-01"></a>
 ### ROB-01 · Medium · A wake that writes its eventfd after a take clears the flag makes the default live loop spin and read no market data
@@ -123,7 +124,27 @@ submit and replace add an entry to state.orders, and no code removes an entry; t
 **Verification.** One verifier examined the weakness and confirmed each quote, the missing removal, and the severity low, with no corrections. The size of the slowdown is not measured.
 
 <a id="rob-05"></a>
-### ROB-05 · Low · An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level
+### ROB-05 · Low · A full data file system puts each recorder in a 5 s restart loop, and the strategy process continues to trade with no post-trade records and no strategy log file
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Default /data layout (market data, post-trade output, research output); Post-trade writer (crates/post_trade); Strategy log file (algo_mm_bot strategy_control); Recorder writers (crates/market_data); Recorder systemd units (src/algo_trading/deployment/services.py)
+- Locations: `crates/post_trade/src/async_sink.rs:200`, `crates/post_trade/src/async_sink.rs:96`, `crates/post_trade/src/async_sink.rs:79`, `crates/runtime/src/bin/algo_mm_bot/strategy_control.rs:324`, `crates/market_data/src/background_avro_writer.rs:86`, `src/algo_trading/deployment/services.py:403`, `crates/runtime/src/lib.rs:458`, `src/algo_trading/market_data/colo.py:35`
+
+With the default paths, the recorded segments, the post-trade output, and the research output are all below /data, and the repository has no free-space check, no retention job for local segments, and no start limit on the recorder units. When the file system is full, each recorder exits at its first failed write and systemd starts it again after 5 s, so recording and the live stream of the host stop until an operator frees space. The strategy process only counts each failed post-trade write and closes its strategy log file after one failed write, so it continues to send orders and to get fills with no Action records and no fill records for that time.
+
+**Impact.** Recording and the live stream of each venue on the host stop until an operator frees space. A strategy process that continues to trade writes no Action record and no fill record, so post-trade analysis and an incident review have no data for that time. The only signals are stderr lines and counters in the status line; the status payload for the Live Viewer has no field for them, and the strategy mode does not change. No key or fund is directly at risk.
+
+**Evidence.**
+
+- `crates/post_trade/src/async_sink.rs:201`: `counters.write_errors.fetch_add(1, Ordering::Relaxed);` The writer thread counts a failed post-trade write and prints one stderr line. The sink error type is Infallible (crates/post_trade/src/async_sink.rs:96), so the strategy loop never sees the failure.
+- `src/algo_trading/deployment/services.py:403`: `"Restart=always",` The recorder unit restarts after each exit, with RestartSec=5 at line 404 and no StartLimit setting. A recorder returns the stored writer error at its next append (crates/market_data/src/background_avro_writer.rs:86) and exits.
+
+**Recommendation.** Add a free-space floor to the recorder writers (BackgroundAvroWriter and the on-chain window writer) so that a recorder stops with a clear error before the file system is full, and add a retention job that removes local segments after their upload. Add StartLimitIntervalSec and StartLimitBurst, or a restart backoff, to the recorder unit in src/algo_trading/deployment/services.py. Put the post-trade counters (write_errors, dropped_full) in the strategy status payload, and add an option that puts the strategy in a no-quote mode when run_writer fails for a set time. Make open_post_trade_sink do a flushed test write at start. Document a disk alarm for /data and a separate file system or quota for /data/post_trade in docs/operations/deployment.md, and remove old job directories below /data/historical_outputs.
+
+**Verification.** One verifier examined the weakness and confirmed the code facts and the severity low. The verifier corrected four points: the strategy process drops the open handle of the strategy log file and does not remove the file; the post-trade writers flush after each record, so errors start at the first record and not after 1 MiB; a start on a full file system succeeds only when the files can still be created; and the statement that a strategy process resumes its quotes between recorder restarts is a possibility, not a code fact.
+
+<a id="rob-06"></a>
+### ROB-06 · Low · An order-by-order Feed has no limit on levels or orders, and the work for one update grows with the number of orders at the level
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/feed (set_order_quantity, apply_order_book_update, SideLevels::aggregate); crates/engine (SourceExchange::caps_book_depth); crates/runtime (algo_mm_bot stale Feed check)
@@ -142,8 +163,8 @@ A Feed for an order-by-order venue has no depth cap, so it keeps each level and 
 
 **Verification.** One verifier examined the weakness and confirmed it at low severity. The verifier corrected three points: the level lookup in set_order_quantity is a binary search and only the scans of the orders are linear, the linear level scan applies only to Perpl and grows with the distance from the best price, and the one-thread live loop and a practical lag are not traced or measured.
 
-<a id="rob-06"></a>
-### ROB-06 · Low · A Perpl change that lands on a later order with a reused order number stops the venue
+<a id="rob-07"></a>
+### ROB-07 · Low · A Perpl change that lands on a later order with a reused order number stops the venue
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Perpl order entry: receipt reconcile for a change request (crates/venues/src/perpl/venue/reconcile.rs); Perpl venue health and on-chain worker stop (crates/venues/src/perpl/venue.rs, crates/venues/src/evm/live.rs)
@@ -162,8 +183,8 @@ The Perpl exchange reuses an order number after its order leaves the book. When 
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier added that the behavior is a documented design decision, that the attacker can only repeat fills until the race occurs, and that same-account reuse of a number is shown only by a test with synthetic receipts.
 
-<a id="rob-07"></a>
-### ROB-07 · Info · PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative
+<a id="rob-08"></a>
+### ROB-08 · Info · PriceForRestingQuantity has no upper limit for max_depth_bps, so the bid fallback price can be zero or negative
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/signals: PriceForRestingQuantity parameter checks; crates/signals: book_pricing
@@ -182,8 +203,8 @@ The parameter check of PriceForRestingQuantity refuses only a negative `max_dept
 
 **Verification.** One verifier examined the item and confirmed both cited lines. The verifier said that the item is a separate missing input check and not a denial of service; the writer of this entry gives it the severity info for that reason.
 
-<a id="rob-08"></a>
-### ROB-08 · Info · Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again
+<a id="rob-09"></a>
+### ROB-09 · Info · Reject fingerprints in SubmitRejectPolicy are removed only when the same fingerprint is examined again
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/strategy SubmitRejectPolicy
@@ -202,8 +223,8 @@ SubmitRejectPolicy::record_rejected_order inserts one fingerprint in same_intent
 
 **Verification.** One verifier examined the weakness and confirmed the insert and the single removal path. The verifier corrected two details: the fingerprint also contains the order type, the time in force, and the post-only flag, and two reject reasons add no fingerprint.
 
-<a id="rob-09"></a>
-### ROB-09 · Info · Release binaries have no integer overflow checks because the workspace manifest sets no release profile
+<a id="rob-10"></a>
+### ROB-10 · Info · Release binaries have no integer overflow checks because the workspace manifest sets no release profile
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: Cargo workspace manifest (Cargo.toml); scripts/deployment/build-release.sh
@@ -222,8 +243,8 @@ Cargo.toml has profile settings for dev only, thus release builds use the Cargo 
 
 **Verification.** One verifier examined the weakness and confirmed that no release profile, RUSTFLAGS setting, or .cargo config enables overflow checks, and that build-release.sh builds with --release. The verifier made no correction to the code facts and added one concrete example of unchecked addition on external data.
 
-<a id="rob-10"></a>
-### ROB-10 · Info · The Python signals package uses exponential time for a shared signal graph in `id` and `closure`
+<a id="rob-11"></a>
+### ROB-11 · Info · The Python signals package uses exponential time for a shared signal graph in `id` and `closure`
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: Python signals package (src/algo_trading/signals/signal.py, src/algo_trading/signals/serde.py); Signal Viewer builder (src/algo_trading/signal_sampling/signal_viewer)
@@ -244,8 +265,8 @@ The `id` property of a Signal has no cache, and `_collect_signal_closure` has no
 
 **Related entries.** [WEB-15](10-web.md#web-15)
 
-<a id="rob-11"></a>
-### ROB-11 · Info · The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process
+<a id="rob-12"></a>
+### ROB-12 · Info · The live post-trade CSV writer keeps a display ID entry for each order for the life of the strategy process
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/post_trade PostTradeCsvContext; crates/runtime post-trade sink of the strategy process
@@ -264,8 +285,8 @@ PostTradeCsvContext::record_submit inserts the internal order ID of each Submit,
 
 **Verification.** One verifier examined the weakness and confirmed it with changes: the map has no removal and the path is in the live strategy process. The verifier removed the incorrect statement that the order manager keeps each order, classified the submit_actions and cancel_actions growth as a rare path, and added the growth rate. The verifier did not confirm that a cancel_actions entry stays when an order fills before its cancel response.
 
-<a id="rob-12"></a>
-### ROB-12 · Info · The order manager keeps each Filled order for the life of the strategy process
+<a id="rob-13"></a>
+### ROB-13 · Info · The order manager keeps each Filled order for the life of the strategy process
 
 - Severity: Info. Status: Verified. Category: denial-of-service.
 - Components: crates/execution OrderManager; crates/strategy StrategyEngine::cancel_all_intents; crates/runtime KURU2 fill match
@@ -284,8 +305,8 @@ The order manager prunes only orders with the status Canceled, Rejected, or Expi
 
 **Verification.** One verifier examined the weakness and confirmed that is_pruned_status excludes Filled and that prune_ended_unfilled is the only removal from the order map. The verifier kept the severity at info. One member has no verdict, and the code supports its statements that this entry uses.
 
-<a id="rob-13"></a>
-### ROB-13 · Info · merge_duplicate_prices adds two order counts without an overflow check
+<a id="rob-14"></a>
+### ROB-14 · Info · merge_duplicate_prices adds two order counts without an overflow check
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: crates/feed merge_duplicate_prices
@@ -304,8 +325,8 @@ The function merge_duplicate_prices adds the u32 order counts of two book levels
 
 **Verification.** One verifier examined the weakness and confirmed the unchecked addition, the path from the live consumer to it, and that nothing uses the count for trading. The verifier made no correction. The writer of this entry corrected the line of the addition to 1521.
 
-<a id="rob-14"></a>
-### ROB-14 · Info · A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope
+<a id="rob-15"></a>
+### ROB-15 · Info · A Binance hot-add can make the recorder exit because the SUBSCRIBE reply is not a combined-stream envelope
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: crates/market_data/src/binance/mod.rs (refresh_config, subscribe_market, handle_text); docs/operations/recorder-setup/README.md

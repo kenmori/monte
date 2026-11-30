@@ -20,35 +20,37 @@ This file has the findings with the prefix `REC` of the security review of commi
 | [REC-14](#rec-14) | Low | Verified | A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid |
 | [REC-15](#rec-15) | Low | Verified | A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check |
 | [REC-16](#rec-16) | Low | Verified | A native ID from the recorded instruments file becomes a market directory name without a path check |
-| [REC-17](#rec-17) | Low | Verified | A silent monadNewHeads websocket stops on-chain recording with no error and no restart |
-| [REC-18](#rec-18) | Low | Verified | Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot |
-| [REC-19](#rec-19) | Low | Verified | KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill |
-| [REC-20](#rec-20) | Low | Verified | RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory |
-| [REC-21](#rec-21) | Low | Verified | Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings |
-| [REC-22](#rec-22) | Low | Verified | The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book |
-| [REC-23](#rec-23) | Low | Verified | The Perpl recorder does not compare its live book with the chain |
-| [REC-24](#rec-24) | Low | Verified | The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp |
-| [REC-25](#rec-25) | Low | Verified | The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit |
-| [REC-26](#rec-26) | Low | Verified | Venue text goes into error logs without a size limit and without an escape |
-| [REC-27](#rec-27) | Low | Verified | Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit |
-| [REC-28](#rec-28) | Low | Verified | A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits |
-| [REC-29](#rec-29) | Low | Verified | After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker |
-| [REC-30](#rec-30) | Low | Verified | Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres |
-| [REC-31](#rec-31) | Low | Verified | KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line |
-| [REC-32](#rec-32) | Low | Verified | On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name |
-| [REC-33](#rec-33) | Low | Verified | One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again |
-| [REC-34](#rec-34) | Low | Verified | Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit |
-| [REC-35](#rec-35) | Low | Verified | Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names |
-| [REC-36](#rec-36) | Low | Verified | The Binance snapshot fetcher has no request budget and does not obey Retry-After |
-| [REC-37](#rec-37) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
-| [REC-38](#rec-38) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
-| [REC-39](#rec-39) | Low | Verified | The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log |
-| [REC-40](#rec-40) | Low | Verified | The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range |
-| [REC-41](#rec-41) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
-| [REC-42](#rec-42) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
-| [REC-43](#rec-43) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
-| [REC-44](#rec-44) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
-| [REC-45](#rec-45) | Info | Verified | The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions |
+| [REC-17](#rec-17) | Low | Verified | A short Databento record or metadata block causes a panic in the recorder, and the locked decoder accepts a record length that is not a multiple of 8 |
+| [REC-18](#rec-18) | Low | Verified | A silent monadNewHeads websocket stops on-chain recording with no error and no restart |
+| [REC-19](#rec-19) | Low | Verified | Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot |
+| [REC-20](#rec-20) | Low | Verified | KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill |
+| [REC-21](#rec-21) | Low | Verified | RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory |
+| [REC-22](#rec-22) | Low | Verified | Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings |
+| [REC-23](#rec-23) | Low | Verified | The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book |
+| [REC-24](#rec-24) | Low | Verified | The Perpl recorder does not compare its live book with the chain |
+| [REC-25](#rec-25) | Low | Verified | The locked dbn metadata decoder lets the Databento gateway peer multiply recorder memory, and the recorder puts no time limit on `client.start()` |
+| [REC-26](#rec-26) | Low | Verified | The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp |
+| [REC-27](#rec-27) | Low | Verified | The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit |
+| [REC-28](#rec-28) | Low | Verified | Venue text goes into error logs without a size limit and without an escape |
+| [REC-29](#rec-29) | Low | Verified | Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit |
+| [REC-30](#rec-30) | Low | Verified | A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits |
+| [REC-31](#rec-31) | Low | Verified | After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker |
+| [REC-32](#rec-32) | Low | Verified | Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres |
+| [REC-33](#rec-33) | Low | Verified | KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line |
+| [REC-34](#rec-34) | Low | Verified | On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name |
+| [REC-35](#rec-35) | Low | Verified | One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again |
+| [REC-36](#rec-36) | Low | Verified | Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit |
+| [REC-37](#rec-37) | Low | Verified | Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names |
+| [REC-38](#rec-38) | Low | Verified | The Binance snapshot fetcher has no request budget and does not obey Retry-After |
+| [REC-39](#rec-39) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
+| [REC-40](#rec-40) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
+| [REC-41](#rec-41) | Low | Verified | The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log |
+| [REC-42](#rec-42) | Low | Verified | The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range |
+| [REC-43](#rec-43) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
+| [REC-44](#rec-44) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
+| [REC-45](#rec-45) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
+| [REC-46](#rec-46) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
+| [REC-47](#rec-47) | Info | Verified | The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions |
 
 <a id="rec-01"></a>
 ### REC-01 · High · On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data
@@ -91,7 +93,7 @@ Each on-chain recorder reads logs, block headers, finality, and contract state f
 
 **Verification.** Three verifiers examined the weakness and all confirmed high for the RPC provider variant with the default configuration; they rate the network path variant medium, because it needs an http or ws URL. They corrected the attack path (the fill update needs a known order ID and a record that is not passive, and the fill must have the side of the order and a permitted quantity), the mitigations (the proposed channel is not limited to finalized blocks), and the impact (a trading loss, not a withdrawal). Two other reports of the same weakness have no verdict; the writer of this entry used from them only the statements that the code at crates/market_data/src/onchain/engine.rs:638-642 and :777 and the default endpoint lines support.
 
-**Related entries.** [CHN-10](04-chain.md#chn-10), [REC-19](#rec-19)
+**Related entries.** [CHN-10](04-chain.md#chn-10), [REC-20](#rec-20)
 
 <a id="rec-02"></a>
 ### REC-02 · Medium · A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check
@@ -176,7 +178,7 @@ The Binance recorder with the diff stream (the default) and the Bybit recorder p
 
 **Verification.** Two verifiers traced the path from the recorder loops through the image writers to the strategy feed checks, and the two confirmed all quoted lines and the severity medium. They added that the first interval of quotes is longer than 30 s; the code supports up to approximately 60 s (image schedule in crates/market_data/src/recorder_common.rs:250 and the 30 s limit), not the 90 s that one verifier wrote.
 
-**Related entries.** [REC-25](#rec-25)
+**Related entries.** [REC-27](#rec-27)
 
 <a id="rec-04"></a>
 ### REC-04 · Medium · The Databento live session has no encryption and no integrity protection, and the Databento recorder does not authenticate the gateway
@@ -589,7 +591,7 @@ In follow mode with no archived book snapshot, the Perpl and Crystal recorders s
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and the fail-open start for the two venues. The verifier added the partial mitigation that an empty book snapshot does not seed a Feed, and corrected the title to say that consumers accept the incomplete book, because the recorder does not set validity.
 
-**Related entries.** [REC-23](#rec-23), [REC-39](#rec-39)
+**Related entries.** [REC-24](#rec-24), [REC-41](#rec-41)
 
 <a id="rec-15"></a>
 ### REC-15 · Low · A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check
@@ -611,7 +613,7 @@ The on-chain recorders build each instrument ID from token symbols that the toke
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with changes. The verifier removed the claim that the attacker controls KURU2 fills, added that symbol_part normalizes symbols such as lowercase or punctuated spellings to the same name part, and narrowed the UNIV3 path.
 
-**Related entries.** [REC-32](#rec-32)
+**Related entries.** [REC-34](#rec-34)
 
 <a id="rec-16"></a>
 ### REC-16 · Low · A native ID from the recorded instruments file becomes a market directory name without a path check
@@ -634,7 +636,27 @@ The Databento recorder uses the raw symbol from the recorded instruments file as
 **Verification.** Two verifiers examined the weakness, one for each report, and both confirmed the missing path check and the recovery sweep from the code; neither ran the path. They gave low and info; the entry uses low, because the code shows the removal and rename of open segments of other recorders. One verifier corrected the impact (no file creation outside the tree in normal use for Databento), added the precondition that the intermediate directories must exist, and added the deployment check to the recommendation.
 
 <a id="rec-17"></a>
-### REC-17 · Low · A silent monadNewHeads websocket stops on-chain recording with no error and no restart
+### REC-17 · Low · A short Databento record or metadata block causes a panic in the recorder, and the locked decoder accepts a record length that is not a multiple of 8
+
+- Severity: Low. Status: Verified. Category: memory-numeric-safety.
+- Components: Databento recorder record loop (crates/market_data/src/databento.rs); Databento symbol check (crates/market_data/src/databento/config.rs); dbn 0.69.0 `RecordRef` and `DbnFsm` (locked dependency); databento 0.61.0 live client (locked dependency)
+- Locations: `crates/market_data/src/databento.rs:230`, `crates/market_data/src/databento.rs:232`, `crates/market_data/src/databento.rs:234`, `crates/market_data/src/databento/config.rs:140`, `crates/market_data/src/databento/config.rs:145`, `Cargo.lock:690`, `Cargo.lock:674`
+
+The recorder reads each record with `record.get::<T>()`, which contains an `assert!` in the locked dbn 0.69.0 crate: a record with the correct record type but a length below the size of `T` causes a panic, because the decoder refuses only a length below 16 bytes. The locked client and decoder have the same fault for short SYSTEM and ERROR records, for short records on the version upgrade path, and for a metadata length of 100 to 103. The decoder also accepts a record length that is not a multiple of 8, and a release build then makes misaligned record references, which is undefined behavior in Rust.
+
+**Impact.** Each panic stops the recorder process, and systemd starts it again after 5 s, so the attacker can hold the recorder in a restart loop. During that time, the Databento instruments have no live data and no recorded segments, and their feeds are invalid for strategies. A panic does not run `close_writers` in `App::run`; the `Drop` of the writer or the next start finalizes the open segments. The same attacker can already stop the recorder when it closes the connection. The verifier found no read or write outside the buffer, and no practical effect of the misaligned references on x86-64 or aarch64.
+
+**Evidence.**
+
+- `crates/market_data/src/databento.rs:230`: `if let Some(mbp1) = record.get::<Mbp1Msg>() {` `get` panics when the record type agrees but the record is shorter than the type. Lines 232 and 234 do the same for `Cmbp1Msg` and `TradeMsg`.
+- `crates/market_data/src/databento/config.rs:140`: `if let Some(mapping) = record.get::<SymbolMappingMsg>() {` The same panic for a short symbol mapping record while the symbol check is not done. Line 145 does the same for `ErrorMsg`.
+
+**Recommendation.** In crates/market_data/src/databento.rs:230-234 and crates/market_data/src/databento/config.rs:140-145, replace `record.get::<T>()` with `record.try_get::<T>()` (or compare `record.record_size()` with the size of the type first) and return an error, not a panic. Refuse a record whose `record_size()` is not a multiple of 8 before the recorder reads it. Report the panics in the client log path, the version upgrade path, and the metadata decoder, and the alignment check that is only a debug assertion, to the Databento maintainers. Use an encrypted and authenticated path to the gateway when the vendor supplies one.
+
+**Verification.** One verifier examined the weakness and confirmed it at severity low from the recorder code and the locked crate sources. The verifier corrected these points: on the upgrade path the panic comes from the `assert!` in `get`, not from the `unwrap`; the two symbol check lines are reachable only in limited cases; and the alignment path needs a record type that the recorder ignores. The writer of this entry checked the repository lines only; the crate sources are not in the repository.
+
+<a id="rec-18"></a>
+### REC-18 · Low · A silent monadNewHeads websocket stops on-chain recording with no error and no restart
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: MonadBlockTracker (crates/market_data/src/monad_blocks.rs); follow loop (crates/market_data/src/onchain/run.rs); subscribe step (crates/market_data/src/evm_rpc.rs); connect_websocket (crates/market_data/src/recorder_websocket.rs)
@@ -653,10 +675,10 @@ The block tracker of the on-chain recorder waits for the next websocket message 
 
 **Verification.** One verifier examined the weakness, confirmed each cited line, and confirmed severity low. The verifier added that the stop also occurs with no attacker and that the TCP connect and the handshake have no timeout.
 
-**Related entries.** [REC-25](#rec-25)
+**Related entries.** [REC-27](#rec-27)
 
-<a id="rec-18"></a>
-### REC-18 · Low · Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot
+<a id="rec-19"></a>
+### REC-19 · Low · Coinbase and Lighter recorders do not check venue sequence numbers, and the Kraken recorder waits without a time limit for a new book snapshot
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/market_data/src/coinbase.rs; crates/market_data/src/lighter.rs; crates/market_data/src/kraken/mod.rs
@@ -675,8 +697,8 @@ The Coinbase recorder copies `sequence_num` to `source_sequence`, and the Lighte
 
 **Verification.** Two verifiers examined the weakness and confirmed each code fact; one decoded the checked-in Lighter fixture again and confirmed that `beginNonce` continues the sequence of the row before on all book rows. The two verifiers changed the severity from medium to low, described the weakness as a fault-tolerance gap and not an attack path, and narrowed the Kraken part to the missing time limit.
 
-<a id="rec-19"></a>
-### REC-19 · Low · KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill
+<a id="rec-20"></a>
+### REC-20 · Low · KURU2 recorder publishes the fill of an order that is not in its book without the order ID, and the strategy process then does not record the fill
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: crates/market_data/src/kuru2/book.rs (Kuru2Book::apply_trade); crates/runtime/src/lib.rs (KURU2 maker fill matching); crates/market_data/src/kuru2/archive.rs (ensure_seedable)
@@ -695,10 +717,10 @@ When the recorder book does not hold the filled order, Kuru2Book::apply_trade pu
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier removed the malicious RPC path as a separate capability, added the occupied order slot to the impact, and said that the empty-start precondition is narrow.
 
-**Related entries.** [CHN-02](04-chain.md#chn-02), [CHN-10](04-chain.md#chn-10), [CHN-38](04-chain.md#chn-38), [REC-01](#rec-01)
+**Related entries.** [CHN-02](04-chain.md#chn-02), [CHN-10](04-chain.md#chn-10), [CHN-39](04-chain.md#chn-39), [REC-01](#rec-01)
 
-<a id="rec-20"></a>
-### REC-20 · Low · RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory
+<a id="rec-21"></a>
+### REC-21 · Low · RPC and ClickHouse answers have no size limit, so a malicious endpoint can use all recorder memory
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: EvmRpcClient (crates/market_data/src/evm_rpc.rs); ClickHouseClient (crates/market_data/src/clickhouse.rs); BlockLifecycle (crates/market_data/src/monad_blocks.rs); Speculator (crates/market_data/src/onchain/speculative.rs); recorder systemd units (src/algo_trading/deployment/services.py)
@@ -719,8 +741,8 @@ The on-chain recorder reads each RPC and ClickHouse answer completely into memor
 
 **Related entries.** [CHN-12](04-chain.md#chn-12), [CHN-18](04-chain.md#chn-18)
 
-<a id="rec-21"></a>
-### REC-21 · Low · Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings
+<a id="rec-22"></a>
+### REC-22 · Low · Recorders and data tools load .env from the working directory or a parent directory, and accept generic and clear-text endpoint settings
 
 - Severity: Low. Status: Verified. Category: configuration-default.
 - Components: Recorder entry points (all venues); feed_replay, finalize_market_data_files, and signal_sampling binaries; Shared recorder websocket helper; Generated recorder systemd unit
@@ -741,8 +763,8 @@ Each recorder entry point and several data tools call `dotenv()`, which reads `.
 
 **Related entries.** [CHN-17](04-chain.md#chn-17), [CHN-19](04-chain.md#chn-19)
 
-<a id="rec-22"></a>
-### REC-22 · Low · The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book
+<a id="rec-23"></a>
+### REC-23 · Low · The OKX recorder does not check prevSeqId or checksum, and no later book image corrects the book
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: OKX recorder book handling (crates/market_data/src/okx.rs)
@@ -761,8 +783,8 @@ The OKX recorder reads only `ts`, `seqId`, `bids`, and `asks` from each book mes
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with no corrections. The verifier confirmed that no code in the recorder reads `prevSeqId` or `checksum` and that the peer recorders have a check.
 
-<a id="rec-23"></a>
-### REC-23 · Low · The Perpl recorder does not compare its live book with the chain
+<a id="rec-24"></a>
+### REC-24 · Low · The Perpl recorder does not compare its live book with the chain
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: Perpl recorder in follow mode (crates/market_data/src/perpl/venue.rs); OnchainVenue trait (crates/market_data/src/onchain/mod.rs)
@@ -781,10 +803,30 @@ The on-chain recorder engine calls OnchainVenue::verify one time for each window
 
 **Verification.** One verifier examined the weakness and confirmed each code fact, including that no Perpl follow path compares the live book with the chain. The verifier corrected the attacker scope (the check does not cover a dishonest RPC endpoint), the impact wording (the months-long persistence in the code comment describes the archive re-seed path that the default resume walk now replaces), and asked for an explicit failure policy in the recommendation.
 
-**Related entries.** [REC-14](#rec-14), [REC-39](#rec-39)
+**Related entries.** [REC-14](#rec-14), [REC-41](#rec-41)
 
-<a id="rec-24"></a>
-### REC-24 · Low · The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp
+<a id="rec-25"></a>
+### REC-25 · Low · The locked dbn metadata decoder lets the Databento gateway peer multiply recorder memory, and the recorder puts no time limit on `client.start()`
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Databento recorder (crates/market_data/src/databento.rs); dbn 0.69.0 metadata decoder (locked dependency); databento 0.61.0 live client (locked dependency); recorder systemd unit (src/algo_trading/deployment/services.py)
+- Locations: `crates/market_data/src/databento.rs:190`, `crates/market_data/src/databento.rs:240`, `src/algo_trading/deployment/services.py:403`, `Cargo.lock:690`, `Cargo.lock:674`, `Cargo.toml:53`
+
+The recorder calls `client.start()` before its `tokio::select!` loop, with no time limit and no poll of the shutdown signal. In the locked dbn 0.69.0 crate, the metadata decoder accepts a metadata length up to 4 GiB and a 1-byte symbol length from the peer, so a peer that sends N bytes of metadata causes a short memory peak of approximately 25 x N to 57 x N in the recorder. The recorder unit has no `MemoryMax`, and the recorder shares the host with NATS and the strategy processes.
+
+**Impact.** The memory of the host can become full during each session. The kernel then stops a process, most probably the recorder, which systemd starts again after 5 s. A stop of a strategy process is possible but not sure; such a process cannot cancel its orders. The peer can also hold the recorder in `start` with no data and no error for an unlimited time. The same attacker can already stop the Databento feed when it closes the connection. Secondary paths without a multiplier: the symbol map gets one entry for each symbol mapping record with no limit (crates/market_data/src/databento.rs:240), and the client reads the three authentication lines with no length limit.
+
+**Evidence.**
+
+- `crates/market_data/src/databento.rs:190`: `.start()` The call is at lines 189-192, before the `tokio::select!` loop at line 211. It has no time limit and does not poll the shutdown signal.
+- `src/algo_trading/deployment/services.py:403`: `"Restart=always",` `recorder_unit` (lines 376-415) writes no `MemoryMax` line. The only `MemoryMax` in the deployment code is in the Live Viewer unit (line 458).
+
+**Recommendation.** In `App::run_loop` (crates/market_data/src/databento.rs:189), put `client.start()` in a `tokio::time::timeout` and in a `tokio::select!` with the shutdown signal. Add a `MemoryMax` line to `recorder_unit` in src/algo_trading/deployment/services.py, as the Live Viewer unit has, so that the kernel stops only the recorder. Before `symbol_map.on_record` (databento.rs:240), accept only the mappings of recorded instruments and stop with an error when the map is larger than the subscription. Ask the dbn maintainers for a maximum on the metadata length and on the symbol length. Use an encrypted and authenticated path to the gateway when the vendor supplies one.
+
+**Verification.** One verifier examined the weakness and confirmed it at severity low from the recorder code and the locked crate sources. The verifier corrected these points: a symbol length of 0 gives no multiplier (1 is the minimum), the attacker must send the full N bytes, the peak is short for each session, and two of the cited Cargo.lock checksum lines belong to other crates. The writer of this entry checked the repository lines only; the crate sources are not in the repository.
+
+<a id="rec-26"></a>
+### REC-26 · Low · The rotating writer takes the segment window from the row timestamp with no check against the local clock, and Databento rows carry the vendor timestamp
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: RotatingAvroWriter (crates/market_data/src/rotating_writer.rs); Databento recorder (crates/market_data/src/databento.rs)
@@ -803,10 +845,10 @@ The Databento recorder gives the vendor `ts_recv` value to `RotatingAvroWriter::
 
 **Verification.** One verifier examined the weakness and confirmed each step in the code at severity low with no corrections. A second report of the same weakness has no verdict; its claims about feed age on the live stream are not confirmed and are not in this entry.
 
-**Related entries.** [REC-28](#rec-28)
+**Related entries.** [REC-30](#rec-30)
 
-<a id="rec-25"></a>
-### REC-25 · Low · The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit
+<a id="rec-27"></a>
+### REC-27 · Low · The websocket helper has no handshake or idle time limit and no TCP keepalive, and some recorders have no silence limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Shared websocket helper `connect_websocket` (crates/market_data/src/recorder_websocket.rs); Binance, Coinbase, Hyperliquid, and Lighter recorder loops
@@ -825,10 +867,10 @@ The Databento recorder gives the vendor `ts_recv` value to `RotatingAvroWriter::
 
 **Verification.** One verifier examined the weakness and confirmed all quoted lines, the missing limits, and the severity low. The verifier corrected one point: the kernel ends an unanswered TCP connect after approximately two minutes, so only the TLS and websocket handshakes can stall with no limit. The writer of this entry confirmed in the code that the Lighter loop sends pings but has no silence check, and that the Binance diff-stream and Bybit recorders do not go silent on the live stream, because their minute book image timers continue (crates/market_data/src/binance/mod.rs:250, crates/market_data/src/bybit/mod.rs:169).
 
-**Related entries.** [REC-03](#rec-03), [REC-17](#rec-17)
+**Related entries.** [REC-03](#rec-03), [REC-18](#rec-18)
 
-<a id="rec-26"></a>
-### REC-26 · Low · Venue text goes into error logs without a size limit and without an escape
+<a id="rec-28"></a>
+### REC-28 · Low · Venue text goes into error logs without a size limit and without an escape
 
 - Severity: Low. Status: Verified. Category: injection.
 - Components: Error paths of the Coinbase, Kraken, Hyperliquid, Lighter, HelloTrade, and Databento recorders; Market definition REST lookup (crates/venues/src/market_rest.rs)
@@ -847,8 +889,8 @@ The recorders put the full text of a venue websocket frame or REST error body in
 
 **Verification.** One verifier examined the weakness and confirmed each quote at severity low. The verifier corrected three items: HelloTrade has only the size problem, the config watcher repeats the error only after a change to the recorded instruments file, and the venue error paths for valid JSON also permit false lines.
 
-<a id="rec-27"></a>
-### REC-27 · Low · Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit
+<a id="rec-29"></a>
+### REC-29 · Low · Venue websocket messages, REST replies, and writer queues have no byte limit, and recorder units have no memory limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Shared recorder websocket helper (crates/market_data/src/recorder_websocket.rs); Background Avro writer queue; Venue REST clients (market definition lookup, Binance depth snapshot); Generated recorder systemd unit
@@ -867,8 +909,8 @@ The recorders put the full text of a venue websocket frame or REST error body in
 
 **Verification.** Two verifiers examined the weakness and confirmed it at severity low with no corrections. They confirmed the library limits of 64 MiB for a message and 16 MiB for a frame from the pinned crate version. A third report of the same weakness has no verdict; its statements are used only where the two confirmed members support them.
 
-<a id="rec-28"></a>
-### REC-28 · Low · A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits
+<a id="rec-30"></a>
+### REC-30 · Low · A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: RotatingAvroWriter (crates/market_data/src/rotating_writer.rs); finalize_to (crates/market_data/src/avro_files.rs); Run loops of the websocket recorders; Databento recorder (crates/market_data/src/databento.rs)
@@ -887,10 +929,10 @@ After `close_expired` closes a segment, `RotatingAvroWriter` keeps no record of 
 
 **Verification.** One verifier examined the weakness, traced the sequence through the writer, the background writer thread, and the Binance and Databento run loops, and confirmed it at severity low with no corrections. The verifier did not run the code, so the frequency is not measured.
 
-**Related entries.** [REC-24](#rec-24)
+**Related entries.** [REC-26](#rec-26)
 
-<a id="rec-29"></a>
-### REC-29 · Low · After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker
+<a id="rec-31"></a>
+### REC-31 · Low · After a restart the Binance recorder publishes trades before it has a book and sends no book-lost marker
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Binance recorder diff stream start sequence (crates/market_data/src/binance); Strategy publisher session handling (crates/runtime/src/bin/algo_mm_bot.rs)
@@ -909,10 +951,10 @@ A restarted Binance recorder on the diff stream (the default) publishes trades i
 
 **Verification.** One verifier examined the weakness and confirmed it with no corrections at severity low. The verifier noted that the case with no time limit needs the REST depth request to fail while the websocket stays up.
 
-**Related entries.** [REC-38](#rec-38)
+**Related entries.** [REC-40](#rec-40)
 
-<a id="rec-30"></a>
-### REC-30 · Low · Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres
+<a id="rec-32"></a>
+### REC-32 · Low · Diagnostic keys from caller-chosen values grow with no limit and go to the log, the spool, and Postgres
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: SummarizedDiagnostics (crates/market_data/src/diagnostics.rs); Perpl recorder (crates/market_data/src/perpl/normalize_events.rs); Diagnostic spool ingestion (src/algo_trading/market_data/metadata_db.py)
@@ -931,8 +973,8 @@ The Perpl recorder reads the market ID of an order request from a caller-chosen 
 
 **Verification.** One verifier examined the weakness and confirmed each quote, the missing key limit, and the path to the log, the spool, and Postgres, with severity low and no corrections. A second reviewer reported the same unlimited key set and log line with no verdict; the code supports it. The claim that a refused request emits a log comes from a code comment only.
 
-<a id="rec-31"></a>
-### REC-31 · Low · KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line
+<a id="rec-33"></a>
+### REC-33 · Low · KURU2 recorder overstates the size of orders that use minSizeAfterBlock, and a failed getL2Book comparison only writes a log line
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/market_data/src/kuru2/book.rs (Kuru2Book::apply_book); crates/market_data/src/kuru2/venue.rs (Kuru2Venue::verify)
@@ -951,8 +993,8 @@ The Perpl recorder reads the market ID of an order request from a caller-chosen 
 
 **Verification.** Two verifiers examined the weakness and confirmed the code facts; neither can confirm the cap rule of the contract or that the hidden size cannot trade, because the contract is not in the repository. One verifier kept medium and one assigned low; this entry uses low because a normal order gives the same depth at fill risk and a fill corrects the size. The verifiers added the fill mitigation and the fact that the warning flag is in memory only.
 
-<a id="rec-32"></a>
-### REC-32 · Low · On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name
+<a id="rec-34"></a>
+### REC-34 · Low · On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: On-chain market definition resolver (crates/venues/src/evm/market_definition.rs); On-chain recorders (KURU2, KURU, UNIV3, UNIV4, Crystal); Live stream publisher (crates/market_data/src/live_publish.rs); Segment spool ingestion (src/algo_trading/market_data/metadata_db.py)
@@ -973,8 +1015,8 @@ At each start, an on-chain recorder reads `symbol()` of each token and makes the
 
 **Related entries.** [REC-15](#rec-15)
 
-<a id="rec-33"></a>
-### REC-33 · Low · One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again
+<a id="rec-35"></a>
+### REC-35 · Low · One log that a venue decoder refuses stops the on-chain recorder for all markets of the venue, and each restart reads the same log again
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/onchain/engine.rs (Engine::apply); crates/market_data/src/clmm/venue.rs (PoolVenue::apply_block); crates/market_data/src/univ3/events.rs; crates/market_data/src/kuru2/venue.rs; crates/market_data/src/perpl/decode.rs; crates/market_data/src/perpl/venue.rs
@@ -993,10 +1035,10 @@ Each venue `apply_block` returns an error when one log does not decode, and `Eng
 
 **Verification.** One verifier confirmed the UNIV3 path and the fail-all structure at severity low, and added that UNIV4 shares the same `apply_block` and that the proposed channel calls the same function. Two verifiers examined the Perpl path and found the recorder side correct, but they could not confirm from the repository that a market participant controls a wide value in the decoded logs; they set that path to low as a hardening gap, and to medium only if the exchange contract confirms the echo of a caller value. One member has no verdict; the code supports its statement of the same structure.
 
-**Related entries.** [REC-41](#rec-41)
+**Related entries.** [REC-43](#rec-43)
 
-<a id="rec-34"></a>
-### REC-34 · Low · Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit
+<a id="rec-36"></a>
+### REC-36 · Low · Order-keyed recorders scan all resting orders for each record and write all orders and bands in each snapshot, with no limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/kuru2/book.rs; crates/market_data/src/stale_orders.rs; crates/feed/src/stale_orders.rs; crates/market_data/src/kuru/normalize.rs
@@ -1017,8 +1059,8 @@ For each record, the KURU2 recorder calls remove_stale_orders, and each piece of
 
 **Related entries.** [BUS-13](01-bus.md#bus-13)
 
-<a id="rec-35"></a>
-### REC-35 · Low · Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names
+<a id="rec-37"></a>
+### REC-37 · Low · Perpl checkpoint and archive files have no integrity check, and temporary files have fixed names
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: Perpl recorder: expired_orders.json checkpoint (crates/market_data/src/perpl/expired.rs); Perpl recorder: book snapshot recovery (crates/market_data/src/perpl/recover.rs); On-chain window file writer (crates/market_data/src/onchain/files.rs)
@@ -1039,8 +1081,8 @@ The Perpl recorder trusts expired_orders.json and the newest archived book snaps
 
 **Related entries.** [DAT-21](08-data-files.md#dat-21)
 
-<a id="rec-36"></a>
-### REC-36 · Low · The Binance snapshot fetcher has no request budget and does not obey Retry-After
+<a id="rec-38"></a>
+### REC-38 · Low · The Binance snapshot fetcher has no request budget and does not obey Retry-After
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Binance recorder diff book snapshot fetcher (crates/market_data/src/binance)
@@ -1059,8 +1101,8 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier corrected the last step (a failed fetch schedules a retry and does not make the recorder exit), stated the attacker as a venue fault and not a third party, and added two locations.
 
-<a id="rec-37"></a>
-### REC-37 · Low · The Lighter recorder can publish a level update as a full book snapshot
+<a id="rec-39"></a>
+### REC-39 · Low · The Lighter recorder can publish a level update as a full book snapshot
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: Lighter recorder (crates/market_data/src/lighter.rs); Coinbase recorder (crates/market_data/src/coinbase.rs); Feed (crates/feed/src/lib.rs)
@@ -1079,8 +1121,8 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness, confirmed the code facts at severity low, and decoded the checked-in fixture to support the timestamp rule. The verifier replaced a location that is only a comment with crates/feed/src/lib.rs:527, and noted that a snapshot time older than 5 s is not confirmed from the repository.
 
-<a id="rec-38"></a>
-### REC-38 · Low · The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback
+<a id="rec-40"></a>
+### REC-40 · Low · The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: OKX recorder book handling (crates/market_data/src/okx.rs)
@@ -1099,10 +1141,10 @@ Each break in the diff update ID sequence starts a REST depth fetch immediately,
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the severity low. The verifier corrected the triggers: the repository proves only the clock trigger, the quiet instrument trigger is not verified because the repository does not say what OKX puts in the snapshot `ts`, and a malicious venue adds nothing because it can send a wrong book directly.
 
-**Related entries.** [REC-29](#rec-29)
+**Related entries.** [REC-31](#rec-31)
 
-<a id="rec-39"></a>
-### REC-39 · Low · The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log
+<a id="rec-41"></a>
+### REC-41 · Low · The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: Perpl recorder: event normalizer (crates/market_data/src/perpl/normalize_events.rs); Perpl recorder: order context (crates/market_data/src/perpl/types.rs); Perpl recorder: book (crates/market_data/src/perpl/book.rs)
@@ -1121,10 +1163,10 @@ A ClearingRemainingOrderLockBeyondBalance log sets a flag for the full order req
 
 **Verification.** Three verifiers examined the weakness. All three confirmed the code property and its consequences; two gave the verdict confirmed with changes and one gave unverifiable, because the repository does not contain the exchange contract and the recorded segments show no instance of the trigger. All three corrected the severity from medium to low and changed the statement from a demonstrated attack to a robustness gap; the severity can go to medium if the contract or a recorded segment shows a maker fill of a different order after a ClearingRemainingOrderLockBeyondBalance log in one request.
 
-**Related entries.** [REC-14](#rec-14), [REC-23](#rec-23)
+**Related entries.** [REC-14](#rec-14), [REC-24](#rec-24)
 
-<a id="rec-40"></a>
-### REC-40 · Low · The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range
+<a id="rec-42"></a>
+### REC-42 · Low · The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Engine::record_to (crates/market_data/src/onchain/engine.rs); RpcLogSource::logs (crates/market_data/src/onchain/source.rs); EvmRpcClient retry policy (crates/market_data/src/evm_rpc.rs)
@@ -1143,8 +1185,8 @@ During catch-up, `record_to` requests logs in batches of `BATCH_BLOCKS` blocks (
 
 **Verification.** One verifier examined the weakness, confirmed the code path and the absence of range splitting, and confirmed severity low with no corrections. The provider limit on reply size and the gas cost of the necessary logs are outside the repository and are not confirmed.
 
-<a id="rec-41"></a>
-### REC-41 · Low · UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart
+<a id="rec-43"></a>
+### REC-43 · Low · UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/clmm/pool.rs (PoolState::liquidity_by_tick); crates/market_data/src/clmm/book.rs (PoolBook::draw); crates/market_data/src/clmm/venue.rs
@@ -1163,10 +1205,10 @@ When a Swap event puts a recorded pool at tick -887272, `PoolBook::draw` sets `f
 
 **Verification.** Two verifiers traced the path from the Swap log to the panic and confirmed it from the code; no verifier ran the code, so the panic relies on the documented behavior of the standard library. One verifier kept medium and one assigned low because the precondition on the pool is strong and the impact is a stopped reference feed; this entry uses low, and it includes the added case of the panic at seed.
 
-**Related entries.** [REC-33](#rec-33)
+**Related entries.** [REC-35](#rec-35)
 
-<a id="rec-42"></a>
-### REC-42 · Info · The ClickHouse client does not escape the backslash in SQL string literals
+<a id="rec-44"></a>
+### REC-44 · Info · The ClickHouse client does not escape the backslash in SQL string literals
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: crates/market_data/src/clickhouse.rs (sql_string, logs_by_address); crates/market_data/src/onchain/source.rs (filter_addresses_and_topics)
@@ -1185,8 +1227,8 @@ When a Swap event puts a recorded pool at tick -887272, `PoolBook::draw` sets `f
 
 **Verification.** One verifier examined the weakness and confirmed each quote, and confirmed that each production caller passes only validated hex and constants. A second reviewer reported the same weakness without a verdict. No corrections.
 
-<a id="rec-43"></a>
-### REC-43 · Info · UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager
+<a id="rec-45"></a>
+### REC-45 · Info · UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/market_data/src/univ4/protocol.rs (Univ4::pool_of)
@@ -1205,8 +1247,8 @@ When a Swap event puts a recorded pool at tick -887272, `PoolBook::draw` sets `f
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the stated controls. The verifier made no corrections and noted that the check helps only against a log source that does not apply the filter, not against a hostile RPC node.
 
-<a id="rec-44"></a>
-### REC-44 · Info · Venue book fields are accepted without a presence check or a range check
+<a id="rec-46"></a>
+### REC-46 · Info · Venue book fields are accepted without a presence check or a range check
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/market_data/src/bybit/merged_book.rs (MergedBook::apply); crates/market_data/src/recorder_common.rs (parse_decimal_f64); crates/market_data/src/level_events.rs (levels_from_string_pairs); crates/market_data/src/binance/local_book.rs (LocalBook)
@@ -1225,8 +1267,8 @@ The Bybit recorder does the update ID continuity check only when the stored `u` 
 
 **Verification.** One verifier examined the weakness and confirmed each code fact. The verifier corrected the Bybit effect (the check is off for two deltas, not until the next venue snapshot), added that a negative price also reaches consumers as a level change, and did not confirm the crossed-book mitigation.
 
-<a id="rec-45"></a>
-### REC-45 · Info · The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions
+<a id="rec-47"></a>
+### REC-47 · Info · The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: KURU1 recorder (crates/market_data/src/kuru)

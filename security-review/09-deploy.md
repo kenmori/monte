@@ -23,10 +23,11 @@ This file has the findings with the prefix `DEP` of the security review of commi
 | [DEP-17](#dep-17) | Low | Verified | The documented manual rebuild command runs the build as the service user on the terminal of the caller, and no step makes sure that sudo uses a pty |
 | [DEP-18](#dep-18) | Low | Verified | The documented procedure to edit strategy files makes root write into a directory that the service user owns |
 | [DEP-19](#dep-19) | Low | Verified | The documents use fixed file names in /tmp for inputs and outputs of operator commands |
-| [DEP-20](#dep-20) | Info | Verified | An example builds a remote shell command with Python repr quoting |
-| [DEP-21](#dep-21) | Info | Verified | Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment |
-| [DEP-22](#dep-22) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
-| [DEP-23](#dep-23) | Info | Verified | The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls |
+| [DEP-20](#dep-20) | Low | Verified | The generated systemd units and slice drop-ins set no memory limit, and the strategy unit template has no protection from the out-of-memory killer |
+| [DEP-21](#dep-21) | Info | Verified | An example builds a remote shell command with Python repr quoting |
+| [DEP-22](#dep-22) | Info | Verified | Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment |
+| [DEP-23](#dep-23) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
+| [DEP-24](#dep-24) | Info | Verified | The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls |
 
 <a id="dep-01"></a>
 ### DEP-01 · Medium · One service user builds the checkout and runs each recorder, LiveViewer, each job, and each strategy process, and no unit has a sandbox
@@ -238,7 +239,7 @@ The release ship plan downloads the bundle to the fixed path `/tmp/algo-mm-relea
 
 **Verification.** One verifier examined the weakness and confirmed it with changes. The verifier raised the severity from low to medium, because the directory variant works with the default Debian and Ubuntu kernel settings, and corrected the recommendation to the `mkdir -m 0700` staging directory. The verifier derived the directory variant from scp and kernel behavior and did not run it.
 
-**Related entries.** [DEP-04](#dep-04), [DEP-23](#dep-23)
+**Related entries.** [DEP-04](#dep-04), [DEP-24](#dep-24)
 
 <a id="dep-06"></a>
 ### DEP-06 · Low · A local user can hold the archive lock or the spool ingest lock, because the lock files are world-readable
@@ -434,7 +435,7 @@ CpuIsolation.from_dict accepts each string as a key of cpu_isolation.strategies,
 
 **Verification.** One verifier confirmed the weakness at severity low, near the info boundary, and confirmed the pathlib behavior with a snippet. The verifier corrected one point: the check order in staging.bundle_files is not reachable today, because its only caller validates first, thus it is defense in depth and not a second attack path.
 
-**Related entries.** [CTL-02](02-control.md#ctl-02), [DEP-21](#dep-21)
+**Related entries.** [CTL-02](02-control.md#ctl-02), [DEP-22](#dep-22)
 
 <a id="dep-15"></a>
 ### DEP-15 · Low · Run output files get their modes from the process umask, and the open and the mode change follow symbolic links
@@ -539,7 +540,27 @@ Several operator examples write a file to a fixed name in /tmp and then read it 
 **Verification.** One verifier examined the weakness, confirmed each quote, and raised the severity from info to low, because the attack works with the default kernel settings for the two examples that have the write and the read in one code block. The verifier also corrected the mitigation statement and added the consumer locations. Two other reports have no verdict; their claim about output tools that follow symbolic links is not used here.
 
 <a id="dep-20"></a>
-### DEP-20 · Info · An example builds a remote shell command with Python repr quoting
+### DEP-20 · Low · The generated systemd units and slice drop-ins set no memory limit, and the strategy unit template has no protection from the out-of-memory killer
+
+- Severity: Low. Status: Verified. Category: denial-of-service.
+- Components: Generated systemd units and drop-ins (src/algo_trading/deployment); Strategy unit template (docs/operations/users-and-permissions.md)
+- Locations: `src/algo_trading/deployment/services.py:403`, `src/algo_trading/deployment/cpu_weights.py:42`, `src/algo_trading/deployment/cpu_isolation.py:44`, `src/algo_trading/deployment/services.py:458`, `docs/operations/users-and-permissions.md:89`, `docs/operations/users-and-permissions.md:35`, `src/algo_trading/deployment/segment_compaction.py:118`, `src/algo_trading/deployment/hosts.py:30`
+
+The deployment generator writes drop-ins for user.slice that set only CPUWeight and AllowedCPUs, and only the LiveViewer unit has a MemoryMax; the recorder units, the compactor unit, the nats-server drop-in, and the documented strategy unit template have no memory limit and no OOMScoreAdjust. A local account without sudo on a prod host can use all host memory (for example with files in /dev/shm or many small processes), and the kernel then selects a process by its badness score, which can be a recorder, the NATS server, or a strategy process. A strategy process that the kernel stops gets SIGKILL, thus the graceful shutdown and its cancels do not run, the unit has Restart=no, and resting orders stay on the venue with no management until an operator acts.
+
+**Impact.** Each strategy and recorder on the host can stop. After a SIGKILL of a strategy process, resting orders stay on the venue at their last prices with no feed validity check, no drawdown check, and no position limit until an operator acts. A stop of the NATS server causes each strategy process to do a graceful shutdown with cancels and then to stay down. Recording and the live stream have gaps for each recorder that the kernel stops. With the default NATS config that has no authentication, a local account can also stop a strategy through the NATS port on the loopback address, but that path ends in a graceful shutdown; the memory path stays open when NATS authentication is on.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/cpu_weights.py:42`: `("user.slice.d", "Slice", USER_SLICE_CPU_WEIGHT),` The user.slice drop-in sets only a CPU weight. The other user.slice drop-in (src/algo_trading/deployment/cpu_isolation.py:44) sets only AllowedCPUs. No drop-in sets MemoryMax, MemoryHigh, or TasksMax.
+- `src/algo_trading/deployment/services.py:458`: `f"MemoryMax={VIEWER_MEMORY_MAX}",` The LiveViewer unit is the only unit with a memory limit. The comment at lines 455-457 names the risk of a global out-of-memory condition that stops a recorder. The recorder unit lines at 403-408 and the strategy unit template (docs/operations/users-and-permissions.md:78-91) have no memory line and no OOMScoreAdjust.
+
+**Recommendation.** In src/algo_trading/deployment/cpu_weights.py (or a new drop-in module next to it), write MemoryMax or MemoryHigh, and TasksMax, into the user.slice.d drop-in. In recorder_unit (src/algo_trading/deployment/services.py) and compactor_unit (src/algo_trading/deployment/segment_compaction.py), add a MemoryMax line and a positive OOMScoreAdjust. Add a negative OOMScoreAdjust and MemoryMin to the algo-mm-strategy-.service.d and nats-server.service.d drop-ins and to the strategy unit template in docs/operations/users-and-permissions.md. Where a venue has a cancel-on-disconnect or scheduled cancel function, use it in the adapter, so that a SIGKILL does not leave resting orders. Say in docs/operations/users-and-permissions.md that an account on a prod host can stop trading.
+
+**Verification.** One verifier examined the weakness and confirmed each code fact, the attack path, and the severity low. The verifier corrected the recorder unit location to line 403, replaced "the largest process" with the process that has the highest badness score, added the default task limit of systemd-logind as a mitigation, and added that the open NATS port gives a different stop path that ends in a graceful shutdown. No person ran the attack.
+
+<a id="dep-21"></a>
+### DEP-21 · Info · An example builds a remote shell command with Python repr quoting
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: examples/profile_build_strategy_signal_sampling_5min.py
@@ -558,8 +579,8 @@ The example quotes the remote directory with repr and not with shlex.quote. repr
 
 **Verification.** One verifier examined the finding, confirmed the code facts and the repr behavior with a test, and confirmed the severity info. The verifier added one precision: the job name filter uses str.isalnum, which also accepts non-ASCII letters and digits, and this does not change the result.
 
-<a id="dep-21"></a>
-### DEP-21 · Info · Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment
+<a id="dep-22"></a>
+### DEP-22 · Info · Deployment generators write services config strings into systemd units and job scripts with no character check, and the host deploy helper does not call validate_deployment
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: src/algo_trading/deployment/services.py; src/algo_trading/deployment/market_stats_job.py; src/algo_trading/deployment/hosts.py
@@ -580,8 +601,8 @@ The unit builders write user, group, repo_path, env_file, and extra_env keys and
 
 **Related entries.** [CTL-02](02-control.md#ctl-02), [DEP-14](#dep-14)
 
-<a id="dep-22"></a>
-### DEP-22 · Info · The host bootstrap runs chown -R as root on trees that the service user controls
+<a id="dep-23"></a>
+### DEP-23 · Info · The host bootstrap runs chown -R as root on trees that the service user controls
 
 - Severity: Info. Status: Verified. Category: privilege-escalation.
 - Components: src/algo_trading/deployment/hosts.py
@@ -600,8 +621,8 @@ With bootstrap enabled, which is the default, each run of the deploy helper runs
 
 **Verification.** One verifier examined the finding and confirmed each code fact and the severity info. The verifier clarified that the different-filesystem mitigation applies only to the data roots, so the chown of the checkout is the relevant command.
 
-<a id="dep-23"></a>
-### DEP-23 · Info · The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls
+<a id="dep-24"></a>
+### DEP-24 · Info · The download step of ship-release reads the bundle as the SSH user from a path that the build host service user controls
 
 - Severity: Info. Status: Verified. Category: file-permissions.
 - Components: Release ship plan (src/algo_trading/deployment/release_ship.py)

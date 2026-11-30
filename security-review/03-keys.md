@@ -16,6 +16,7 @@ This file has the findings with the prefix `KEY` of the security review of commi
 | [KEY-10](#key-10) | Info | Verified | Private key text stays in the process environment and in config structures for the full run, and one error path can print RPC_URL |
 | [KEY-11](#key-11) | Info | Verified | The Hyperliquid adapter accepts the own key of the account without a warning |
 | [KEY-12](#key-12) | Info | Verified | The documentation for `direct` order entry on KURU2 leads to an owner key on the prod host |
+| [KEY-13](#key-13) | Info | Verified | The Lighter message hash can contain a limb that is not canonical, so the signer refuses its own signature and the venue adapter stops |
 
 <a id="key-01"></a>
 ### KEY-01 · Medium · The wallet lock directory is below world-writable /run/lock, and the lock code follows symbolic links, truncates the opened file, and trusts lock files of other users
@@ -281,3 +282,23 @@ With `direct` order entry and no `account_id`, `fetch_kuru2_params` trades the r
 **Recommendation.** In docs/venues/order-entry/kuru2.md, document `direct` order entry with a trading key that has only the TRADE permission and with `account_id` set to the root account of the owner. In `fetch_kuru2_params` (crates/venues/src/kuru/v2/startup.rs), print a warning at startup when the account comes from the root account of the signer, because the signer is then the owner of the account that it trades.
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info with no corrections. The verifier noted that the config block in the Gas section is a gas fragment and not a full `direct` example, so the entry uses the statement of the default and the Relay-only key guidance as the evidence.
+
+<a id="key-13"></a>
+### KEY-13 · Info · The Lighter message hash can contain a limb that is not canonical, so the signer refuses its own signature and the venue adapter stops
+
+- Severity: Info. Status: Verified. Category: cryptography-signing.
+- Components: Lighter transaction hash (crates/venues/src/lighter/tx.rs); Lighter signer (crates/venues/src/lighter/signing.rs); Lighter order entry session (crates/venues/src/lighter/live.rs); poseidon-hash 0.1.4 and goldilocks-crypto 0.1.2 (pinned dependencies)
+- Locations: `crates/venues/src/lighter/tx.rs:143`, `crates/venues/src/lighter/tx.rs:157`, `crates/venues/src/lighter/tx.rs:267`, `crates/venues/src/lighter/signing.rs:161`, `crates/venues/src/lighter/tx.rs:221`, `crates/venues/src/lighter/live.rs:442`, `Cargo.toml:66`, `Cargo.lock:1548`
+
+`Tx::message_hash` and `auth_message_hash` write the Poseidon2 hash with `Fp5Element::to_bytes_le` of the pinned poseidon-hash crate, which writes the raw limb value, and a raw limb can be equal to or larger than the Goldilocks modulus. The sign function of goldilocks-crypto accepts such a message, but its verify function refuses it, so the self-check in `LighterSigner::sign_with_fresh_bytes` fails and the Lighter venue adapter stops with a false signature error. The condition occurs by chance for approximately 1.2e-9 of the signatures (approximately one false stop in 2 to 3 years at 1,000,000 signatures each day), no party can select the hash, no key material leaks, and no bad signature goes to the venue.
+
+**Impact.** The Lighter venue adapter ends its session as fatal and the strategy stops with the error `a Lighter signature failed to verify; refusing to send it`. On the fatal stop, the adapter signs a new cancel-all with a new nonce and a new time, so the open orders are cancelled in almost all cases. The same fault can occur when the session signs an auth token. The fault is a reliability defect in the signing path, not an attack.
+
+**Evidence.**
+
+- `crates/venues/src/lighter/tx.rs:143`: `return tx_hash.to_bytes_le();` The message hash bytes come from `Fp5Element::to_bytes_le`, which writes raw limbs. Lines 157 and 267 use the same call for the hash with attributes and for the auth token hash.
+- `crates/venues/src/lighter/signing.rs:161`: `if !verify(&self.public, message, &signature) {` The signer verifies each signature before it returns it. The verify function of the crate refuses a message limb that is not canonical, so line 162 returns the error and `take_batch` makes it `SessionEnd::Fatal` at crates/venues/src/lighter/live.rs:442.
+
+**Recommendation.** In `Tx::message_hash` (crates/venues/src/lighter/tx.rs:143 and 157) and `auth_message_hash` (crates/venues/src/lighter/tx.rs:267), write each of the 5 limbs with `Goldilocks::to_canonical_u64()` as little-endian bytes. Do not use `Fp5Element::to_bytes_le` for these hashes. Add a test in crates/venues/src/lighter/signing.rs that signs a message with a limb value of p or larger, because the test helper at signing.rs:238 uses only small limbs. As optional hardening, write the public key and commitment bytes at signing.rs:110 and signing.rs:148 in the same canonical form. Report the fault to the maintainer of the poseidon-hash crate.
+
+**Verification.** One verifier examined the weakness, read the two crate archives (the checksums agree with Cargo.lock), and confirmed it at severity info. The verifier corrected these points: no `SignedTx` with a wrong hash exists, the code that makes the error fatal is in live.rs and not in the doc comment of orders.rs, the cancel-all after the stop is independent, and the auth token path is also affected. The writer of this entry confirmed each repository line, but did not read the crate source, which is not in the checkout.

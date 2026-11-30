@@ -104,7 +104,7 @@ The viewer server starts with strategy control on. Only the `--read-only` argume
 
 **Verification.** Two verifiers examined the code and confirmed each step at medium. They added that the default NATS config has no authorization, so the unit gives new access only when NATS authorization is on or the bind address is not loopback. They corrected the claim that a generated deployment cannot run a read-only viewer: an operator can use a systemd drop-in or the NATS permissions. One verifier said that the generator gaps alone, without the missing authentication, are a hardening gap (low). A second reviewer reported the same weakness at low with no verdict. This entry keeps medium because the default leaves the control endpoint open on each generated deployment.
 
-**Related entries.** [CTL-03](#ctl-03), [CTL-04](#ctl-04), [CTL-05](#ctl-05), [DEP-12](09-deploy.md#dep-12), [DEP-14](09-deploy.md#dep-14), [DEP-21](09-deploy.md#dep-21)
+**Related entries.** [CTL-03](#ctl-03), [CTL-04](#ctl-04), [CTL-05](#ctl-05), [DEP-12](09-deploy.md#dep-12), [DEP-14](09-deploy.md#dep-14), [DEP-22](09-deploy.md#dep-22)
 
 <a id="ctl-03"></a>
 ### CTL-03 · Medium · The LiveViewer document gives a manual run command that binds the viewer server to all interfaces

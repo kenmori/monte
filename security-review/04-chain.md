@@ -31,23 +31,24 @@ This file has the findings with the prefix `CHN` of the security review of commi
 | [CHN-25](#chn-25) | Low | Verified | Direct order transactions have no execution deadline, so a delayed transaction stays valid |
 | [CHN-26](#chn-26) | Low | Verified | Forwarded-mode Perpl does not bind the contract and the chain that it reads to the deployment that the API key trades on |
 | [CHN-27](#chn-27) | Low | Verified | In relay mode each KURU2 cancel goes through the Relay, so an unreachable Relay leaves the orders resting |
-| [CHN-28](#chn-28) | Low | Verified | KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction |
-| [CHN-29](#chn-29) | Low | Verified | KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports |
-| [CHN-30](#chn-30) | Low | Verified | KURU2 startup checks the TRADE permission of the trading key on venue.account_id, but does not check the owner of that account |
-| [CHN-31](#chn-31) | Low | Verified | The Crystal adapter ignores order events and fills of the account that agree with no tracked order |
-| [CHN-32](#chn-32) | Low | Verified | The Crystal adapter reports each reverted transaction as Reverted, so post-only orders that cross count toward the burst stop of the strategy |
-| [CHN-33](#chn-33) | Low | Verified | The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them |
-| [CHN-34](#chn-34) | Low | Verified | The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account |
-| [CHN-35](#chn-35) | Low | Verified | The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock |
-| [CHN-36](#chn-36) | Low | Verified | The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain |
-| [CHN-37](#chn-37) | Low | Verified | The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION |
-| [CHN-38](#chn-38) | Low | Verified | With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them |
-| [CHN-39](#chn-39) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
-| [CHN-40](#chn-40) | Low | Verified | Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed |
-| [CHN-41](#chn-41) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
-| [CHN-42](#chn-42) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
-| [CHN-43](#chn-43) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
-| [CHN-44](#chn-44) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
+| [CHN-28](#chn-28) | Low | Verified | KURU2 Relay order entry takes each intent deadline and nonce from the host clock with no comparison with block time, so a clock error makes each cancel invalid |
+| [CHN-29](#chn-29) | Low | Verified | KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction |
+| [CHN-30](#chn-30) | Low | Verified | KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports |
+| [CHN-31](#chn-31) | Low | Verified | KURU2 startup checks the TRADE permission of the trading key on venue.account_id, but does not check the owner of that account |
+| [CHN-32](#chn-32) | Low | Verified | The Crystal adapter ignores order events and fills of the account that agree with no tracked order |
+| [CHN-33](#chn-33) | Low | Verified | The Crystal adapter reports each reverted transaction as Reverted, so post-only orders that cross count toward the burst stop of the strategy |
+| [CHN-34](#chn-34) | Low | Verified | The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them |
+| [CHN-35](#chn-35) | Low | Verified | The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account |
+| [CHN-36](#chn-36) | Low | Verified | The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock |
+| [CHN-37](#chn-37) | Low | Verified | The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain |
+| [CHN-38](#chn-38) | Low | Verified | The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION |
+| [CHN-39](#chn-39) | Low | Verified | With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them |
+| [CHN-40](#chn-40) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
+| [CHN-41](#chn-41) | Low | Verified | Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed |
+| [CHN-42](#chn-42) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
+| [CHN-43](#chn-43) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
+| [CHN-44](#chn-44) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
+| [CHN-45](#chn-45) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
 
 <a id="chn-01"></a>
 ### CHN-01 · High · Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source
@@ -92,7 +93,7 @@ The on-chain order entry adapters read market units, resting orders, the startin
 
 **Verification.** Three verifiers examined the Crystal member and all three confirmed it at high severity; two had high confidence and one had medium confidence. They corrected these points: false decimals enlarge only sell orders, the endpoint cannot move funds directly, a false fill stops tracking only when `remaining` is 0, and the network-path variant is medium because it needs a plain HTTP `RPC_URL`. The Perpl member and the shared-transport member had no verifier; the writer of this entry read each Perpl line that this entry cites, and no verifier examined the Perpl attack path from start to end.
 
-**Related entries.** [CHN-31](#chn-31)
+**Related entries.** [CHN-32](#chn-32)
 
 <a id="chn-02"></a>
 ### CHN-02 · High · KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them
@@ -136,7 +137,7 @@ The KURU2 adapter makes order events from each receipt that the endpoint in `RPC
 
 **Verification.** Three verifiers examined the weakness and all three confirmed it at high. They corrected these points: a hash comparison does not stop this attacker, an order with no order record stays only until its slot is used again, a forged fill is limited to the remainder of one order, and the plain HTTP network path is medium. They added the hidden IOC fill and the dropped live stream fill.
 
-**Related entries.** [CHN-10](#chn-10), [CHN-38](#chn-38), [REC-19](07-recorders.md#rec-19)
+**Related entries.** [CHN-10](#chn-10), [CHN-39](#chn-39), [REC-20](07-recorders.md#rec-20)
 
 <a id="chn-03"></a>
 ### CHN-03 · High · KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source
@@ -304,7 +305,7 @@ A refused send stores a fault in `RpcTransport`, and no code clears it. The faul
 
 **Verification.** Two verifiers examined the Crystal path and confirmed it at medium with no change to the claims. They added that the primary case is a fault with no attacker, that the sweep works only after a fatal error that stores no transport fault, and that the late-transaction gap is a secondary case. The Perpl direct path comes from members with no verdict; the writer of this entry confirmed in the code that it uses the same `send_and_await_receipts` function.
 
-**Related entries.** [CHN-22](#chn-22), [CHN-40](#chn-40)
+**Related entries.** [CHN-22](#chn-22), [CHN-41](#chn-41)
 
 <a id="chn-07"></a>
 ### CHN-07 · Medium · On-chain order entry signs the gas price that the RPC node reports as the maximum fee and the priority fee, and no default fee cap exists
@@ -468,7 +469,7 @@ KURU2 maker fills come only from trade updates on the live stream, which Core NA
 
 **Verification.** Two verifiers examined the lost and late fill paths and confirmed them at medium. They corrected the attacker to a fault with no attacker as the primary case, added the recorder restart path, and added that `hold_fills` runs only when a later packet has a fill of the account and that the gap itself is logged. The two other members have no verdict; the writer of this entry confirmed their statements about the dropped unmatched fill and the `Expired` status in the code, and removed the claim that no later step corrects the drift.
 
-**Related entries.** [CHN-02](#chn-02), [CHN-38](#chn-38), [REC-01](07-recorders.md#rec-01), [REC-19](07-recorders.md#rec-19)
+**Related entries.** [CHN-02](#chn-02), [CHN-39](#chn-39), [REC-01](07-recorders.md#rec-01), [REC-20](07-recorders.md#rec-20)
 
 <a id="chn-11"></a>
 ### CHN-11 · Medium · Crystal fill accounting compares f64 quantities with no tolerance, so a fill that is valid in raw units can stop the venue
@@ -550,7 +551,7 @@ Each HTTP client of the strategy process reads the full response body into memor
 
 **Verification.** Two verifiers examined the JSON-RPC and balance reader paths and confirmed them at medium, and one verifier examined the Kuru Relay path and confirmed it at low; no verifier examined the report that adds the venue REST and recorder clients, but the writer of this entry read those lines and the code supports them. The verifiers corrected the impact (the added effect is a hard stop with no cancels to the other venues, and the failure of other processes is possible, not certain), limited the control-character claim to the `message` path, and noted that no verifier measured the memory exhaustion inside the timeouts. One verifier put the severity at the low end of medium.
 
-**Related entries.** [CHN-18](#chn-18), [REC-20](07-recorders.md#rec-20)
+**Related entries.** [CHN-18](#chn-18), [REC-21](07-recorders.md#rec-21)
 
 <a id="chn-13"></a>
 ### CHN-13 · Medium · The KURU2 Relay adapter reads a failed copy of an intent (NonceTooLow) as a final reject, because it does not bind the Relay transaction hash to the signed intent
@@ -696,7 +697,7 @@ Config validation requires only a non-empty `venue.market_address`. KURU2 startu
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier removed the claim that the bearer token alone lets the attacker act as the wallet, and restated the impact as read, delay, drop, or replay of signed intents and changed replies.
 
-**Related entries.** [CHN-19](#chn-19), [KEY-09](03-keys.md#key-09), [REC-21](07-recorders.md#rec-21)
+**Related entries.** [CHN-19](#chn-19), [KEY-09](03-keys.md#key-09), [REC-22](07-recorders.md#rec-22)
 
 <a id="chn-18"></a>
 ### CHN-18 · Low · RPC response bodies and error messages go into error text, the journal, and the strategy log with no limit and no filter
@@ -718,7 +719,7 @@ The JSON-RPC client reads the full response body with no size limit and copies i
 
 **Verification.** One verifier examined the weakness and confirmed it at low severity with high confidence. The verifier added the memory impact of a gzip body and the node error message path, required a size limit at the read, and made the API key leak conditional on a gateway that repeats the path. A second report of the same weakness has no verdict, and the code supports its statements.
 
-**Related entries.** [CHN-12](#chn-12), [REC-20](07-recorders.md#rec-20)
+**Related entries.** [CHN-12](#chn-12), [REC-21](07-recorders.md#rec-21)
 
 <a id="chn-19"></a>
 ### CHN-19 · Low · The JSON-RPC client and other configurable endpoints accept plain-text schemes, and the client follows redirects and uses a constant request id
@@ -740,7 +741,7 @@ rpc_url returns the RPC_URL value with no scheme check, and JsonRpc::new builds 
 
 **Verification.** One verifier examined the JSON-RPC client and confirmed it at low severity with high confidence and no correction; the verifier read the pinned reqwest defaults for redirects and the Referer header. The report on the other endpoints has no verdict; the writer of this entry confirmed the cited relay, websocket, ClickHouse, and Databento lines.
 
-**Related entries.** [CHN-17](#chn-17), [REC-21](07-recorders.md#rec-21)
+**Related entries.** [CHN-17](#chn-17), [REC-22](07-recorders.md#rec-22)
 
 <a id="chn-20"></a>
 ### CHN-20 · Low · The Perpl REST client follows redirects and sends its API key and signature headers to the redirect target
@@ -802,7 +803,7 @@ In forwarded mode, the sweep after a fatal error numbers its cancels from next_d
 
 **Verification.** One verifier examined the weakness and confirmed all quotes, the trigger, and the severity low. The verifier corrected the precondition (the second request ID must be at or above the next ID of the venue, for any client), added the case in which the sweep succeeds, and added two locations. The repository does not confirm the exact refusal reason that the API reports for the cancel; each refusal leaves the order on the book.
 
-**Related entries.** [CHN-06](#chn-06), [CHN-40](#chn-40)
+**Related entries.** [CHN-06](#chn-06), [CHN-41](#chn-41)
 
 <a id="chn-23"></a>
 ### CHN-23 · Low · A send that does not reach a node leaves a nonce gap that no code fills
@@ -909,7 +910,27 @@ With `order_entry: relay`, each cancel, including the shutdown sweep, is a signe
 **Verification.** One verifier examined the weakness and confirmed it at severity low with changes. The verifier corrected the error class: only a refused or reset connection or a name-resolution failure gives the immediate fatal, and a silent drop most probably gives a timeout that goes through the lost-reply path, which the verifier did not run to confirm.
 
 <a id="chn-28"></a>
-### CHN-28 · Low · KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction
+### CHN-28 · Low · KURU2 Relay order entry takes each intent deadline and nonce from the host clock with no comparison with block time, so a clock error makes each cancel invalid
+
+- Severity: Low. Status: Verified. Category: risk-control-bypass.
+- Components: crates/venues (KURU2 order entry through Kuru Relay); crates/runtime (algo_mm_bot graceful shutdown); docs/architecture/kuru-relay.md; docs/operations/users-and-permissions.md
+- Locations: `crates/venues/src/kuru/v2/relay_send.rs:173`, `crates/venues/src/kuru/v2/relay_send.rs:153`, `crates/venues/src/kuru/v2/relay.rs:358`, `crates/venues/src/kuru/v2/shutdown.rs:107`, `crates/venues/src/kuru/v2/shutdown.rs:52`, `crates/venues/src/kuru/v2/lost_intent.rs:74`, `docs/architecture/kuru-relay.md:265`, `docs/operations/users-and-permissions.md:76`
+
+`Kuru2Relay::submit` takes the deadline and the nonce of each KURU2 intent from the host clock, and no code compares the host clock with a block timestamp before it signs. If the host clock is more than `KURU_RELAY_DEADLINE_SECS` (default 10 s) behind block time, each intent is expired when it is signed, cancels and the shutdown sweep included, and Relay mode has no other cancel path, so the resting orders stay on the book. One forward clock read latches the nonce in the process and makes the shutdown sweep sleep and the lost-intent sleep as long as the clock error, because the two sleeps have no upper limit.
+
+**Impact.** The strategy process cannot cancel its resting KURU2 orders while the clock is wrong. A market participant can take these orders at old prices. The loss limit is the adverse price move on the orders that rest at that time, within the risk limits of the Strategy. After a forward clock read of X that is corrected, the cancel outage is approximately X, and a stop through systemd can end the process before the sweep. The statement in docs/architecture/kuru-relay.md:265 that the wait is at most 10 s is not true after a forward clock read.
+
+**Evidence.**
+
+- `crates/venues/src/kuru/v2/relay_send.rs:173`: `deadline: (now_ms() / 1000) + self.deadline.as_secs(),` The deadline of each intent comes from the host clock. `now_ms` reads `SystemTime::now()` (crates/venues/src/kuru/v2/relay.rs:358). Cancels, shutdown cancels, and the sweep cancel all go through this `submit`.
+- `crates/venues/src/kuru/v2/relay_send.rs:153`: `self.last_nonce = now_ms().max(self.last_nonce + 1);` The nonce comes from the host clock and never goes down in the process, so one forward clock read stays until a restart or until real time gets to the latched value.
+
+**Recommendation.** In `Kuru2Relay::connect`, and at intervals during the run, read the timestamp of the latest block and compare it with the host clock. Refuse to start, hold quoting, and raise an alarm when the difference is above a small limit (for example 2 s). In `Kuru2Relay::submit`, calculate the deadline from the block timestamp plus `Instant` time since the read. In `next_nonce`, limit the lead of the nonce against block time. Give the sleeps at crates/venues/src/kuru/v2/shutdown.rs:107 and crates/venues/src/kuru/v2/lost_intent.rs:74 an upper limit of the configured deadline plus `BLOCK_TIME_MARGIN`. Add `After=time-sync.target` to the unit example in docs/operations/users-and-permissions.md, and state in the deployment documents that the prod host must have an authenticated time source. Correct docs/architecture/kuru-relay.md:265, or make it true with the sleep limit.
+
+**Verification.** Two verifiers examined the weakness and confirmed each code fact: the clock source of the deadline and the nonce, the absence of a block time comparison before signing, and the two sleeps without a limit. One verifier gave medium and one gave low; this entry takes low, because the attacker must control the host time source and the loss has a limit. The verifiers corrected the impact (the adverse price move on the resting orders, not their full size) and the forward case (a cancel outage of approximately the clock error, not a permanent one). The trading wallet contract is not in the repository, so the deadline check and the nonce lead limit come only from code comments and error names, and the minimum clock error for the latched nonce case is not confirmed.
+
+<a id="chn-29"></a>
+### CHN-29 · Low · KURU2 direct order entry has no shutdown sweep, no slot read-back, and no method to cancel a signed transaction
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: KURU2 direct sends; KURU2 receipt poller; algo_mm_bot graceful shutdown
@@ -930,8 +951,8 @@ With `venue.order_entry` set to `direct`, a signed KURU2 transaction has no dead
 
 **Related entries.** [RSK-02](06-risk.md#rsk-02), [RSK-07](06-risk.md#rsk-07)
 
-<a id="chn-29"></a>
-### CHN-29 · Low · KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports
+<a id="chn-30"></a>
+### CHN-30 · Low · KURU2 order entry and kuru2_onboard sign for the chain ID that the RPC node reports
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KuruRpcTransactionClient::try_new (crates/venues/src/kuru/mod.rs); Kuru Relay intent signing (crates/venues/src/kuru/v2/relay_send.rs); Onboarding::new and the kuru2_onboard binary (crates/venues/src/kuru/v2/onboard.rs, crates/runtime/src/bin/kuru2_onboard.rs)
@@ -950,8 +971,8 @@ With `venue.order_entry` set to `direct`, a signed KURU2 transaction has no dead
 
 **Verification.** Three verifier verdicts on two members confirmed the code facts; two gave low and one gave medium, and this entry takes low. The verifiers removed the claim of mainnet orders from a testnet session, limited the onboarding and Relay exposure to a swap between chains 143 and 10143, and added that the attacker gains the fee only as a block producer on the other chain.
 
-<a id="chn-30"></a>
-### CHN-30 · Low · KURU2 startup checks the TRADE permission of the trading key on venue.account_id, but does not check the owner of that account
+<a id="chn-31"></a>
+### CHN-31 · Low · KURU2 startup checks the TRADE permission of the trading key on venue.account_id, but does not check the owner of that account
 
 - Severity: Low. Status: Verified. Category: authorization.
 - Components: KURU2 order entry startup (crates/venues/src/kuru/v2/startup.rs, crates/venues/src/kuru/v2/relay_send.rs); algo_mm_bot KURU2 venue assembly (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs); KURU2 order entry documentation
@@ -970,8 +991,8 @@ KURU2 startup uses the configured `venue.account_id` when it is present, and the
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the severity low. The verifier corrected three points: the documentation sentence is not fully false because startup does refuse a key with no TRADE permission, the copied document example needs an active grant from the owner of that account, and the several-venue impact is a plausible deduction that is not traced in code.
 
-<a id="chn-31"></a>
-### CHN-31 · Low · The Crystal adapter ignores order events and fills of the account that agree with no tracked order
+<a id="chn-32"></a>
+### CHN-32 · Low · The Crystal adapter ignores order events and fills of the account that agree with no tracked order
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Crystal order entry reconcile (crates/venues/src/crystal/venue/reconcile.rs); Crystal startup cancels (crates/venues/src/crystal/rpc.rs)
@@ -992,8 +1013,8 @@ The Crystal `apply` function skips an `OrdersUpdated` entry or a `Fill` log of t
 
 **Related entries.** [CHN-01](#chn-01)
 
-<a id="chn-32"></a>
-### CHN-32 · Low · The Crystal adapter reports each reverted transaction as Reverted, so post-only orders that cross count toward the burst stop of the strategy
+<a id="chn-33"></a>
+### CHN-33 · Low · The Crystal adapter reports each reverted transaction as Reverted, so post-only orders that cross count toward the burst stop of the strategy
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Crystal order entry reconcile (crates/venues/src/crystal/venue/reconcile.rs); Submit-reject policy (crates/strategy/src/submit_reject_policy.rs); Reject classification (crates/execution/src/reject.rs)
@@ -1012,8 +1033,8 @@ The Crystal adapter does not decode the cause of a reverted transaction and repo
 
 **Verification.** One verifier examined the weakness and confirmed each code fact. The verifier corrected the attack path: the side block makes six counted rejects harder to get, a successful replace that does not rest is already `Expected`, and the on-chain result of a crossing plain submit comes from the docs only. If such a submit succeeds with no placement, the adapter returns an error instead (crates/venues/src/crystal/venue/reconcile.rs:278).
 
-<a id="chn-33"></a>
-### CHN-33 · Low · The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them
+<a id="chn-34"></a>
+### CHN-34 · Low · The KURU2 receipt reader finds Relay outcome logs by topic only and does not check the address that emits them
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KURU2 receipt reader (crates/venues/src/kuru/v2/receipt.rs); KURU2 receipt poller
@@ -1032,8 +1053,8 @@ The Crystal adapter does not decode the cause of a reverted transaction and repo
 
 **Verification.** One verifier examined the weakness and confirmed the code facts with changes. The verifier removed the hostile RPC endpoint as an attacker (it supplies the full receipt), limited the fatal error for two logs to the receipt poller, added the shutdown sweep as a partial mitigation, and marked the wrong-position impact as not proven.
 
-<a id="chn-34"></a>
-### CHN-34 · Low · The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account
+<a id="chn-35"></a>
+### CHN-35 · Low · The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KURU2 receipt reader (crates/venues/src/kuru/v2/receipt.rs); KURU2 packed record decoder (crates/venues/src/kuru2/packed.rs); KURU2 held fills (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs)
@@ -1052,8 +1073,8 @@ In `leg_events`, a `Place` leg with an outcome other than `PostOnlyNotPlaced`, `
 
 **Verification.** One verifier examined the weakness and confirmed the code path, with no corrections. The verifier stated that the trigger is hypothetical (a future contract revision) and that the slot book and the startup and shutdown cancels limit the duration.
 
-<a id="chn-35"></a>
-### CHN-35 · Low · The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock
+<a id="chn-36"></a>
+### CHN-36 · Low · The KURU2 startup cancel does not fence each intent of an earlier run, and the shutdown sweep trusts the host clock
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: KURU2 startup cancel (crates/venues/src/kuru/v2/startup.rs, crates/venues/src/resting_at_startup.rs); KURU2 shutdown sweep (crates/venues/src/kuru/v2/shutdown.rs); Relay send (crates/venues/src/kuru/v2/relay_send.rs)
@@ -1072,8 +1093,8 @@ After a hard stop, a new run sends no cancel intent when no slot holds an order,
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low with no corrections. The verifier did not check the statement that the fills of such an order are dropped, so this entry does not make that statement.
 
-<a id="chn-36"></a>
-### CHN-36 · Low · The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain
+<a id="chn-37"></a>
+### CHN-37 · Low · The Perpl adapter reports a liquidator cancel as an expiry and does not detect a liquidation or a position that the fills do not explain
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Perpl order entry event decoder (crates/venues/src/perpl/events.rs); Perpl receipt reconcile (crates/venues/src/perpl/venue/reconcile.rs); Starting position read (crates/runtime/src/venue_position.rs)
@@ -1092,8 +1113,8 @@ The Perpl decoder maps `OrderCancelledByLiquidator` to a plain removal, and reco
 
 **Verification.** Two verifiers examined the weakness and both confirmed the missing liquidation handler and the missing position check; one gave medium and one gave low, and this entry takes low because the precondition is itself the large loss and the added impact is bounded. One verifier removed the administrator cancel from the weakness, because that cancel does not change the position and an expiry is the correct report; the repository does not contain the exchange contract, so the logs that a liquidation writes are not confirmed.
 
-<a id="chn-37"></a>
-### CHN-37 · Low · The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION
+<a id="chn-38"></a>
+### CHN-38 · Low · The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION
 
 - Severity: Low. Status: Verified. Category: network-transport.
 - Components: SyncSender (crates/venues/src/evm/sync_send.rs); JsonRpc client (crates/venues/src/evm/rpc.rs); Crystal and Perpl fatal sweep (crates/venues/src/crystal/mod.rs, crates/venues/src/perpl/mod.rs)
@@ -1112,8 +1133,8 @@ The Perpl decoder maps `OrderCancelledByLiquidator` to a plain removal, and reco
 
 **Verification.** One verifier examined the weakness and confirmed each code fact and the reqwest 0.12.28 behavior, with no corrections. The reqwest source files are outside the repository, so this entry does not cite them as locations.
 
-<a id="chn-38"></a>
-### CHN-38 · Low · With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them
+<a id="chn-39"></a>
+### CHN-39 · Low · With `onchain_blocks` set to `proposed`, KURU2 maker fills come from blocks that are not final, and no code corrects them
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: KURU2 maker fills from the live stream (proposed channel); algo_mm_bot market data subscription
@@ -1132,10 +1153,10 @@ KURU2 maker fills come only from trades on the live stream. When `onchain_blocks
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the documentation quotes with no corrections. The verifier kept the severity at low because the setting is not the default, the natural rate is low, and the error is bounded by one order until the next restart.
 
-**Related entries.** [CHN-02](#chn-02), [CHN-10](#chn-10), [REC-19](07-recorders.md#rec-19)
+**Related entries.** [CHN-02](#chn-02), [CHN-10](#chn-10), [REC-20](07-recorders.md#rec-20)
 
-<a id="chn-39"></a>
-### CHN-39 · Low · Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas
+<a id="chn-40"></a>
+### CHN-40 · Low · Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: KURU2 direct gas limits (Kuru2Gas)
@@ -1154,8 +1175,8 @@ With direct order entry, an IOC order uses the fixed limit `gas.ioc` and a packe
 
 **Verification.** One verifier examined the weakness and confirmed the code facts with changes. The verifier added the submit reject policy as a mitigation, reduced the impact from an unlimited loop of sends to a bounded gas loss and a strategy stop, and removed the recommendation to count rejects because that control exists.
 
-<a id="chn-40"></a>
-### CHN-40 · Low · Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed
+<a id="chn-41"></a>
+### CHN-41 · Low · Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Perpl order encoding (crates/venues/src/perpl/abi.rs); Perpl forwarded sweep (crates/venues/src/perpl/mod.rs, crates/venues/src/perpl/forward/startup.rs, crates/venues/src/perpl/forward/socket.rs)
@@ -1176,8 +1197,8 @@ Each direct Perpl order is encoded with an expiry block of 0, so a resting order
 
 **Related entries.** [CHN-06](#chn-06), [CHN-22](#chn-22)
 
-<a id="chn-41"></a>
-### CHN-41 · Info · Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API
+<a id="chn-42"></a>
+### CHN-42 · Info · Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: Perpl forwarded order entry (crates/venues/src/perpl/forward); Perpl runtime assembly (crates/runtime/src/perpl.rs); Config validation (crates/config/src/validation.rs)
@@ -1196,8 +1217,8 @@ The config validation gives `venue.leverage` no upper limit, and `ForwardedOrder
 
 **Verification.** One verifier examined the weakness, confirmed each quote and line number, and confirmed severity info with no corrections. The verifier added that the wrap of `last_forwarded + 1` causes refused requests only.
 
-<a id="chn-42"></a>
-### CHN-42 · Info · The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain
+<a id="chn-43"></a>
+### CHN-43 · Info · The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: Crystal order entry adapter (crates/venues/src/crystal/); Crystal order entry documentation (docs/venues/order-entry/crystal.md); Live config validation (crates/config/src/validation.rs)
@@ -1216,8 +1237,8 @@ The Crystal documentation states two times that no funded order went through the
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info. The verifier corrected four points: the comment at crates/venues/src/crystal/abi.rs:157 is about gas limits and not about argument encoding, the flag word has a partial explanation, the post-only check does not cover an Aggressor that sends IOC orders, and the example of a missing amount limit is a hypothesis because the encoder sends a price limit.
 
-<a id="chn-43"></a>
-### CHN-43 · Info · The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs
+<a id="chn-44"></a>
+### CHN-44 · Info · The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: KURU2 order entry call encoding (crates/venues/src/kuru/v2); Order manager internal order ID format (crates/execution); docs/glossary.md
@@ -1236,8 +1257,8 @@ The function `client_order_id_word` sets the on-chain `clientOrderId` to the Kec
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info; a second reviewer reported the same weakness independently. The verifier corrected one point: the venue sees a hash of the internal order ID and not the ID, so the glossary sentence is wrong only for an ID that a reader can guess, and the fixed hashes add only a small increment.
 
-<a id="chn-44"></a>
-### CHN-44 · Info · Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding
+<a id="chn-45"></a>
+### CHN-45 · Info · Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: Perpl order entry, direct mode: log filter and startup checks (crates/venues/src/perpl); EVM transport outside-sender check (crates/venues/src/evm/transport.rs); docs/venues/order-entry/perpl.md

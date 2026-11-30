@@ -600,7 +600,7 @@ When a simulation spec is a JSON object with no `strategy` object, the remote re
 
 **Verification.** One verifier examined the weakness and confirmed the open pattern, the two call paths, the directory walk, and the severity low, with no correction. The verifier did not confirm the type of the Avro metadata value from the library source, and did not confirm the example of a usable key line in an `authorized_keys` file; the overwrite and truncate of the link target do not depend on these two parts.
 
-**Related entries.** [REC-35](07-recorders.md#rec-35)
+**Related entries.** [REC-37](07-recorders.md#rec-37)
 
 <a id="dat-22"></a>
 ### DAT-22 · Low · The market lookup reads segment headers with `apache_avro::Reader`, which reserves memory from an entry count in the file
@@ -644,7 +644,7 @@ RemoteHistoricalResearchConfig has a fixed default rclone remote and bucket name
 
 **Verification.** One verifier examined the weakness and confirmed the two defaults, the optional config key, and the silent fallback. The verifier added two help text locations, rated the disclosure part as information only, required that the two defaults be removed, and did not confirm a link to a different file-write weakness, so this entry counts only the third-party market data.
 
-**Related entries.** [DIS-10](12-disclosure.md#dis-10)
+**Related entries.** [DIS-14](12-disclosure.md#dis-14)
 
 <a id="dat-24"></a>
 ### DAT-24 · Low · The segment decoder does not compare an array item count with the remaining input, so items of zero bytes give a loop that does not end in practical time
