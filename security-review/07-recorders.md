@@ -15,7 +15,7 @@ This file has the findings with the prefix `REC` of the security review of commi
 | [REC-09](#rec-09) | Medium | Verified | The Crystal normalizer drops a fill that comes before its placement entry and then publishes the order at its full initial size |
 | [REC-10](#rec-10) | Medium | Verified | The Crystal verification walk runs on the recording task with no time limit, and the number of resting orders sets its duration |
 | [REC-11](#rec-11) | Medium | Verified | The on-chain recorder core keeps each row of the open window in memory, and an on-chain participant sets the row count |
-| [REC-12](#rec-12) | Medium | Not verified | A Perpl clearing or position-close log in a taker request makes the recorder remove a different maker order that is filled in part |
+| [REC-12](#rec-12) | Medium | Not verified | A fetch on a recording host writes bucket files into the archive that the on-chain recorder trusts at its next start with no chain check |
 | [REC-13](#rec-13) | Low | Verified | A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay |
 | [REC-14](#rec-14) | Low | Verified | A first live run of the Perpl or Crystal recorder starts from an empty book, and consumers accept the incomplete book as valid |
 | [REC-15](#rec-15) | Low | Verified | A look-alike contract or token gets the canonical instrument ID, because names come from token symbols and KURU markets have no registry check |
@@ -41,11 +41,16 @@ This file has the findings with the prefix `REC` of the security review of commi
 | [REC-35](#rec-35) | Low | Verified | The Databento backfill sends the API key to a URL from the environment and does not require HTTPS |
 | [REC-36](#rec-36) | Low | Verified | The Lighter recorder can publish a level update as a full book snapshot |
 | [REC-37](#rec-37) | Low | Verified | The OKX recorder drops the subscribe venue snapshot when its venue time is older than the start lookback |
-| [REC-38](#rec-38) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
-| [REC-39](#rec-39) | Low | Verified | The Perpl recorder keeps each unconfigured market ID in a set with no limit and writes one log line for each new ID |
-| [REC-40](#rec-40) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
-| [REC-41](#rec-41) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
-| [REC-42](#rec-42) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
+| [REC-38](#rec-38) | Low | Verified | The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log |
+| [REC-39](#rec-39) | Low | Verified | UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart |
+| [REC-40](#rec-40) | Low | Verified | The Perpl recorder keeps each unconfigured market ID in a set with no limit and writes one log line for each new ID |
+| [REC-41](#rec-41) | Low | Not verified | A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits |
+| [REC-42](#rec-42) | Low | Not verified | On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name |
+| [REC-43](#rec-43) | Low | Not verified | The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range |
+| [REC-44](#rec-44) | Info | Verified | The ClickHouse client does not escape the backslash in SQL string literals |
+| [REC-45](#rec-45) | Info | Verified | UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager |
+| [REC-46](#rec-46) | Info | Verified | Venue book fields are accepted without a presence check or a range check |
+| [REC-47](#rec-47) | Info | Not verified | The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions |
 
 <a id="rec-01"></a>
 ### REC-01 · High · On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data
@@ -493,36 +498,40 @@ The on-chain recorder core holds each decoded row of the open 15-minute window i
 **Verification.** Two verifiers examined the weakness and confirmed it at medium with no change to the locations. They corrected the calibration: the gas cost and the row size are estimates that the repository cannot confirm, and the main impact is a repeating stop of one venue recorder with a stale Feed for its consumers. A second report of the same weakness for Perpl has no verdict; the writer of this entry checked its Perpl row path in the code.
 
 <a id="rec-12"></a>
-### REC-12 · Medium · A Perpl clearing or position-close log in a taker request makes the recorder remove a different maker order that is filled in part
+### REC-12 · Medium · A fetch on a recording host writes bucket files into the archive that the on-chain recorder trusts at its next start with no chain check
 
 - Severity: Medium (as reported). Status: Not verified. Category: trust-in-external-data.
-- Components: Perpl recorder: event normalizer and book
-- Locations: `crates/market_data/src/perpl/normalize_events.rs:90`, `crates/market_data/src/perpl/types.rs:171`, `crates/market_data/src/perpl/normalize_events.rs:188`, `crates/market_data/src/perpl/types.rs:180`, `crates/market_data/src/perpl/normalize_events.rs:139`, `crates/market_data/src/perpl/book.rs:452`
+- Components: On-chain recorder core (crates/market_data/src/onchain) and market data fetch (src/algo_trading/market_data/sync.py)
+- Locations: `docs/operations/host-roles.md:175`, `src/algo_trading/market_data/sync.py:692`, `src/algo_trading/market_data/sync.py:695`, `src/algo_trading/market_data/sync.py:764`, `src/algo_trading/signal_sampling/cloud_prefetch.py:247`, `src/algo_trading/signal_sampling/historical_research.py:190`, `crates/market_data/src/onchain/files.rs:405`, `crates/market_data/src/onchain/files.rs:26`
 
-**Attacker.** A market participant on Perpl who controls a maker account and a taker account.
+**Attacker.** A party that can write objects in the shared bucket (catalog prefix and data prefix of a colo). Examples: a compromised research host or a second prod host, because each host holds the object storage credential. The object storage provider is a second example.
 
-**Preconditions.** 1. The attacker has a resting maker order whose lock is more than the account balance, so that its fill emits ClearingRemainingOrderLockBeyondBalance. 2. The taker request continues to the next maker after this log. 3. The next maker order (the target) is filled in part. I did not read the exchange contract. Conditions 1 and 2 are not confirmed. The same sequence can also occur without intent.
+**Preconditions.** 1. A prod host records an on-chain venue and also takes research jobs. docs/operations/host-roles.md describes this as a supported setup ("A Host That Does Both"). 2. A research job (or a manual fetch-partition) fetches one day partition of an instrument of that venue on this host. 3. The recorder starts again after the fetch. A restart is routine: each recorder exits when a connection ends, and each release restarts the units.
 
 **Attack path.**
 
-1. The attacker sends a taker request. The request matches the attacker maker order first. The exchange logs ClearingRemainingOrderLockBeyondBalance and MakerOrderFilled for this order.
-2. EventNormalizer::update_order_context sets clearing_remaining_order in the request context (crates/market_data/src/perpl/normalize_events.rs:86-92). No code clears the flag before the next OrderRequest or OrderBatchCompleted.
-3. The request then fills the target order in part. normalize_event calls maker_fill_forces_removal. The function returns true because the flag is set (crates/market_data/src/perpl/types.rs:171-173). It does not compare the account or the order.
-4. normalize_event sets the remaining lot to zero (normalize_events.rs:187-190). PerplMarketState::fill removes the target order and publishes an update with order_qty_after 0.
-5. The target order continues to rest on the chain. Later MakerOrderFilled logs for it give no trade update (crates/market_data/src/perpl/book.rs:452-454). Later OrderChanged logs for it are dropped, because order_change_book_attrs finds no order (normalize_events.rs:138-142).
-6. A second rule has the same weakness. A PositionClosed log one or two log indexes before a maker fill forces the removal of a Close order. The rule does not compare the account of the position with the account of the maker order (types.rs:174-181).
+1. The attacker writes a crafted Avro file to the bucket at {colo}/market-data/v1/kuru2/snapshot/&lt;market address>/YYYY/MM/DD/&lt;start_ns>_&lt;end_ns>.avro. The start_ns is far in the future. The end_ns is a large multiple of the segment duration. The rows are Kuru2OrderBookSnapshot rows with orders and a block number that the attacker selects.
+2. The attacker adds a segment entry for this path, with its SHA-256, to {colo}/catalog/v1/&lt;partition>/manifest.json for a day that research jobs read.
+3. A research job runs on the prod host. HistoricalResearchClient.sample_signals and the remote prefetch command call prefetch with no segment window (historical_research.py:190-198, 742-770). _filter_plan_to_window then keeps each action (cloud_prefetch.py:247-248). The remote client refreshes the manifest from the bucket by default (historical_research.py:295).
+4. build_fetch_partition_plan adds a download for each manifest path that is absent locally or that has a different hash (sync.py:692-695). execute_fetch_plan copies the object into the market data root (sync.py:764). The documentation states that this root is the tree that the recorders write (host-roles.md:176-178). The hash check uses the hash from the same manifest.
+5. The running recorder does not read the file. At the next start, Engine::open calls published_frontier (engine.rs:131). published_through returns the largest end value of each \*.avro name below the market directory and does not open the file (files.rs:405-434).
+6. Case A (silent stop of writes): the end value is a multiple of the segment duration, so ensure_window_aligned accepts it (engine.rs:359-362). publish_window then skips each later window of that market and dataset, because window_on_disk is true (engine.rs:723, files.rs:395-403). The live stream continues, so no alarm shows.
+7. Case B (false seed): in follow mode, Kuru2Venue::seed uses target_ns = i64::MAX (kuru2/venue.rs:191-193). discover_avro_files_at_or_before sorts all files of the snapshot stream by the start value in the name, newest first, across all date directories (avro_files.rs:602, 610-617). newest_snapshot_at_or_before returns the newest row of the first file (files.rs:32-39). recover builds the book from that row and resumes after its block_number (kuru2/venue.rs:103-107, engine.rs:166). No code compares the snapshot with the chain before use.
+8. After the catch-up, start_live publishes a book snapshot of each market on md.kuru2.&lt;symbol>.default. Strategy processes seed their feeds from it.
+9. Because Case A also applies to the snapshot stream, the recorder writes no newer snapshot. Each later start seeds from the crafted file again.
+10. Case C (start failure): an end value that is not a multiple of the segment duration makes ensure_window_aligned fail (engine.rs:364-373). A block_number above the chain head makes source.block fail. The unit then fails at each start, and the live stream of all markets of the venue stops.
 
-**Impact.** The published Perpl book loses a real order. The order stays invisible while its owner moves it with Change requests. Trades against it are not published. Book snapshots in the archive carry the wrong book until the recorder restarts and walks the chain. Consumers keep the wrong book until they seed again. A strategy that prices from the Perpl book gets a wrong best price or a wrong depth.
+**Impact.** The attacker selects the resting orders of the KURU2 book that the recorder publishes as valid after a restart. A false order stays until crossing evidence removes it. Strategies that price from the KURU2 feed get false trading inputs. Real orders that the false book omits cause "fill of unknown order" trades without an order ID, so a strategy can miss maker fills (related: kuru-clmm-recorders-6). In Case A the archive of that market stops with no error. In Case C the feed stops, and strategies cancel and hold. The same publish frontier logic applies to each venue on the shared core (Kuru, KURU2, Crystal, Perpl, UNIV3, UNIV4). The seed from the archive applies to KURU2 and Kuru, and to Perpl as a fallback.
 
 **Evidence.**
 
-- `crates/market_data/src/perpl/normalize_events.rs:90`: `` `context.clearing_remaining_order = true;` crates/market_data/src/perpl/types.rs:171-172 `if self.clearing_remaining_order {` `return true;` crates/market_data/src/perpl/normalize_events.rs:187-190 `if context.as_ref().is_some_and(|context| {` `context.maker_fill_forces_removal(event.log_index, order.order_type)` `}) {` `BigUint::zero()` crates/market_data/src/perpl/types.rs:180-181 `log_index.checked_sub(1) == Some(position_closed_at)` `|| log_index.checked_sub(2) == Some(position_closed_at)` crates/market_data/src/perpl/book.rs:452-453 `let Some(previous) = self.orders.get(&key).cloned() else {` `return Ok(Vec::new());` crates/venues/src/perpl/events.rs:34 `// Logged before the fill it follows; the order leaves after that fill.` ``
+- `docs/operations/host-roles.md:175-178`: `` "A prod host can take research jobs too ... fetch into the same `/data/market_data/{colo}` tree its recorders write; a fetch skips any segment already there with the expected hash." src/algo_trading/market_data/sync.py:692-695: `relative_path = str(segment["path"])` / `local_path = market_data_root / relative_path` / `if local_path.exists() and (not expected_hash or file_sha256(local_path) == expected_hash):` / `continue` src/algo_trading/market_data/sync.py:764: `results.append(runner([rclone_bin, "copyto", action.remote_path, action.local_path]))` src/algo_trading/signal_sampling/cloud_prefetch.py:247-248: `if start_ns is None or end_ns is None:` / `return plan` crates/market_data/src/onchain/files.rs:430: `newest = Some(newest.map_or(end, |seen: i64| seen.max(end)));` crates/market_data/src/onchain/files.rs:402: `.is_some_and(|end| window_start < *end)` crates/market_data/src/onchain/engine.rs:723: `if window_on_disk(&self.published_through, window_start, &key) {` followed by `continue;` crates/market_data/src/onchain/engine.rs:360: `if end.rem_euclid(settings.segment_ns) == 0 {` crates/market_data/src/kuru2/venue.rs:192: `let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);` crates/market_data/src/kuru2/venue.rs:105-107: `let block = u64::try_from(snapshot.block_number)?;` ... `books.push(Kuru2Book::from_snapshot(market.clone(), &snapshot)?);` crates/market_data/src/avro_files.rs:610-617: the sort key is `(right.start_ns, right.stop_ns.unwrap_or(i64::MAX), &right.path)`. Related index entries: market-data-python-5 (step 6 says that a fetch replaces a recorded local segment, with impact on research only), market-data-python-1 and sweep-injection-2 (the manifest path has no containment). This finding uses a path inside the market data root, so a containment check does not stop it. I did not run this path. ``
 
-**Existing mitigations.** A restart of the recorder walks the chain and repairs the recorder book (crates/market_data/src/perpl/venue.rs:369-382). The manual check `perpl_recorder --verify-snapshots` compares book snapshots with the chain (crates/market_data/src/perpl/mod.rs:177). No automatic check runs in follow mode.
+**Existing mitigations.** The bucket is private, and the example rclone config uses HTTPS. publish() refuses to replace a window file that has different rows (crates/market_data/src/onchain/files.rs:89-93), but it does not examine other files. The KURU2 verify step compares the top 10 levels with getL2Book one time for each window and only writes a log line (crates/market_data/src/kuru2/venue.rs:269). ensure_window_aligned refuses an end value that is not on a window boundary (crates/market_data/src/onchain/engine.rs:359-374). A host that does not take research jobs has no fetch into the recorder tree.
 
-**Recommendation.** Store the account and the order from the ClearingRemainingOrderLockBeyondBalance log in the context. Force the removal only for the maker fill of that order, then clear the flag. For the PositionClosed rule, compare the account of the position with the account of the maker order. Add tests with two makers in one request.
+**Recommendation.** Do not let a fetch write into the tree that a recorder owns. Use a different root for fetched data on a host that records, or make the fetch refuse to add or replace a file below a market directory that a local recorder writes. In the recorder, ignore a window file whose start or end is later than the local clock, and take the publish frontier only from files that the recorder announced (for example from a local index that the recorder signs or owns). Compare the seed snapshot block hash with the chain, and for KURU2 run the getL2Book comparison before the first live snapshot and refuse to publish on a difference. Anchor fetched segments to the SHA-256 in the segment index, not to the manifest in the same bucket.
 
-**Verification.** 1 of 2 verifier checks confirm the weakness. Verification is not complete.
+**Verification.** No verifier examined this report. 2 reviewers reported it independently.
 
 <a id="rec-13"></a>
 ### REC-13 · Low · A caller-chosen Perpl expiryBlock at or above 2^63 makes a segment unreadable for replay
@@ -1025,7 +1034,27 @@ The Databento backfill reads its base URL from `DATABENTO_HISTORICAL_URL` and se
 **Verification.** One verifier examined the weakness and confirmed the code facts and the severity low. The verifier corrected the triggers: the repository proves only the clock trigger, the quiet instrument trigger is not verified because the repository does not say what OKX puts in the snapshot `ts`, and a malicious venue adds nothing because it can send a wrong book directly.
 
 <a id="rec-38"></a>
-### REC-38 · Low · UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart
+### REC-38 · Low · The Perpl recorder does not bind its two forced-removal rules to the account and the order of the context log
+
+- Severity: Low. Status: Verified. Category: trust-in-external-data.
+- Components: Perpl recorder: event normalizer (crates/market_data/src/perpl/normalize_events.rs); Perpl recorder: order context (crates/market_data/src/perpl/types.rs); Perpl recorder: book (crates/market_data/src/perpl/book.rs)
+- Locations: `crates/market_data/src/perpl/normalize_events.rs:90`, `crates/market_data/src/perpl/types.rs:171`, `crates/market_data/src/perpl/types.rs:180`, `crates/market_data/src/perpl/normalize_events.rs:188`, `crates/market_data/src/perpl/normalize_events.rs:141`, `crates/market_data/src/perpl/book.rs:453`, `crates/market_data/src/onchain/mod.rs:249`
+
+A ClearingRemainingOrderLockBeyondBalance log sets a flag for the full order request, and the flag then forces the removal of each later maker order that the request fills, with no comparison of the account or the order. The PositionClosed rule compares only the order type and a distance of 1 or 2 log indexes, not the account. If the exchange emits such a sequence, the recorder removes a real resting order from the live stream, the book snapshots, and the archived segments, drops its later fills and Change requests with no diagnostic, and the Perpl venue has no comparison with the chain in follow mode.
+
+**Impact.** The error is limited to one order for each event. The published Perpl book and the archived segments lose a real order, so a strategy that prices from the Perpl book, and replay and strategy simulation, can use a wrong best price or a wrong depth. The error ends when the real order leaves the chain, or for the live book when the recorder restarts and walks the chain; segments that are already written stay wrong. Fills and position of a strategy come from order entry, so position accounting stays correct.
+
+**Evidence.**
+
+- `crates/market_data/src/perpl/normalize_events.rs:90`: `context.clearing_remaining_order = true;` The normalizer sets a flag for the request context. It does not store the account or the order of the clearing log. Only a new OrderRequest, OrderBatchCompleted, a new transaction, or a new block replaces the context.
+- `crates/market_data/src/perpl/types.rs:171`: `if self.clearing_remaining_order {` maker_fill_forces_removal returns true on the next line for each later maker fill in the request. The function gets only the log index and the order type. The PositionClosed rule at lines 174 to 181 also does not compare accounts.
+
+**Recommendation.** In `EventNormalizer::update_order_context`, store the perpetual, the account, and the order of the ClearingRemainingOrderLockBeyondBalance log in `PendingOrderContext` in place of the `clearing_remaining_order` flag. In `PendingOrderContext::maker_fill_forces_removal`, force the removal only for the maker fill of that order, then clear the stored value. Store the account of the PositionClosed log with `position_closed_at_log_index` and compare it with the account of the maker order. Add tests with two makers in one request after each context log. Give PerplVenue a `verify` that compares the book with the chain in follow mode and reports a difference without a stop of the recording, as the Kuru2 and Crystal venues have. Write a diagnostic when a maker fill (`PerplMarketState::fill`, crates/market_data/src/perpl/book.rs:452) or a Change request (crates/market_data/src/perpl/normalize_events.rs:138) names an order that the book does not hold.
+
+**Verification.** Three verifiers examined the weakness. All three confirmed the code property and its consequences; two gave the verdict confirmed with changes and one gave unverifiable, because the repository does not contain the exchange contract and the recorded segments show no instance of the trigger. All three corrected the severity from medium to low and changed the statement from a demonstrated attack to a robustness gap; the severity can go to medium if the contract or a recorded segment shows a maker fill of a different order after a ClearingRemainingOrderLockBeyondBalance log in one request.
+
+<a id="rec-39"></a>
+### REC-39 · Low · UNIV3 and UNIV4 recorder panics when a recorded pool is at the minimum tick, and the panic repeats at each restart
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: crates/market_data/src/clmm/pool.rs (PoolState::liquidity_by_tick); crates/market_data/src/clmm/book.rs (PoolBook::draw); crates/market_data/src/clmm/venue.rs
@@ -1044,8 +1073,8 @@ When a Swap event puts a recorded pool at tick -887272, `PoolBook::draw` sets `f
 
 **Verification.** Two verifiers traced the path from the Swap log to the panic and confirmed it from the code; no verifier ran the code, so the panic relies on the documented behavior of the standard library. One verifier kept medium and one assigned low because the precondition on the pool is strong and the impact is a stopped reference feed; this entry uses low, and it includes the added case of the panic at seed.
 
-<a id="rec-39"></a>
-### REC-39 · Low · The Perpl recorder keeps each unconfigured market ID in a set with no limit and writes one log line for each new ID
+<a id="rec-40"></a>
+### REC-40 · Low · The Perpl recorder keeps each unconfigured market ID in a set with no limit and writes one log line for each new ID
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: Perpl event normalizer (crates/market_data/src/perpl/normalize_events.rs); Summarized diagnostics (crates/market_data/src/diagnostics.rs)
@@ -1064,8 +1093,59 @@ The Perpl normalizer takes the market ID of an order request from the caller-cho
 
 **Verification.** No verifier examined this path. The writer of this entry read the cited lines and confirmed that the set has no limit; the behavior of the exchange for an unknown market ID is not confirmed from the repository.
 
-<a id="rec-40"></a>
-### REC-40 · Info · The ClickHouse client does not escape the backslash in SQL string literals
+<a id="rec-41"></a>
+### REC-41 · Low · A late row for a closed window makes the rotating writer open a second file for that window; the rename fails and the recorder exits
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: RotatingAvroWriter (crates/market_data/src/rotating_writer.rs), finalize_to (crates/market_data/src/avro_files.rs), and the run loops of all websocket recorders and of the Databento recorder
+- Locations: `crates/market_data/src/rotating_writer.rs:196`, `crates/market_data/src/rotating_writer.rs:108`, `crates/market_data/src/rotating_writer.rs:144`, `crates/market_data/src/rotating_writer.rs:156`, `crates/market_data/src/avro_files.rs:201`, `crates/market_data/src/binance/mod.rs:248`, `crates/market_data/src/binance/mod.rs:275`, `crates/market_data/src/recorder_websocket.rs:53`
+
+**Impact.** The recorder unit exits and systemd starts it again after 5 s. All recorded instruments of that unit lose data for the restart time. The live stream of these instruments stops, then continues with a new publisher session. A Strategy that reads these Feeds gets no updates for that time and must seed the books again (the Binance recorder must get a REST snapshot for each market). After the restart, recovery gives the second file the name `<S>_<T0>.avro`, so the archive and the segment index have two segments that overlap for one window. The frequency is low for websocket recorders (the tick must run between two messages of one read at a window end). It is higher for Databento, because each record in transit at a window end qualifies when the tick phase is in the latency interval. The impact is bounded: no funds, keys, or risk limits are affected. This finding is related to recorder-infra-5 and cex-recorders-2-5 (the writer trusts the row timestamp), but the path here is a past timestamp that stops the recorder, and it also applies to recorders that use the local receive clock.
+
+**Evidence.**
+
+- `crates/market_data/src/rotating_writer.rs:196-206`: `` `fn segment_start_for(&self, timestamp_ns: i64) -> i64 { if let Some(current) = &self.current && timestamp_ns < current.segment_end_ns { return current.segment_start_ns; } live_segment_start_for(timestamp_ns, self.spec.recording_start_ns, self.segment_duration_ns)` crates/market_data/src/rotating_writer.rs:109-114: `if self.current.as_ref().is_some_and(|current| now_ns >= current.segment_end_ns) { self.close_current(now_ns)?; }` crates/market_data/src/rotating_writer.rs:144-145: `let stop_ns = current.segment_end_ns.min(now_ns);` `finalize_avro_file_at(&current.path, current.segment_start_ns, stop_ns)?;` crates/market_data/src/rotating_writer.rs:156-159: `let file = OpenOptions::new().create_new(true).write(true).open(&path)` crates/market_data/src/avro_files.rs:201-206: `if finalized_path.exists() { bail!("refusing to rename {} to existing {}", ...` crates/market_data/src/binance/mod.rs:247-248: `_ = rotate_tick.tick() => { self.close_expired_writers(now_timestamp_ns()?)?;` crates/market_data/src/binance/mod.rs:275: `let received_timestamp_ns = receive_clock.last_read_ns();` crates/market_data/src/recorder_websocket.rs:8-9: `When `next` returns a message, its receive time is that of the most recent read: the one that completed it. Messages that arrive in one read share it.` crates/market_data/src/databento.rs:499: `let timestamp_ns = event.ts_recv_ns;` crates/market_data/src/databento.rs:213: `self.close_expired_writers(now_timestamp_ns()?)?;` ``
+
+**Recommendation.** Keep the end time of the last closed segment in `RotatingAvroWriter`. When no segment is open and the row timestamp is before that end, write the row to the segment of the next window (use the end time as the segment start input). As an alternative, do the rotation only in `append` and let the tick close a segment only after a grace time. For Databento, select the window with the local receive time, or apply the same clamp. Add a test that sends `close_expired(W)` and then `append(W - 1)`.
+
+**Verification.** No verifier examined this report.
+
+<a id="rec-42"></a>
+### REC-42 · Low · On-chain recorders read the token symbol at each start with no length limit and no check against the earlier name
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: On-chain market definition resolver (crates/venues/src/evm/market_definition.rs), on-chain recorders (KURU2, KURU, UNIV3, UNIV4, Crystal), live stream publisher, segment spool ingestion (src/algo_trading/market_data/metadata_db.py)
+- Locations: `crates/venues/src/evm/market_definition.rs:78`, `crates/venues/src/evm/market_definition.rs:123`, `crates/venues/src/evm/market_definition.rs:138`, `crates/venues/src/kuru2/definition.rs:127`, `crates/venues/src/clmm.rs:87`, `crates/market_data/src/kuru2/mod.rs:100`, `crates/market_data/src/kuru2/archive.rs:176`, `crates/market_data/src/kuru2/archive.rs:181`
+
+**Impact.** Case A stops recording and the live stream for each market of the recorder until an operator removes the entry. Case B makes the live stream of the recorder lose envelopes for all its markets, so the Feeds of the strategies that read them become invalid. For KURU2, the strategy process takes its maker fills from this live stream. Case C stops segment registration and upload for each recorder on the host, and the Data Dashboard shows no new data, until an operator removes the spool event. Case D stops the manifest export for the date. There is no direct fund loss. Related findings: kuru-clmm-recorders-10 (the name comes from the symbol; that finding covers a look-alike name in a different recorder, not these paths), market-data-python-8 (a spool event that always fails; rated info because it found no external cause), market-data-python-4.
+
+**Evidence.**
+
+- `crates/venues/src/evm/market_definition.rs:123`: `` `let symbol = decode_string(&view(call, &to, "symbol()", &[]).await?)` crates/venues/src/evm/market_definition.rs:139-143 `let part: String = value.chars().filter(char::is_ascii_alphanumeric).map(|ch| ch.to_ascii_uppercase()).collect();` crates/venues/src/kuru2/definition.rs:127 `instrument: format!("{VENUE}.{symbol}"),` crates/market_data/src/kuru2/archive.rs:181 `ensure_distinct_names(` (the error ends `resolve_markets` for all markets) crates/market_data/src/live_publish.rs:309-314 `format!("md.{}.{}.{}", subject_token(exchange), subject_token(instrument), subject_token(channel))` crates/market_data/src/live_publish/nats.rs:171-173 `if self.socket.is_none() { return Ok(false); }` src/algo_trading/deployment/nats_server.py:14 `"host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\nhttp: 127.0.0.1:8222\n"` src/algo_trading/market_data/metadata_db.py:114-115 `CREATE INDEX IF NOT EXISTS ... ON {table} (colo, exchange, instrument_id, stream, segment_start_ns, segment_end_ns);` src/algo_trading/market_data/metadata_db.py:700-709 `result = _run_upsert_csv(...)` then `for event_path in batch.event_paths: acknowledge_event(Path(spool_root), event_path)` src/algo_trading/market_data/psql.py:77 `return runner([psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=env)` src/algo_trading/market_data/catalog.py:264 `manifest_dir.mkdir(parents=True, exist_ok=True)` src/algo_trading/deployment/services.py:403 `"Restart=always",` ``
+
+**Recommendation.** Set a maximum length for a symbol part (for example 32 characters) in `symbol_part` or `fetch_token`. At recorder start, compare the resolved instrument ID with the name in the newest segment header of the market directory, and refuse only that market when the name changed. Do not let one market that fails to resolve, or that collides, stop the other markets of the recorder. In spool ingestion, isolate an event that fails (one transaction for each event, or move the event to a quarantine directory) so that one row cannot block the queue.
+
+**Verification.** No verifier examined this report.
+
+<a id="rec-43"></a>
+### REC-43 · Low · The on-chain recorder core does not split an eth_getLogs range that the provider refuses, so each restart fails at the same range
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: On-chain recorder core: Engine::record_to and RpcLogSource::logs (crates/market_data/src/onchain), EvmRpcClient retry policy (crates/market_data/src/evm_rpc.rs)
+- Locations: `crates/market_data/src/onchain/engine.rs:473`, `crates/market_data/src/onchain/engine.rs:481`, `crates/market_data/src/onchain/source.rs:143`, `crates/market_data/src/onchain/source.rs:54`, `crates/market_data/src/evm_rpc.rs:33`, `crates/market_data/src/onchain/run.rs:89`, `crates/market_data/src/onchain/run.rs:239`, `docs/architecture/recording.md:213`
+
+**Impact.** The recorder of the venue cannot start until an operator sets a smaller BATCH_BLOCKS. No update of that venue reaches the live stream or the archive in that time. Strategy processes hold the Feed stale and cancel their orders. The condition can also occur with no attacker in a busy market. The first pass recorded restart loops from a different cause (onchain-engine-2 for memory, onchain-engine-9 for a log that does not decode).
+
+**Evidence.**
+
+- `crates/market_data/src/onchain/engine.rs:473-476`: `` `let (from, to) = ( self.next_block, end.min(self.next_block + settings.batch - 1), );` crates/market_data/src/onchain/engine.rs:481: `let mut blocks = group_by_block(source.logs(&filters, from, to).await?);` crates/market_data/src/onchain/source.rs:143-144: `let request = || self.rpc.rpc::<Vec<RpcLog>>("eth_getLogs", json!([&filter])); retry_state_lag(request, &STATE_LAG_DELAYS).await` crates/market_data/src/evm_rpc.rs:29-32: "Any other 4xx is the request's own fault and would fail identically forever, and a JSON-RPC error (`block range too large`, bad params) is handled by the caller rather than retried." docs/architecture/recording.md:213-214: "A 4xx or JSON-RPC error, such as `block range too large`, is not retried. `BATCH_BLOCKS` (default 100) sets the `eth_getLogs` span." ``
+
+**Recommendation.** When eth_getLogs fails with a JSON-RPC error or a 4xx status for a range of more than one block, divide the range in two and try again, down to one block. Write a log line for each split. Keep the fatal error only for a range of one block.
+
+**Verification.** No verifier examined this report.
+
+<a id="rec-44"></a>
+### REC-44 · Info · The ClickHouse client does not escape the backslash in SQL string literals
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: crates/market_data/src/clickhouse.rs (sql_string, logs_by_address); crates/market_data/src/onchain/source.rs (filter_addresses_and_topics)
@@ -1084,8 +1164,8 @@ The Perpl normalizer takes the market ID of an order request from the caller-cho
 
 **Verification.** One verifier examined the weakness and confirmed each quote, and confirmed that each production caller passes only validated hex and constants. A second reviewer reported the same weakness without a verdict. No corrections.
 
-<a id="rec-41"></a>
-### REC-41 · Info · UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager
+<a id="rec-45"></a>
+### REC-45 · Info · UNIV4 selects the pool of a log by the pool ID topic only and does not compare the log address with the pool manager
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/market_data/src/univ4/protocol.rs (Univ4::pool_of)
@@ -1104,8 +1184,8 @@ The Perpl normalizer takes the market ID of an order request from the caller-cho
 
 **Verification.** One verifier examined the weakness and confirmed the code facts and the stated controls. The verifier made no corrections and noted that the check helps only against a log source that does not apply the filter, not against a hostile RPC node.
 
-<a id="rec-42"></a>
-### REC-42 · Info · Venue book fields are accepted without a presence check or a range check
+<a id="rec-46"></a>
+### REC-46 · Info · Venue book fields are accepted without a presence check or a range check
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: crates/market_data/src/bybit/merged_book.rs (MergedBook::apply); crates/market_data/src/recorder_common.rs (parse_decimal_f64); crates/market_data/src/level_events.rs (levels_from_string_pairs); crates/market_data/src/binance/local_book.rs (LocalBook)
@@ -1123,3 +1203,20 @@ The Bybit recorder does the update ID continuity check only when the stored `u` 
 **Recommendation.** In `MergedBook::apply` (crates/market_data/src/bybit/merged_book.rs), treat a delta without `u` as a lost delta, or make `update_id` mandatory in `WsOrderbookData` (crates/market_data/src/bybit/mod.rs:660). In `levels_from_string_pairs` (crates/market_data/src/level_events.rs) and in the OKX level parser (crates/market_data/src/okx.rs), refuse a price that is not above zero and a size that is below zero.
 
 **Verification.** One verifier examined the weakness and confirmed each code fact. The verifier corrected the Bybit effect (the check is off for two deltas, not until the next venue snapshot), added that a negative price also reaches consumers as a level change, and did not confirm the crossed-book mitigation.
+
+<a id="rec-47"></a>
+### REC-47 · Info · The KURU1 recorder removes a full maker level after a trade, because the trade price and the order price use different floating-point conversions
+
+- Severity: Info (as reported). Status: Not verified. Category: memory-numeric-safety.
+- Components: KURU1 recorder (crates/market_data/src/kuru)
+- Locations: `crates/market_data/src/kuru/market.rs:46`, `crates/market_data/src/kuru/market.rs:96`, `crates/market_data/src/kuru/normalize.rs:396`, `crates/market_data/src/kuru/decode.rs:109`, `crates/market_data/src/kuru/decode.rs:127`, `crates/market_data/src/kuru/decode.rs:183`, `crates/market_data/src/kuru/venue.rs:247`, `crates/feed/src/lib.rs:1120`
+
+**Impact.** Book snapshots that a KURU1 backfill writes for a high-priced market lose resting orders. Replay seeds its book from these snapshots, so signal sampling and strategy simulation on such a market use a book with missing depth. Low-priced markets are not affected. The replay normalizer itself is exact: archived prices use one 6-decimal scale (crates/market_data/src/replay/kuru.rs:251), and the Engine uses the resting price of the maker as evidence for a combined trade and order update (crates/engine/src/market_data.rs:1050).
+
+**Evidence.**
+
+- `crates/market_data/src/kuru/market.rs:46`: `` `price: price_raw_to_f64(*price_raw, params.price_precision)?,` crates/market_data/src/kuru/market.rs:89 and :96: `let price_scale = pow10_biguint(18);` / `price: scaled_biguint_to_f64(price_raw, &price_scale)?,` crates/market_data/src/kuru/normalize.rs:396-398: `Self::Trade(action) => Some(CrossingEvidence::Trade {` / `price: action.price,` crates/market_data/src/kuru/decode.rs:109: `let count = remove_orders_crossed_by(&mut ArchiveOrders { orders, params }, evidence);` crates/market_data/src/kuru/decode.rs:127: `let price = price_raw_to_f64(order.price_raw, self.params.price_precision).ok()?;` crates/market_data/src/kuru/decode.rs:183: `None => eprintln!("trade for unknown Kuru maker order {order_id}"),` crates/feed/src/lib.rs:1120: `) => Some((Bound::Excluded(price), Bound::Unbounded)),` docs/venues/market-data/kuru.md:3: "**Kuru is retired.** Nothing trades it, its recorder no longer follows the chain". KURU2 does not have this defect: it uses `market.price(price_raw)` for orders and for trades (crates/market_data/src/kuru2/book.rs:182, 277). ``
+
+**Recommendation.** In the KURU1 recorder, use the resting price of the maker order as crossing evidence for a trade, as the Engine does. As an alternative, compare raw integers: convert the trade price to the price_precision scale before the comparison. Then run the affected backfills again if the archived snapshots of high-priced KURU1 markets are in use.
+
+**Verification.** No verifier examined this report.

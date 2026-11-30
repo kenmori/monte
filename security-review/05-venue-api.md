@@ -20,9 +20,15 @@ This file has the findings with the prefix `VEN` of the security review of commi
 | [VEN-14](#ven-14) | Low | Verified | Lighter counts each reply without code 200 as a refusal, although the venue can accept the batch |
 | [VEN-15](#ven-15) | Low | Verified | Lighter recovery applies trade history from before the process start and stops on it |
 | [VEN-16](#ven-16) | Low | Verified | The venue event queue has no limit and drain_venue loops until the queue is empty |
-| [VEN-17](#ven-17) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
-| [VEN-18](#ven-18) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
-| [VEN-19](#ven-19) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
+| [VEN-17](#ven-17) | Low | Not verified | On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start |
+| [VEN-18](#ven-18) | Low | Not verified | The Lighter trade history read has no page limit and no deadline, so the venue can hold recovery open and increase the memory use of the strategy process |
+| [VEN-19](#ven-19) | Low | Not verified | The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel |
+| [VEN-20](#ven-20) | Low | Not verified | HelloTrade order entry takes the market ID and the quantity scale from the public instruments channel with no pin and no second source |
+| [VEN-21](#ven-21) | Low | Not verified | HelloTrade startup takes the position from one account_summary read with no check that the read is current |
+| [VEN-22](#ven-22) | Info | Verified | HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs |
+| [VEN-23](#ven-23) | Info | Verified | The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade |
+| [VEN-24](#ven-24) | Info | Verified | The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status |
+| [VEN-25](#ven-25) | Info | Not verified | Requests that queue during the reconnect phase get no send times, so their action records are not written |
 
 <a id="ven-01"></a>
 ### VEN-01 · Medium · HelloTrade fills settled from the order history get a fee 10,000 times too large
@@ -425,7 +431,92 @@ The worker sends order events to the main thread on a channel with no limit, and
 **Verification.** One verifier examined the weakness and confirmed it with changes at severity low. The verifier corrected the example: a repeated fill makes events only on HelloTrade, not on Hyperliquid or Lighter, and the on-chain adapters were not examined in full. The claim that events can arrive faster than the main thread applies them is plausible but not shown.
 
 <a id="ven-17"></a>
-### VEN-17 · Info · HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs
+### VEN-17 · Low · On Lighter and HelloTrade, an order with no outcome stays open with no time limit, and the 60 s unconfirmed-fill stop does not start
+
+- Severity: Low (as reported). Status: Not verified. Category: risk-control-bypass.
+- Components: Lighter and HelloTrade order state (crates/venues/src/lighter/orders, crates/venues/src/hellotrade/orders.rs) and the cancel-reject policy of the live loop (crates/runtime/src/bin/algo_mm_bot/live.rs)
+- Locations: `crates/venues/src/lighter/orders/updates.rs:87`, `crates/venues/src/lighter/orders/updates.rs:92`, `crates/venues/src/lighter/orders/updates.rs:234`, `crates/venues/src/lighter/orders.rs:375`, `crates/venues/src/lighter/orders.rs:628`, `crates/venues/src/hellotrade/orders.rs:466`, `crates/venues/src/hellotrade/orders.rs:469`, `crates/runtime/src/bin/algo_mm_bot/live.rs:527`
+
+**Impact.** The strategy keeps an order that does not exist on the venue, or does not count a fill that the venue made. In the second case the position of the strategy is wrong by the order size, and the position limits and the skew use the wrong position. Nothing reports the condition until the next recovery or restart. The order size bounds the error for each lost message.
+
+**Evidence.**
+
+- `crates/venues/src/lighter/orders/updates.rs:85-87`: `` `// The order is gone already: a fill or another cancel` `// ended it, and its own update says how.` `Carried::Cancel(_) if is_order_gone(&error) => {}` crates/venues/src/lighter/orders/updates.rs:91-92: `// Pending: wait for the outcome.` `_ => {}` crates/venues/src/hellotrade/orders.rs:466-469: `order.cancel = CancelState::None;` `// A cancel that raced a fill finds nothing; the fill's report` `// ends the order.` `if code != ORDER_NOT_FOUND {` crates/runtime/src/bin/algo_mm_bot/live.rs:525-528: `OrderEvent::CancelRejected {` `internal_order_id,` `reason: RejectReason::OrderAlreadyFilled,` crates/runtime/src/onchain.rs:18: `pub(crate) const DEFAULT_PENDING_TIMEOUT: Duration = Duration::from_secs(30);` (the on-chain venues have a limit for a pending transaction; these adapters have no equivalent). Related finding in the index: hyperliquid-order-entry-5 describes the same gap for the Hyperliquid adapter. The Lighter and HelloTrade code paths are different and are not in the index. ``
+
+**Recommendation.** Give each order a deadline for its outcome (for example 30 s after the accepted send or after the cancel reply) and start a recovery when the deadline passes; recovery already settles the order and checks the position. As an alternative, emit `CancelRejected` with `RejectReason::OrderAlreadyFilled` for a cancel that finds no order (Lighter `is_order_gone`, HelloTrade 4041), so that the existing 60 s stop applies. Compare the adapter position with the account at intervals during normal operation.
+
+**Verification.** No verifier examined this report.
+
+<a id="ven-18"></a>
+### VEN-18 · Low · The Lighter trade history read has no page limit and no deadline, so the venue can hold recovery open and increase the memory use of the strategy process
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: Lighter order entry: REST trade history read in recovery (crates/venues/src/lighter/live/rest.rs, crates/venues/src/lighter/live/recovery.rs)
+- Locations: `crates/venues/src/lighter/live/rest.rs:221`, `crates/venues/src/lighter/live/rest.rs:239`, `crates/venues/src/lighter/live/rest.rs:244`, `crates/venues/src/lighter/live/recovery.rs:144`, `crates/venues/src/lighter/live/recovery.rs:155`, `crates/venues/src/worker.rs:395`
+
+**Impact.** The venue stays in recovery for an unlimited time with no fatal report. The strategy has no quotes and keeps its position with no management and no alarm. The memory of the strategy process increases with each page. The process cannot stop cleanly, and the service manager must kill it. The 30 s settle limit and the position check that follows it do not run.
+
+**Evidence.**
+
+- `crates/venues/src/lighter/live/rest.rs:221`: `` `loop {` crates/venues/src/lighter/live/rest.rs:239 `trades.extend(page.iter().cloned());` crates/venues/src/lighter/live/rest.rs:244 `if reached || page.len() < TRADES_PAGE as usize || cursor.is_none() {` crates/venues/src/lighter/live/recovery.rs:144 `match self.rest.trades_since(market, since, &token).await {` crates/venues/src/lighter/live/recovery.rs:155 `if Instant::now() >= deadline {` crates/venues/src/worker.rs:395 `let _ = worker.join();` Related finding in the index: lighter-hellotrade-order-entry-6 (the same function applies old trades). That finding does not include the loop without a limit. ``
+
+**Recommendation.** Give `trades_since` the settle deadline and a maximum page count. Return an error when it reaches one of them, so the deadline path in `settle` runs. Stop when a cursor repeats. Run the read in a `select!` with the command queue so that a shutdown ends it.
+
+**Verification.** No verifier examined this report. 2 reviewers reported it independently.
+
+<a id="ven-19"></a>
+### VEN-19 · Low · The reconnect phase of a venue worker does not read the shutdown, so the 60 s stop timeout of the example unit can kill the strategy process before the closing cancel
+
+- Severity: Low (as reported). Status: Not verified. Category: configuration-default.
+- Components: Venue worker threads for Hyperliquid, Lighter, and HelloTrade (crates/venues/src/live_session.rs, crates/venues/src/\*/live/recovery.rs) and the example strategy unit (docs/operations/users-and-permissions.md)
+- Locations: `docs/operations/users-and-permissions.md:91`, `docs/operations/users-and-permissions.md:110`, `crates/venues/src/worker.rs:395`, `crates/venues/src/live_session.rs:121`, `crates/venues/src/live_session.rs:139`, `crates/venues/src/hyperliquid/live/recovery.rs:55`, `crates/venues/src/hyperliquid/live.rs:205`, `crates/venues/src/lighter/live/recovery.rs:55`
+
+**Impact.** The resting orders of the strategy stay on the book with no process that manages them, although the REST cancel can succeed. A market participant can fill them at old prices. The exposure continues until an operator cancels the orders or starts the strategy again (Hyperliquid orders do not expire; Lighter orders live 28 days; HelloTrade orders live 30 days). The documentation tells operators that 60 s is sufficient for each default, thus an external developer who copies the unit gets the same gap.
+
+**Evidence.**
+
+- `docs/operations/users-and-permissions.md:91`: `` `TimeoutStopSec=60` docs/operations/users-and-permissions.md:110: `` `60` covers every default; raise it with `shutdown_grace_secs`. `` crates/venues/src/worker.rs:394-396: `if let Some(worker) = self.worker.take() {` `let _ = worker.join();` crates/venues/src/live_session.rs:121: `reconnect: Duration::from_secs(60),` crates/venues/src/live_session.rs:139: `Err(error) if Instant::now() + retry < deadline => {` crates/venues/src/hyperliquid/live/recovery.rs:55: `self.reconnect(started + self.limits.reconnect).await?;` crates/venues/src/hyperliquid/live.rs:205: `self.cancel_everything(connected).await;` (only after the reconnect fails) crates/venues/src/hyperliquid/live/recovery.rs:210-217: the command queue is read only in `idle`, which runs in `settle` after a successful reconnect. Related findings in the index: hyperliquid-order-entry-3 and lighter-hellotrade-order-entry-4 (one cancel attempt after 1 to 2 minutes, and no retry). This finding is a different path: systemd stops the process before that one attempt. ``
+
+**Recommendation.** In `reconnect` and `settle` of the three adapters, select on the command queue and stop the recovery when the queue closes; then send the closing cancel immediately (REST on Hyperliquid and Lighter). Send the REST cancel at the start of recovery, before the websocket attempts. Set the example `TimeoutStopSec` to more than the shutdown grace plus the reconnect limit plus one attempt plus the sweep time (for example 180), and write this rule in docs/operations/users-and-permissions.md.
+
+**Verification.** No verifier examined this report.
+
+<a id="ven-20"></a>
+### VEN-20 · Low · HelloTrade order entry takes the market ID and the quantity scale from the public instruments channel with no pin and no second source
+
+- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
+- Components: HelloTrade order entry startup and order units (crates/venues/src/hellotrade/live.rs, instrument.rs, orders.rs)
+- Locations: `crates/venues/src/hellotrade/live.rs:132`, `crates/venues/src/hellotrade/live.rs:133`, `crates/venues/src/hellotrade/live.rs:429`, `crates/venues/src/hellotrade/instrument.rs:47`, `crates/venues/src/hellotrade/instrument.rs:109`, `crates/venues/src/hellotrade/instrument.rs:154`, `crates/venues/src/hellotrade/orders.rs:268`, `crates/venues/src/hellotrade/orders.rs:281`
+
+**Impact.** The Strategy key signs orders that the Strategy did not intend: a different market, or a size 10^k times larger, each valid for the order deadline. If the venue or its vault contract executes the signed payload without a comparison with the request text, or if the same attacker can also change the request on the trading connection, the account trades the wrong market or a much larger size, and the per-order caps do not apply. If the venue compares the two, the result is rejected orders or a refused start. A false `minQuantity` or `quantityIncrement` only weakens the local size checks. The severity is low because the attacker must control a venue host or defeat TLS, and because the venue-side check is unknown. hyperliquid-order-entry-8 records the same class for Hyperliquid, where the metadata comes from the trading API host. lighter-hellotrade-order-entry-7 and config-7 record the missing comparison of `native_id` with `instrument`; they do not record the source of the signed market ID and scale.
+
+**Evidence.**
+
+- `crates/venues/src/hellotrade/live.rs:132-134`: `` `let instrument = fetch_instrument(&config.market_data_url, &config.native_id).await?;` `let units = OrderUnits::new(&config.native_id, &instrument)?;` `units.check_tick_size(config.tick_size)?;` crates/venues/src/hellotrade/live.rs:429-430: `if data["symbol"] == native_id { return Instrument::parse(data)` crates/venues/src/hellotrade/instrument.rs:47, 50-51: `id: int("id")?,` `price_precision: precision("pricePrecision")?,` `quantity_precision: precision("quantityPrecision")?,` crates/venues/src/hellotrade/instrument.rs:109: `let market = u32::try_from(instrument.id).map_err(|_| {` crates/venues/src/hellotrade/instrument.rs:154: `let raw = to_raw(quantity, self.quantity_decimals)` crates/venues/src/hellotrade/orders.rs:268-270: `market: self.units.market,` `size,` `limit_price: self.units.signed_price(price),` crates/venues/src/hellotrade/orders.rs:280-281: `"instrument": self.units.native_id,` `"quantity": self.units.quantity_text(quantity),` crates/venues/src/hellotrade/mod.rs:40: `Self::Mainnet => "wss://marketdata.app.hello.trade/ws",` crates/runtime/src/hellotrade.rs:108: `market_data_url: network.market_data_url().to_owned(),` ``
+
+**Recommendation.** Pin the market number and the two precisions. Add them to the HelloTrade venue config (or take them from the recorded market definition) and refuse to start when the instruments row differs. As a second source, read the same values from the trading API host before the first order. Compare `native_id` with `instrument` at the same place (see lighter-hellotrade-order-entry-7).
+
+**Verification.** No verifier examined this report.
+
+<a id="ven-21"></a>
+### VEN-21 · Low · HelloTrade startup takes the position from one account_summary read with no check that the read is current
+
+- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
+- Components: HelloTrade startup (crates/venues/src/hellotrade/live.rs, crates/venues/src/hellotrade/live/recovery.rs) and the starting position read (crates/runtime/src/venue_position.rs, crates/venues/src/wallet_balances.rs)
+- Locations: `crates/venues/src/hellotrade/live.rs:154`, `crates/venues/src/hellotrade/live/recovery.rs:154`, `crates/runtime/src/venue_position.rs:47`, `crates/runtime/src/bin/algo_mm_bot/multi_venue.rs:477`, `crates/venues/src/wallet_balances.rs:93`, `crates/venues/src/resting_at_startup.rs:76`
+
+**Impact.** The strategy position is wrong by the size of the fill until the next restart. The Quoter position limits, the skew, and the PnL use the wrong position, thus the real position can be larger than the configured limit by that size. If only the adapter read is old, the first recovery stops the venue with a position mismatch. The size of the leftover orders bounds the error.
+
+**Evidence.**
+
+- `crates/venues/src/hellotrade/live.rs:152-154`: `` `// Nothing rests yet, so nothing can move the position before the` `// session opens.` `orders.set_position(rest.position(&orders).await?);` crates/venues/src/hellotrade/live/recovery.rs:154-158: `pub(crate) async fn position(...)` makes one GET of `account_summary?wallet=...` and returns `orders.summary_position(&summary)`. crates/venues/src/hellotrade/live/recovery.rs:22-23: `//! The order history has lagged the venue by up to about 6 s, which the` `//! settle window ([`RecoveryLimits::settle`]) allows for.` crates/venues/src/live_session.rs:170: `Ok(_) => Ok(false),` (recovery reads the account again until it agrees; startup does not). crates/runtime/src/venue_position.rs:47-50: `let balances = balance_reader(config, address)?` `.read()` ... `let position = read.position(&balances)?;` Related findings in the index: crystal-order-entry-9 and evm-tx-9 describe old starting position reads for the on-chain venues. No finding in the index covers the HelloTrade REST read. ``
+
+**Recommendation.** At startup, read `account_summary` two or more times across the known delay of the venue REST API (for example until two reads some seconds apart agree) before the position is used. Compare the adapter read with the strategy starting position and refuse to start on a difference. Measure the `account_summary` delay on testnet and record it on the venue page.
+
+**Verification.** No verifier examined this report.
+
+<a id="ven-22"></a>
+### VEN-22 · Info · HelloTrade and Lighter orders sign deadlines that are longer than the strategy needs
 
 - Severity: Info. Status: Verified. Category: cryptography-signing.
 - Components: HelloTrade order signing (crates/venues/src/hellotrade/orders.rs); Lighter transaction signing (crates/venues/src/lighter/orders.rs)
@@ -444,8 +535,8 @@ A HelloTrade resting order signs a deadline of 30 days, although the code commen
 
 **Verification.** One verifier examined these deadlines and confirmed each constant and each signing line at severity info. The verifier found no direct attack and noted that the HelloTrade 30-day value is the life of the resting order, so the transit window that matters here is the Lighter 10 minutes.
 
-<a id="ven-18"></a>
-### VEN-18 · Info · The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade
+<a id="ven-23"></a>
+### VEN-23 · Info · The HelloTrade order entry page says that a lost connection is fatal with no reconnect, but the adapter reconnects and continues to trade
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: docs/venues/order-entry/hellotrade.md; HelloTrade order entry adapter (crates/venues/src/hellotrade)
@@ -464,8 +555,8 @@ The HelloTrade page says that a lost or silent connection is fatal and that ther
 
 **Verification.** One verifier examined the weakness and confirmed the two differences between the page and the code at severity info. The verifier did not confirm that code 4035 stops the strategy sooner than code 4029, so this entry does not make that claim.
 
-<a id="ven-19"></a>
-### VEN-19 · Info · The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status
+<a id="ven-24"></a>
+### VEN-24 · Info · The Hyperliquid adapter makes few cross-checks on venue data: asset index, fill price, fill size, and batch status
 
 - Severity: Info. Status: Verified. Category: trust-in-external-data.
 - Components: Hyperliquid order entry: startup metadata (Rest::listing); Hyperliquid order entry: fill handling (apply_fill); Hyperliquid order entry: reply handling (on_post)
@@ -483,3 +574,20 @@ The adapter takes the asset index from the position of the coin in the venue met
 **Recommendation.** In `apply_fill` (crates/venues/src/hyperliquid/orders.rs), refuse a buy fill above the limit price of the order and a sell fill below it, and refuse a fill with a size of zero. In `on_post` (crates/venues/src/hyperliquid/orders/replies.rs), copy one status to all requests only when the status is an error. In `Rest::listing` (crates/venues/src/hyperliquid/live.rs), compare the asset index and the size decimals with the recorded market definition of the instrument, or pin them in the venue config.
 
 **Verification.** One verifier examined the weakness and confirmed each cited location and each of the three gaps at severity info. The verifier corrected the punctuation of one quote only and made no correction to the claims.
+
+<a id="ven-25"></a>
+### VEN-25 · Info · Requests that queue during the reconnect phase get no send times, so their action records are not written
+
+- Severity: Info (as reported). Status: Not verified. Category: other.
+- Components: Recovery of the Hyperliquid, Lighter, and HelloTrade venue workers (crates/venues/src/\*/live/recovery.rs) and the deferred action records of the strategy runner (crates/strategy/src/runner.rs)
+- Locations: `crates/venues/src/hyperliquid/live/recovery.rs:71`, `crates/venues/src/lighter/live/recovery.rs:71`, `crates/venues/src/hellotrade/live/recovery.rs:201`, `crates/venues/src/hyperliquid/live/recovery.rs:214`, `crates/venues/src/worker.rs:172`, `crates/strategy/src/runner.rs:481`, `crates/strategy/src/runner.rs:525`
+
+**Impact.** The post-trade action records do not contain the requests that the strategy made in a reconnect window (up to 1024 for each recovery). The response records contain the rejects, but the decision record, with its prices and times, is absent. This is an audit gap for an incident review. Each lost record also stays in the runner map for the life of the process. No order is sent for these requests, thus there is no direct loss.
+
+**Evidence.**
+
+- `crates/venues/src/hyperliquid/live/recovery.rs:70-73`: `` `// Refuse what queued while reconnecting, as settling refused the rest.` `while let Ok(command) = self.commands.try_recv() {` `self.on_recovery_command(command);` crates/venues/src/hyperliquid/live/recovery.rs:214-215: `self.output.answered_locally(&command);` `self.on_recovery_command(command);` crates/venues/src/worker.rs:13-15: `A worker must therefore time every` `request, including one nothing is sent for, or its record is never` `written` crates/strategy/src/runner.rs:525-531: `for timed_action in self.venue.poll_action_lifecycle_timestamps() {` ... `else { continue; };` (a record is written only when its timing arrives). ``
+
+**Recommendation.** Call `self.output.answered_locally(&command)` before `on_recovery_command` in the drain loop of the three `recover` functions. Add a test as `every_request_is_timed_sent_or_not` does, with requests that queue during `reconnect`.
+
+**Verification.** No verifier examined this report.

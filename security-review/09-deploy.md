@@ -18,10 +18,14 @@ This file has the findings with the prefix `DEP` of the security review of commi
 | [DEP-12](#dep-12) | Low | Verified | The documented procedure to edit strategy files makes root write into a directory that the service user owns |
 | [DEP-13](#dep-13) | Low | Verified | The documents use fixed file names in /tmp for inputs and outputs of operator commands |
 | [DEP-14](#dep-14) | Low | Verified | The bundle transfer reads a path that the build host service user controls and uses a fixed file name in /tmp on the control host |
-| [DEP-15](#dep-15) | Info | Verified | An example builds a remote shell command with Python repr quoting |
-| [DEP-16](#dep-16) | Info | Verified | Deployment generators write services config values into systemd units and job scripts with no character check, and the deploy helper does not call validate_deployment |
-| [DEP-17](#dep-17) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
-| [DEP-18](#dep-18) | Info | Verified | The example host configs give the same object storage credential file to the prod host and to the research host |
+| [DEP-15](#dep-15) | Low | Not verified | ssh_args and host values from host configs and dispatch configs go to ssh and scp with no check, so a config value runs a command on the control host |
+| [DEP-16](#dep-16) | Low | Not verified | The documented rebuild command runs the build as the service user on the terminal of root, and no step makes sure that sudo uses a pty |
+| [DEP-17](#dep-17) | Low | Not verified | The documents do not tell operators to keep the deploy key read-only or to verify the GitHub host key |
+| [DEP-18](#dep-18) | Low | Not verified | The host deploy helper accepts a repo_url with credentials and shows it in the plan output, in process arguments, and in a world-readable .git/config |
+| [DEP-19](#dep-19) | Info | Verified | An example builds a remote shell command with Python repr quoting |
+| [DEP-20](#dep-20) | Info | Verified | The host bootstrap runs chown -R as root on trees that the service user controls |
+| [DEP-21](#dep-21) | Info | Verified | The example host configs give the same object storage credential file to the prod host and to the research host |
+| [DEP-22](#dep-22) | Info | Not verified | Deployment generators write services config values into systemd units and job scripts with no character check, and the deploy helper does not call validate_deployment |
 
 <a id="dep-01"></a>
 ### DEP-01 · Medium · One service user builds the checkout and runs each recorder, LiveViewer, each job, and each strategy process, and no unit has a sandbox
@@ -403,7 +407,76 @@ The plan downloads the bundle with scp as the SSH user from a tree that the serv
 **Verification.** Two verifiers examined the symbolic link sub-claim and refuted it as a disclosure to the attacker. One rated it info and one rated it a low hardening point. One verifier added the fixed `/tmp` name, which no second verifier examined.
 
 <a id="dep-15"></a>
-### DEP-15 · Info · An example builds a remote shell command with Python repr quoting
+### DEP-15 · Low · ssh_args and host values from host configs and dispatch configs go to ssh and scp with no check, so a config value runs a command on the control host
+
+- Severity: Low (as reported). Status: Not verified. Category: injection.
+- Components: deployment and research tools (src/algo_trading/deployment, src/algo_trading/signal_sampling, src/algo_trading/market_data)
+- Locations: `src/algo_trading/deployment/hosts.py:115`, `src/algo_trading/deployment/hosts.py:773`, `src/algo_trading/deployment/hosts.py:787`, `src/algo_trading/deployment/release_ship.py:208`, `src/algo_trading/signal_sampling/historical_research.py:255`, `src/algo_trading/signal_sampling/historical_research.py:801`, `src/algo_trading/signal_sampling/historical_dispatch.py:115`, `src/algo_trading/signal_sampling/historical_dispatch.py:638`
+
+**Impact.** Command execution as the operator on the control host. This account holds the SSH access to each prod host, the control repo, and the object storage and database credentials of the operator. The other config fields give the config author code execution on the target hosts only; this field moves the attack to the operator workstation.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/hosts.py:115`: `` `ssh_args=tuple(str(arg) for arg in data.get("ssh_args", [])),` ``
+- `hosts.py:773`: `` `argv = ["ssh", *host_config.ssh_args]` ``
+
+**Recommendation.** Accept only a fixed set of SSH options in ssh_args (for example BatchMode, ConnectTimeout, IdentityFile, StrictHostKeyChecking=yes, UserKnownHostsFile, ProxyJump) and refuse ProxyCommand, LocalCommand, PermitLocalCommand, and unknown options. Validate host and user against a strict pattern and put `--` before the target. Document that a host config is equal to code for the control host.
+
+**Verification.** No verifier examined this report.
+
+<a id="dep-16"></a>
+### DEP-16 · Low · The documented rebuild command runs the build as the service user on the terminal of root, and no step makes sure that sudo uses a pty
+
+- Severity: Low (as reported). Status: Not verified. Category: privilege-escalation.
+- Components: deployment documentation and scripts/deployment/build-release.sh
+- Locations: `docs/operations/deployment.md:248`, `docs/operations/deployment.md:251`, `docs/operations/users-and-permissions.md:38`, `scripts/deployment/build-release.sh:60`, `scripts/deployment/build-release.sh:47`
+
+**Impact.** The service user, or a dependency build script, becomes root on the host. The documents state that root never runs code from the checkout (users-and-permissions.md:50), thus an operator does not expect this path.
+
+**Evidence.**
+
+- `docs/operations/deployment.md:247-248`: `` `Whoever SSHes in, root included, runs them through `sudo -u algo -H`:` docs/operations/deployment.md:251 `sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull` docs/operations/users-and-permissions.md:38 `Run commands as the service user with `sudo -u algo -H`, as the deploy helper does, never by giving it a shell.` scripts/deployment/build-release.sh:60 `"$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins` docs/operations/deployment.md:59 `The helper targets Debian or Ubuntu.` (no release, no sudo setting). A search of docs/, src/algo_trading/deployment, and scripts/deployment finds no use_pty, setsid, or legacy_tiocsti text. Related index findings with a different path to root: deployment-tooling-3, deployment-tooling-12, deployment-tooling-15. ``
+
+**Recommendation.** State the requirement in the documents and in the script header: `Defaults use_pty` in sudoers and dev.tty.legacy_tiocsti=0, or run the build with no controlling terminal (for example `sudo -u algo -H setsid -w ...`, or a systemd-run transient unit, or the deployment helper). The script can refuse to continue when its standard input is a terminal that sudo did not create.
+
+**Verification.** No verifier examined this report.
+
+<a id="dep-17"></a>
+### DEP-17 · Low · The documents do not tell operators to keep the deploy key read-only or to verify the GitHub host key
+
+- Severity: Low (as reported). Status: Not verified. Category: supply-chain.
+- Components: deployment documentation (docs/operations/deployment.md, docs/operations/users-and-permissions.md)
+- Locations: `docs/operations/deployment.md:145`, `docs/operations/deployment.md:263`, `docs/operations/deployment.md:270`, `docs/operations/users-and-permissions.md:34`, `control-repo-example/deploy/hosts/fal0/production-host.json:8`
+
+**Impact.** Attacker code runs as the service user on each host that pulls and builds, and in the strategy processes that hold private keys. Case A changes a compromise of one host into a compromise of all hosts.
+
+**Evidence.**
+
+- `docs/operations/deployment.md:145-148`: `` `A private repository needs the deploy key in the service user's home, ~algo/.ssh/algo-trading-deploy, with github.com in ~algo/.ssh/known_hosts. ... install the key by hand and run it again.` docs/operations/deployment.md:270 `The deploy key and known_hosts entry are installed by hand.` docs/operations/users-and-permissions.md:34 `Owns /srv/algo-mm, its target/, the Rust toolchain, and the deploy key. Runs every recorder, job, and strategy unit.` control-repo-example/deploy/hosts/fal0/production-host.json:8 `"git_ssh_command": "ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes",` A search of docs/, control-repo-example/, src/algo_trading/deployment, and scripts/deployment finds no text about read-only deploy keys, host key fingerprints, ssh-keyscan, or StrictHostKeyChecking. ``
+
+**Recommendation.** In the deployment guide, tell operators to create the deploy key without write access and to use a different key for each host. Give the published GitHub SSH host key fingerprints (or the known_hosts lines) and tell operators to compare them. Pin and verify the commit that a host builds (see deployment-tooling-8).
+
+**Verification.** No verifier examined this report.
+
+<a id="dep-18"></a>
+### DEP-18 · Low · The host deploy helper accepts a repo_url with credentials and shows it in the plan output, in process arguments, and in a world-readable .git/config
+
+- Severity: Low (as reported). Status: Not verified. Category: secret-exposure.
+- Components: Deployment helper, repository checkout step (src/algo_trading/deployment/hosts.py)
+- Locations: `src/algo_trading/deployment/hosts.py:117`, `src/algo_trading/deployment/hosts.py:611`, `src/algo_trading/deployment/hosts.py:621`, `src/algo_trading/deployment/hosts.py:626`, `src/algo_trading/deployment/hosts.py:525`, `src/algo_trading/deployment/hosts.py:566`
+
+**Impact.** The repository token leaks to each local user of the host. The token gives read access to a private repository, for example a private fork. If the token has write scope, the attacker can push to the branch that hosts pull and build, which gives code execution as the service user (see deployment-tooling-8 for the pull-and-build path). The token scope limits the impact.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/hosts.py:117`: `` `repo_url=_optional_str(data.get("repo_url")),` src/algo_trading/deployment/hosts.py:611 `repo_url = shlex.quote(host_config.repo_url)` src/algo_trading/deployment/hosts.py:621 `f"{git} clone --branch {branch} {repo_url} {repo_path_q}; "` src/algo_trading/deployment/hosts.py:626 `f"cd {repo_path_q} && git remote set-url origin {repo_url}",` src/algo_trading/deployment/hosts.py:525 `{"host": host_config.label, **plan.to_dict(), "control_repo": control.to_dict()},` src/algo_trading/deployment/hosts.py:566 `f"{become}install -d -m 0755 {dirs}",` docs/operations/deployment.md:88-90 `For a public checkout, use the HTTPS URL and remove git_ssh_command. A private repository needs a deploy key; see step 7.` The index has the same weakness class for the NATS URL (sweep-secret-exposure-7, sweep-network-20). No finding in the index names repo_url credentials. ``
+
+**Recommendation.** In HostDeployConfig.from_dict, refuse a repo_url whose parsed URL has a user name with a password, or a token as the user name of an http or https URL. Tell the operator to use a deploy key or a git credential helper. Remove URL credentials from the printed plan.
+
+**Verification.** No verifier examined this report.
+
+<a id="dep-19"></a>
+### DEP-19 · Info · An example builds a remote shell command with Python repr quoting
 
 - Severity: Info. Status: Verified. Category: injection.
 - Components: examples/profile_build_strategy_signal_sampling_5min.py
@@ -422,28 +495,8 @@ The example quotes the remote directory with repr and not with shlex.quote. repr
 
 **Verification.** One verifier examined the finding, confirmed the code facts and the repr behavior with a test, and confirmed the severity info. The verifier added one precision: the job name filter uses str.isalnum, which also accepts non-ASCII letters and digits, and this does not change the result.
 
-<a id="dep-16"></a>
-### DEP-16 · Info · Deployment generators write services config values into systemd units and job scripts with no character check, and the deploy helper does not call validate_deployment
-
-- Severity: Info. Status: Verified. Category: injection.
-- Components: src/algo_trading/deployment/services.py; src/algo_trading/deployment/market_stats_job.py; src/algo_trading/deployment/hosts.py
-- Locations: `src/algo_trading/deployment/services.py:398`, `src/algo_trading/deployment/services.py:384`, `src/algo_trading/deployment/services.py:402`, `src/algo_trading/deployment/market_stats_job.py:243`, `src/algo_trading/deployment/market_stats_job.py:272`, `src/algo_trading/deployment/hosts.py:501`, `src/algo_trading/deployment/services.py:715`, `src/algo_trading/deployment/services.py:720`
-
-The unit builders write the user, group, repo path, env file, extra environment keys and values, and binary name from the services config into unit text as raw strings, so a line break in a value adds a unit directive to a file that root installs. The market stats job script takes output_format inside double quotes without shlex.quote and takes database_url_env inside a parameter expansion; the checks for these values run only in the validate command, not in the generate command or in the host deploy helper. The author of a committed services config can already set the user, the repo path, and the binaries, so this gives no new privilege: it is a robustness gap against the stated goal that a config name cannot reach root as a path or a shell word.
-
-**Impact.** No new privilege. A typing error or an unusual value can add directives to a root-installed unit, or can add shell syntax to a job script that runs as the service user.
-
-**Evidence.**
-
-- `src/algo_trading/deployment/services.py:398`: `lines.append(f"Environment={key}={value}")` The extra environment key and value go into the unit text with no check for a line break.
-- `src/algo_trading/deployment/hosts.py:501`: `errors = colo_errors(services_config, colos) + cpu_isolation.errors(services_config)` The host deploy helper runs only these two checks. It does not call validate_deployment, which has the output_format and table name checks.
-
-**Recommendation.** Refuse line breaks and control characters in each string in DeploymentConfig.from_dict. Limit extra_env keys to capital letters, digits, and underscore. Call validate_deployment in the main function of hosts.py before build_host_deploy_plan, and in the generate command of services.py before generate_deployment, and stop on an error. In hourly_market_stats_script, quote output_format or refuse a value that is not csv or json, and check database_url_env against an identifier pattern.
-
-**Verification.** One verifier examined one of the three member findings and confirmed each code fact and the severity info, with no corrections. The other two members have no verdict; the writer of this entry read the cited lines and found that the code supports the statements that this entry uses.
-
-<a id="dep-17"></a>
-### DEP-17 · Info · The host bootstrap runs chown -R as root on trees that the service user controls
+<a id="dep-20"></a>
+### DEP-20 · Info · The host bootstrap runs chown -R as root on trees that the service user controls
 
 - Severity: Info. Status: Verified. Category: privilege-escalation.
 - Components: src/algo_trading/deployment/hosts.py
@@ -462,8 +515,8 @@ With bootstrap enabled, which is the default, each run of the deploy helper runs
 
 **Verification.** One verifier examined the finding and confirmed each code fact and the severity info. The verifier clarified that the different-filesystem mitigation applies only to the data roots, so the chown of the checkout is the relevant command.
 
-<a id="dep-18"></a>
-### DEP-18 · Info · The example host configs give the same object storage credential file to the prod host and to the research host
+<a id="dep-21"></a>
+### DEP-21 · Info · The example host configs give the same object storage credential file to the prod host and to the research host
 
 - Severity: Info. Status: Verified. Category: key-management.
 - Components: control-repo-example host configs; docs/operations/host-roles.md
@@ -481,3 +534,23 @@ The example research host config and the example prod host config name the same 
 **Recommendation.** Add a second example file (for example `rclone.readonly.conf.example`) and name it in control-repo-example/deploy/hosts/fal1/research-host.json. State in docs/operations/host-roles.md that research hosts and control hosts get a read-only object storage key and that only prod hosts hold the write key.
 
 **Verification.** No verifier examined this part. The writer of this entry confirmed only the three cited lines. The permissions of a real key and the effect on a real installation are not confirmed.
+
+<a id="dep-22"></a>
+### DEP-22 · Info · Deployment generators write services config values into systemd units and job scripts with no character check, and the deploy helper does not call validate_deployment
+
+- Severity: Info (as reported). Status: Not verified. Category: injection.
+- Components: src/algo_trading/deployment/services.py; src/algo_trading/deployment/market_stats_job.py; src/algo_trading/deployment/hosts.py
+- Locations: `src/algo_trading/deployment/services.py:398`, `src/algo_trading/deployment/services.py:384`, `src/algo_trading/deployment/services.py:402`, `src/algo_trading/deployment/market_stats_job.py:243`, `src/algo_trading/deployment/market_stats_job.py:272`, `src/algo_trading/deployment/hosts.py:501`, `src/algo_trading/deployment/services.py:715`, `src/algo_trading/deployment/services.py:720`
+
+The unit builders write the user, group, repo path, env file, extra environment keys and values, and binary name from the services config into unit text as raw strings, so a line break in a value adds a unit directive to a file that root installs. The market stats job script takes output_format inside double quotes without shlex.quote and takes database_url_env inside a parameter expansion; the checks for these values run only in the validate command, not in the generate command or in the host deploy helper. The author of a committed services config can already set the user, the repo path, and the binaries, so this gives no new privilege: it is a robustness gap against the stated goal that a config name cannot reach root as a path or a shell word.
+
+**Impact.** No new privilege. A typing error or an unusual value can add directives to a root-installed unit, or can add shell syntax to a job script that runs as the service user.
+
+**Evidence.**
+
+- `src/algo_trading/deployment/services.py:398`: `lines.append(f"Environment={key}={value}")` The extra environment key and value go into the unit text with no check for a line break.
+- `src/algo_trading/deployment/hosts.py:501`: `errors = colo_errors(services_config, colos) + cpu_isolation.errors(services_config)` The host deploy helper runs only these two checks. It does not call validate_deployment, which has the output_format and table name checks.
+
+**Recommendation.** Refuse line breaks and control characters in each string in DeploymentConfig.from_dict. Limit extra_env keys to capital letters, digits, and underscore. Call validate_deployment in the main function of hosts.py before build_host_deploy_plan, and in the generate command of services.py before generate_deployment, and stop on an error. In hourly_market_stats_script, quote output_format or refuse a value that is not csv or json, and check database_url_env against an identifier pattern.
+
+**Verification.** One verifier examined one of the three member findings and confirmed each code fact and the severity info, with no corrections. The other two members have no verdict; the writer of this entry read the cited lines and found that the code supports the statements that this entry uses.

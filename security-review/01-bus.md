@@ -9,13 +9,14 @@ This file has the findings with the prefix `BUS` of the security review of commi
 | [BUS-03](#bus-03) | Medium | Verified | The strategy process applies live stream envelopes without an origin check, so a forged envelope sets books, KURU2 fills, and KURU2 order state |
 | [BUS-04](#bus-04) | Medium | Verified | The strategy process does not bind an envelope to its NATS subject, and the Engine does not bind an update to the instrument of its envelope |
 | [BUS-05](#bus-05) | Medium | Verified | The strategy process keeps each instrument name from an envelope for the life of the process, with no length limit and no count limit |
-| [BUS-06](#bus-06) | Low | Verified | One envelope with a very large publisher_sequence stops gap detection for a Feed |
-| [BUS-07](#bus-07) | Low | Verified | The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit |
-| [BUS-08](#bus-08) | Low | Verified | The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials |
-| [BUS-09](#bus-09) | Low | Verified | Timed safety events run only when no bytes wait on the NATS socket |
-| [BUS-10](#bus-10) | Low | Verified | NATS clients do not authenticate the server and send their credentials in cleartext to each listener on the port |
-| [BUS-11](#bus-11) | Low | Verified | The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute |
-| [BUS-12](#bus-12) | Info | Verified | The NATS monitoring endpoint gives connection names, user names, and subjects to each local user |
+| [BUS-06](#bus-06) | Medium | Not verified | One NATS message with a crafted reply subject makes the NatsClient read fail, and each strategy process that subscribes to the subject stops |
+| [BUS-07](#bus-07) | Low | Verified | One envelope with a very large publisher_sequence stops gap detection for a Feed |
+| [BUS-08](#bus-08) | Low | Verified | The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit |
+| [BUS-09](#bus-09) | Low | Verified | The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials |
+| [BUS-10](#bus-10) | Low | Verified | Timed safety events run only when no bytes wait on the NATS socket |
+| [BUS-11](#bus-11) | Low | Verified | NATS clients do not authenticate the server and send their credentials in cleartext to each listener on the port |
+| [BUS-12](#bus-12) | Low | Verified | The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute |
+| [BUS-13](#bus-13) | Info | Verified | The NATS monitoring endpoint gives connection names, user names, and subjects to each local user |
 
 <a id="bus-01"></a>
 ### BUS-01 · Medium · One crafted envelope causes a panic in the strategy process, and the process exits without the shutdown cancels
@@ -223,7 +224,38 @@ venue_envelope builds an InstrumentId from the instrument string in the payload 
 **Verification.** Two verifiers examined the weakness in the code and both confirmed the growth at medium, with changes. They corrected the impact: the kernel kill without cancels is a possible result that no run confirmed, the effect on other processes is memory pressure only, and the LiveViewer part is low. They also noted that the fallback report map in the parser is a separate map that does not grow in the empty updates path.
 
 <a id="bus-06"></a>
-### BUS-06 · Low · One envelope with a very large publisher_sequence stops gap detection for a Feed
+### BUS-06 · Medium · One NATS message with a crafted reply subject makes the NatsClient read fail, and each strategy process that subscribes to the subject stops
+
+- Severity: Medium (as reported). Status: Not verified. Category: denial-of-service.
+- Components: NatsClient protocol line parser (crates/market_data/src/live_consume.rs) and the live loop of the strategy process (crates/runtime/src/bin/algo_mm_bot/live.rs)
+- Locations: `crates/market_data/src/live_consume.rs:263`, `crates/market_data/src/live_consume.rs:266`, `crates/market_data/src/live_consume.rs:354`, `crates/market_data/src/live_consume.rs:358`, `crates/runtime/src/bin/algo_mm_bot/live.rs:154`, `crates/runtime/src/bin/algo_mm_bot/live.rs:307`, `crates/runtime/src/bin/algo_mm_bot/live.rs:292`
+
+**Attacker.** A party that can publish on a NATS subject that a consumer reads. With the default deployment (no NATS authentication) this is each local process on the host. With authentication this is an identity that has publish permission on the subject, for example a compromised recorder identity.
+
+**Preconditions.** A strategy process runs with the live stream (live or shadow-live). The attacker has a NATS connection. nats-server accepts the bytes: I read the nats-server source for v2.10.7, v2.10.27, and v2.12.0 and did not run a server.
+
+**Attack path.**
+
+1. The attacker sends `PUB <live stream subject> <reply> 0` where the reply subject contains a vertical tab (0x0B), a form feed (0x0C), a no-break space (0xC2 0xA0), or a byte that is not valid UTF-8 (0xFF).
+2. nats-server processPub splits the PUB arguments on space and tab only. It checks the subject only for a pedantic client and does not check the reply. msgHeader copies the reply bytes into the MSG line for each subscriber.
+3. In the strategy process, next_message_inner reads the line with read_line (live_consume.rs:263). A byte that is not valid UTF-8 gives an InvalidData error, which the function returns (live_consume.rs:266).
+4. For a Unicode space, read_message splits the line with split_whitespace (live_consume.rs:354). The reply becomes two parts, the part count is 6, and the function fails with `invalid NATS MSG line` (live_consume.rs:358-359).
+5. The live loop receives the error from next_live_message and calls stop_after_feed_error (live.rs:154). The process does a graceful shutdown and exits with an error (live.rs:307-311).
+
+**Impact.** One message stops each strategy process that reads the subject. The process cancels its orders and exits. The strategy unit uses Restart=no (docs/operations/users-and-permissions.md:89), so it stays down until an operator starts it. The attacker can repeat the message after each start. The same attacker has stronger attacks in the index (nats-bus-2, nats-bus-3, sweep-memory-numeric-1), so the added risk is small. But a fix that validates envelopes does not close this path, because the failure occurs before the payload is read. The LiveViewer and the strategy control listener reconnect after the same error.
+
+**Evidence.**
+
+- `crates/market_data/src/live_consume.rs:263`: `` `let bytes = match self.reader.read_line(&mut self.pending_line) {` and :266 `Err(error) => return Err(error).context("failed to read NATS protocol line"),` crates/market_data/src/live_consume.rs:354 `let parts = line.split_whitespace().collect::<Vec<_>>();` and :358-359 `if parts.len() != 4 && parts.len() != 5 {` `bail!("invalid NATS MSG line: {line}");` crates/runtime/src/bin/algo_mm_bot/live.rs:154 `Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),` crates/runtime/src/bin/algo_mm_bot/live.rs:307 `eprintln!("live fatal error ({reason}): {error}; attempting graceful shutdown");` Contrast: an envelope that does not parse is only counted and logged (live.rs:205 `stats.bad_envelopes += 1;`). nats-server server/client.go, processPub (same text in v2.10.7, v2.10.27, v2.12.0): `case ' ', '\t':` is the only separator, `c.pa.reply = args[1]`, and the only content check is `if c.opts.Pedantic && !IsValidLiteralSubject(bytesToString(c.pa.subject))`. msgHeader does `mh = append(mh, reply...)`. Related findings: sweep-memory-numeric-1 and nats-bus-3 (panic from a crafted envelope), sweep-network-13 and sweep-memory-numeric-5 (line length and payload size). They do not include this parse path. ``
+
+**Existing mitigations.** The installed NATS server listens on 127.0.0.1 (src/algo_trading/deployment/nats_server.py:14). NATS authentication with publish permissions for each identity is available but optional (docs/operations/nats-server.md:121). The stop is a graceful shutdown that cancels orders (live.rs:311). A wrong part count cannot change the payload size that the client reads, because 6 parts always fail.
+
+**Recommendation.** Read protocol lines as bytes, not as UTF-8 text. Split a MSG line on ASCII space and tab only, as the server does. Treat the subject and the reply as opaque tokens. If a MSG line has a valid size but a subject or reply that the client does not accept, read and discard the payload and count the message as a bad envelope. Do not end the connection.
+
+**Verification.** No verifier examined this report. 2 reviewers reported it independently.
+
+<a id="bus-07"></a>
+### BUS-07 · Low · One envelope with a very large publisher_sequence stops gap detection for a Feed
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: FeedSequences::observe (crates/runtime/src/bin/algo_mm_bot.rs); live loop (crates/runtime/src/bin/algo_mm_bot/live.rs)
@@ -242,8 +274,8 @@ FeedSequences::observe keeps the largest publisher_sequence that it sees for a s
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low, with the two quoted lines correct and the two call sites in production code. The verifier added the live call site at live.rs:785, stated that the effect also ends when the strategy process restarts, and stated that the forged envelope must name the instrument of the Feed. The writer of this entry corrected the lines of the hold to algo_mm_bot.rs:1752-1753.
 
-<a id="bus-07"></a>
-### BUS-07 · Low · The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit
+<a id="bus-08"></a>
+### BUS-08 · Low · The NATS client sets no limit on the message size or the line length that the server gives, and the handshake has no total time limit
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: NATS client (crates/market_data/src/live_consume.rs); NATS handshake (crates/market_data/src/nats_auth.rs); NATS publisher (crates/market_data/src/live_publish/nats.rs)
@@ -262,8 +294,8 @@ NatsClient::read_message allocates a buffer of the size that the MSG line gives,
 
 **Verification.** One verifier examined one of the two members and confirmed each code fact at severity low; the other member has no verdict, and the code supports its statements about the allocation and the line reads. The verifier corrected two details: a very large size stops the process immediately while an accepted size fills memory only as bytes arrive, and the wait with no limit is the INFO line read and the await_connect_accepted loop, not the TCP connect. The writer of this entry corrected the line of the read_info_line call to live_consume.rs:102.
 
-<a id="bus-08"></a>
-### BUS-08 · Low · The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials
+<a id="bus-09"></a>
+### BUS-09 · Low · The strategy process reads NATS_URL before it loads secrets.env, and the services generator gives no private per-unit place for NATS credentials
 
 - Severity: Low. Status: Verified. Category: secret-exposure.
 - Components: algo_mm_bot CLI argument parsing and secrets loading order; services generator (src/algo_trading/deployment/services.py); deployment staging (src/algo_trading/deployment/staging.py); operations docs (nats-server.md, users-and-permissions.md)
@@ -282,8 +314,8 @@ The strategy process reads NATS_URL in CliArgs::parse before it loads the --secr
 
 **Verification.** One verifier examined one member and confirmed each code fact with severity low. The verifier corrected three points: the shared environment file has mode 0640 and is not readable by a local user outside the service group, the documented unit has no credentials, and the server config file keeps the mode of the stock package file and holds only hashes. The other three members have no verdict; the writer of this entry confirmed their code citations.
 
-<a id="bus-09"></a>
-### BUS-09 · Low · Timed safety events run only when no bytes wait on the NATS socket
+<a id="bus-10"></a>
+### BUS-10 · Low · Timed safety events run only when no bytes wait on the NATS socket
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: live main loop (crates/runtime/src/bin/algo_mm_bot/live.rs); shadow live loop (crates/runtime/src/bin/algo_mm_bot.rs); NatsClient::has_pending_data (crates/market_data/src/live_consume.rs)
@@ -302,8 +334,8 @@ The live loop and the shadow loop run a due timed event only when has_pending_da
 
 **Verification.** One verifier examined the weakness and confirmed all code facts and severity low. The verifier added that a flood of bad envelopes runs no packet cycle, so the trading hours boundary also waits, while a burst of real envelopes delays only the clock ticks and the silent-feed hold of other feeds.
 
-<a id="bus-10"></a>
-### BUS-10 · Low · NATS clients do not authenticate the server and send their credentials in cleartext to each listener on the port
+<a id="bus-11"></a>
+### BUS-11 · Low · NATS clients do not authenticate the server and send their credentials in cleartext to each listener on the port
 
 - Severity: Low. Status: Verified. Category: network-transport.
 - Components: NATS client handshake (crates/market_data/src/nats_auth.rs); NatsClient::connect (crates/market_data/src/live_consume.rs); recorder publisher connect_nats (crates/market_data/src/live_publish/nats.rs); strategy control listener; generated NATS server config and units
@@ -322,8 +354,8 @@ The built-in NATS client opens a plain TCP connection, refuses only a server tha
 
 **Verification.** One verifier examined one member and confirmed the code facts with severity low; the verifier said that the severity becomes medium when the owners rely on NATS authorization as a control. The verifier added the automatic reconnect of the control listener, the status publisher, and the viewer server, and the false connz answer on port 8222. The three other members have no verdict; the variant in which the name localhost resolves to ::1 is not confirmed and is not in this entry.
 
-<a id="bus-11"></a>
-### BUS-11 · Low · The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute
+<a id="bus-12"></a>
+### BUS-12 · Low · The live stream publisher does not check the server payload limit, so one envelope above 8 MB can break the recorder connection each minute
 
 - Severity: Low. Status: Verified. Category: denial-of-service.
 - Components: live stream publisher (crates/market_data/src/live_publish/nats.rs, live_publish.rs); on-chain live sink (crates/market_data/src/onchain/live.rs); NATS INFO parser (crates/market_data/src/nats_auth.rs); generated NATS server config
@@ -342,8 +374,8 @@ The publisher writes a PUB frame of each length when its backlog is empty, and r
 
 **Verification.** One verifier examined the weakness and confirmed all code facts and severity low with medium confidence. The verifier added that the envelopes of the markets after the large one are also lost, and said that two points are not shown by the repository: the server close on a payload above max_payload is NATS server behavior, and the cost to rest about 100000 orders is not known.
 
-<a id="bus-12"></a>
-### BUS-12 · Info · The NATS monitoring endpoint gives connection names, user names, and subjects to each local user
+<a id="bus-13"></a>
+### BUS-13 · Info · The NATS monitoring endpoint gives connection names, user names, and subjects to each local user
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: NATS server config from the deployment helper; docs/operations/nats-server.md

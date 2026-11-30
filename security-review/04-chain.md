@@ -39,10 +39,18 @@ This file has the findings with the prefix `CHN` of the security review of commi
 | [CHN-33](#chn-33) | Low | Verified | Fixed KURU2 gas limits let a market participant make an order that trades on arrival run out of gas |
 | [CHN-34](#chn-34) | Low | Verified | KURU2 direct order entry takes the chain ID from the RPC endpoint when `KURU_CHAIN_ID` is not set |
 | [CHN-35](#chn-35) | Low | Verified | Perpl orders have no expiry, and the forwarded sweep has only the trading socket that failed |
-| [CHN-36](#chn-36) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
-| [CHN-37](#chn-37) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
-| [CHN-38](#chn-38) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
-| [CHN-39](#chn-39) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
+| [CHN-36](#chn-36) | Low | Not verified | KURU2 trading startup trusts the AccountCore address that the configured market contract returns and does not compare it with the pinned address |
+| [CHN-37](#chn-37) | Low | Not verified | The Perpl REST client follows redirects and sends its API key and signature headers to the redirect target |
+| [CHN-38](#chn-38) | Low | Not verified | Forwarded-mode Perpl does not bind the contract and the chain that it reads to the deployment that the API key trades on |
+| [CHN-39](#chn-39) | Low | Not verified | KURU2 startup does not check that venue.account_id is the account of the owner; it accepts each account on which the trading key has TRADE |
+| [CHN-40](#chn-40) | Low | Not verified | The Crystal adapter reports a post-only order that crosses as Reverted, so six such rejects in 10 s put the Strategy in Stopped mode |
+| [CHN-41](#chn-41) | Low | Not verified | The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account |
+| [CHN-42](#chn-42) | Low | Not verified | The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION |
+| [CHN-43](#chn-43) | Low | Not verified | A Perpl change can land on a later order that has the same order number, and the venue then stops |
+| [CHN-44](#chn-44) | Info | Verified | Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API |
+| [CHN-45](#chn-45) | Info | Verified | The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain |
+| [CHN-46](#chn-46) | Info | Verified | The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs |
+| [CHN-47](#chn-47) | Info | Verified | Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding |
 
 <a id="chn-01"></a>
 ### CHN-01 · High · Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source
@@ -1030,7 +1038,144 @@ Each direct Perpl order is encoded with an expiry block of 0, so a resting order
 **Verification.** No verifier examined this weakness; it comes from one member with no verdict. The writer of this entry confirmed the expiry value, the fault check in `WsForwarder::send`, and the use of the forwarder by the forwarded sweep in the code, and did not confirm the attack path from start to end.
 
 <a id="chn-36"></a>
-### CHN-36 · Info · Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API
+### CHN-36 · Low · KURU2 trading startup trusts the AccountCore address that the configured market contract returns and does not compare it with the pinned address
+
+- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
+- Components: KURU2 order entry startup (crates/venues/src/kuru/v2)
+- Locations: `crates/venues/src/kuru/v2/startup.rs:55`, `crates/venues/src/kuru/v2/startup.rs:89`, `crates/venues/src/kuru/v2/relay_send.rs:77`, `crates/venues/src/kuru/v2/relay_send.rs:84`, `crates/venues/src/kuru/v2/wallet.rs:28`, `crates/venues/src/kuru/v2/receipt.rs:43`, `crates/config/src/validation.rs:1481`
+
+**Impact.** All KURU2 startup checks (account, TRADE permission, market state, scales) become answers of the attacker. The fills, the Position, and the PnL of the Strategy are false. The attacker can cause a drawdown stop, or can hold the drawdown limits off. In a Strategy with a second venue, false KURU2 fills cause real hedge orders on that venue. In direct mode the key pays gas for each call to the attacker contract. The signed data cannot move the AccountCore balance directly: each transaction has value 0 and no code signs a token approval or a deposit.
+
+**Evidence.**
+
+- `crates/venues/src/kuru/v2/startup.rs:55-58`: `` `let account_core = format!("0x{}", hex::encode(call(views::ACCOUNT_CORE, &[])?.get(12..32)...` ``
+- `startup.rs:63-66`: `` `let core_call = ... client.rpc.eth_call(&account_core, &encode_call(signature, words))` ``
+
+**Recommendation.** Compare the accountCore() answer of the market with Deployment::for_chain(chain_id).account_core and stop on a difference. Use the pinned AccountCore address for the permission and epoch reads. Ask the pinned AccountCore (or the Kuru registry) if market_address is a registered market. Give Crystal router_address and Perpl exchange_address the same pinned defaults for each known chain, with an explicit override.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-37"></a>
+### CHN-37 · Low · The Perpl REST client follows redirects and sends its API key and signature headers to the redirect target
+
+- Severity: Low (as reported). Status: Not verified. Category: secret-exposure.
+- Components: Perpl order forwarding, REST client for the startup read of open orders (crates/venues/src/perpl/forward/startup.rs)
+- Locations: `crates/venues/src/perpl/forward/startup.rs:31`, `crates/venues/src/perpl/forward/startup.rs:36`, `crates/venues/src/perpl/forward/startup.rs:38`, `crates/venues/src/perpl/forward/signing.rs:60`, `crates/venues/src/perpl/forward/signing.rs:63`, `Cargo.toml:68`
+
+**Impact.** A third host gets the long-lived API key token and one valid signature with its timestamp and nonce. The Ed25519 secret does not leave the process, so the receiver cannot sign new requests. The receiver can try to replay the one signed GET, which lists the open orders of the account, if the API accepts the nonce again. The operator must rotate the token after such a disclosure. The direct impact is limited.
+
+**Evidence.**
+
+- `crates/venues/src/perpl/forward/startup.rs:31-34`: `` `let client = reqwest::blocking::Client::builder()` `.timeout(REST_TIMEOUT)` `.build()` crates/venues/src/perpl/forward/startup.rs:36-39 `let mut request = client.get(&url).header("User-Agent", "algo-mm");` `for (name, value) in key.rest_headers(config.chain_id, "GET", target, b"", now_ms(), &nonce) {` `request = request.header(name, value);` crates/venues/src/perpl/forward/signing.rs:60 `("X-API-Key", self.token.clone()),` and :63 `("X-API-Signature", self.sign(&canonical)),` Cargo.toml:68 `reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }` (Cargo.lock pins 0.12.28). I read the reqwest 0.12.28 source (crate checksum equal to Cargo.lock): `impl Default for Policy` gives `Policy::limited(10)`, `https_only: false`, and remove_sensitive_headers removes only AUTHORIZATION, COOKIE, "cookie2", PROXY_AUTHORIZATION, and WWW_AUTHENTICATE. Related findings: evm-tx-11 (the JSON-RPC client follows redirects) and sweep-network-16 (plain-text schemes). They do not include this client or the custom credential headers. The other venue clients put credentials in the Authorization header (crates/venues/src/lighter/live/rest.rs:52, crates/venues/src/kuru/v2/relay.rs:286), which reqwest removes on a redirect to a different host. ``
+
+**Recommendation.** Build this client with `.redirect(reqwest::redirect::Policy::none())` and `.https_only(true)`, and report a 3xx status as an error. Use the same builder for order_ttl_blocks (crates/venues/src/perpl/forward/mod.rs:50). Consider one shared client builder with these settings for all venue REST clients.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-38"></a>
+### CHN-38 · Low · Forwarded-mode Perpl does not bind the contract and the chain that it reads to the deployment that the API key trades on
+
+- Severity: Low (as reported). Status: Not verified. Category: input-validation.
+- Components: Perpl order entry, forwarded mode: config assembly and startup checks (crates/runtime/src/perpl.rs, crates/venues/src/perpl/mod.rs, crates/venues/src/perpl/rpc.rs)
+- Locations: `crates/runtime/src/perpl.rs:62`, `crates/runtime/src/perpl.rs:161`, `crates/venues/src/perpl/mod.rs:143`, `crates/venues/src/perpl/mod.rs:144`, `crates/venues/src/perpl/rpc.rs:223`, `crates/venues/src/perpl/events.rs:209`, `crates/venues/src/perpl/venue/forwarding.rs:370`, `crates/config/src/validation.rs:1313`
+
+**Impact.** The venue reports resting orders as not sent. The position that the strategy uses does not include the real fills, so the position limits, the skew, and the PnL monitor use false data. A market participant can trade against the orders that collect at old prices. The loss limit is the collateral of the account. One address field in the config gives this result, and no startup check or runtime check finds it. In the `testnet` case, only testnet orders are affected.
+
+**Evidence.**
+
+- `crates/runtime/src/perpl.rs:62-65`: `` `let exchange_address = venue .exchange_address .clone() .unwrap_or_else(|| DEFAULT_EXCHANGE.to_owned());` crates/runtime/src/perpl.rs:167-171 `PerplNetworkConfig::Testnet => ( forward::TESTNET_API_URL, forward::TESTNET_WS_URL, forward::TESTNET_CHAIN_ID, ),` crates/venues/src/perpl/rpc.rs:221-223 `let transport = RpcTransport::connect_watching( "Perpl", MONAD_CHAIN_ID,` crates/venues/src/perpl/mod.rs:144 `if account_id != snapshot.account_id {` crates/venues/src/perpl/events.rs:209 `if !log.address.eq_ignore_ascii_case(exchange) {` crates/venues/src/perpl/venue/forwarding.rs:370 `.filter(|(_, pending)| pending.last_block.is_some_and(|last| last <= loaded))` and :382 `"forwarded request {} did not reach the chain by its last block {}",` crates/config/src/validation.rs:1313-1314 `if let Some(exchange) = venue.exchange_address.as_deref() { validate_required_string_option(Some(exchange), "venue.exchange_address", errors);` crates/venues/src/evm/transport.rs:287-288 `if client.number("eth_chainId", json!([]))? != chain_id { return Err(error(format!("{venue} RPC is not chain {chain_id}")));` Related findings in the index: perpl-order-entry-1 and perpl-order-entry-6 give the same effect through the RPC endpoint. This path needs only a config field. config-7 names Perpl as a venue that checks its market, and does not include the exchange address. ``
+
+**Recommendation.** In forwarded mode, take the exchange address and the chain ID from `network` as fixed constants, and refuse a config `exchange_address` that is different. Or read the exchange address from the API and compare it. Refuse `network` `testnet` until the chain read can use chain 10143. Stop the venue when the API reports an order ID for a request that the chain read does not show before its last block.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-39"></a>
+### CHN-39 · Low · KURU2 startup does not check that venue.account_id is the account of the owner; it accepts each account on which the trading key has TRADE
+
+- Severity: Low (as reported). Status: Not verified. Category: authorization.
+- Components: KURU2 startup checks (crates/venues/src/kuru/v2/startup.rs, crates/venues/src/kuru/v2/relay_send.rs, crates/runtime/src/bin/algo_mm_bot/kuru_live.rs) and KURU2 order entry documentation
+- Locations: `crates/venues/src/kuru/v2/startup.rs:76`, `crates/venues/src/kuru/v2/startup.rs:89`, `crates/venues/src/kuru/v2/relay_send.rs:97`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:39`, `docs/venues/order-entry/kuru2.md:15`, `docs/operations/live-strategies.md:211`
+
+**Impact.** The strategy process manages an account that its owner does not own, and the position that it records does not agree with the real balances of its owner. In a strategy with several venues, the attacker moves the position of the victim on the second venue with self-trades, up to the position limits of the strategy. The attacker can also stop the strategy at will with a grant or a revocation on account A, because each intent binds the authorization epoch. I found no direct theft from the KURU2 account of the victim: the intent binds the account, and the trading key has no withdraw permission.
+
+**Evidence.**
+
+- `docs/venues/order-entry/kuru2.md:15-16`: `` `Through Relay, `venue.account_id` must name the owner's root, or startup refuses.` crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:39 `if order_entry == Kuru2OrderEntry::Relay && account_id.is_none() {` crates/venues/src/kuru/v2/startup.rs:76-78 `let account_id = match account_id { Some(account_id) => account_id, None if root_of_signer != 0 => root_of_signer as u64,` crates/venues/src/kuru/v2/startup.rs:89-91 `let authorized = word(&core_call("isAuthorizedAccountSignerById(uint40,address,uint32)", ...` crates/venues/src/kuru/v2/relay_send.rs:97 `if !core.can_trade(context.account_id, &signer.address())? {` docs/operations/live-strategies.md:211 `"market_address": "0x...", "account_id": 12,` ``
+
+**Recommendation.** Add a public `venue.owner_address` field (or let `kuru2_onboard` write one) and make startup require `rootAccountIdOf(owner_address) == account_id`. Correct the sentence in docs/venues/order-entry/kuru2.md to describe the check that the code does. Replace the literal account number in docs/operations/live-strategies.md with a placeholder.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-40"></a>
+### CHN-40 · Low · The Crystal adapter reports a post-only order that crosses as Reverted, so six such rejects in 10 s put the Strategy in Stopped mode
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: Crystal order entry reconcile (crates/venues/src/crystal/venue/reconcile.rs) with the submit-reject policy (crates/strategy/src/submit_reject_policy.rs)
+- Locations: `crates/venues/src/crystal/venue/reconcile.rs:24`, `crates/venues/src/crystal/venue/reconcile.rs:33`, `crates/venues/src/crystal/venue/reconcile.rs:425`, `crates/execution/src/reject.rs:92`, `crates/strategy/src/submit_reject_policy.rs:74`, `crates/strategy/src/submit_reject_policy.rs:226`, `crates/strategy/src/engine.rs:733`, `crates/venues/src/crystal/venue.rs:276`
+
+**Impact.** The strategy goes to `Stopped` mode and cancels its orders. It stays stopped until an operator sets a mode. The attacker removes a competitor quote from the market at the cost of gas and a few minimum-size orders. Each reverted submit also costs the strategy gas for the full gas limit. The policy design keeps crossing post-only rejects out of the 6-in-10-s stop (docs/concepts/order-management.md:296), but Crystal does not get this protection.
+
+**Evidence.**
+
+- `crates/venues/src/crystal/venue/reconcile.rs:24`: `` `if !receipt.success {` and :33 `events.push(rejected(id.clone(), action, timestamp, tx, reverted()))` crates/venues/src/crystal/venue/reconcile.rs:425 `RejectReason::Reverted("Crystal transaction reverted".to_owned())` crates/execution/src/reject.rs:92-93 `Self::Reverted(_) | Self::RateLimited(_) | Self::VenueError(_) => {` `RejectKind::Unexpected` crates/strategy/src/submit_reject_policy.rs:74-76 `actor_reject_threshold: 6,` `actor_reject_window_ns: 10 * NANOS_PER_SECOND,` `stop_strategy_on_actor_threshold: true,` crates/strategy/src/submit_reject_policy.rs:223-224 `if kind == RejectKind::Expected {` `return SubmitRejectPolicyAction { stop_reason };` crates/strategy/src/engine.rs:735-737 `self.strategy.state.set_mode(StrategyMode::Stopped, stop_reason);` docs/venues/order-entry/crystal.md:42-43 `**No gas estimate**: a call that would revert, such as a post-only order that would cross, reverts on chain and comes back as a rejection.` docs/concepts/order-management.md:296 `Burst stop | 6 rejects for one Actor and instrument within 10 s stop the strategy. | Local check, unexpected, and unknown-outcome rejects. **Not expected ones.**` Comparison: crates/venues/src/kuru/v2/receipt.rs:217-220 maps `Outcome::PostOnlyNotPlaced` to `RejectReason::PostOnlyWouldCross`; crates/venues/src/perpl/venue/reconcile.rs:698-699 maps `CrossesBook` to `PostOnlyWouldCross`. Related: crystal-order-entry-13 says that the adapter never placed a funded order, so the on-chain behavior comes from the docs. If a crossing post-only submit succeeds with no placement instead, reconcile.rs:276-279 returns the fatal error `successful Crystal submit has no matching placement event`, which is worse. ``
+
+**Recommendation.** Find the cause of a reverted Crystal post-only submit (trace the transaction, or make an `eth_call` of the same call at the block before) and report a cross as `RejectReason::PostOnlyWouldCross`. As a smaller change, classify a reverted post-only submit as `Expected` when the book at the receipt block has an opposite order at or through the order price. Add a Crystal test that shows that six crossing post-only rejects in 10 s do not stop the strategy.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-41"></a>
+### CHN-41 · Low · The KURU2 receipt reader reports an unknown operation outcome as an ended order, also when the receipt has a live record of the account
+
+- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
+- Components: KURU2 receipt reader (crates/venues/src/kuru/v2/receipt.rs) with the packed record decoder (crates/venues/src/kuru2/packed.rs)
+- Locations: `crates/venues/src/kuru/v2/receipt.rs:57`, `crates/venues/src/kuru/v2/receipt.rs:69`, `crates/venues/src/kuru/v2/receipt.rs:71`, `crates/venues/src/kuru/v2/receipt.rs:238`, `crates/venues/src/kuru/v2/receipt.rs:387`, `crates/venues/src/kuru2/packed.rs:64`, `crates/runtime/src/lib.rs:149`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:177`
+
+**Impact.** Orders rest on the book with no order record and no cancel. Each quote update can add one more, until the 62 slots are full. Fills of these orders do not get to the position, the PnL, or the position limits (see kuru-core-order-entry-7 for the dropped fill). The strategy quotes and hedges on a wrong position until the process ends.
+
+**Evidence.**
+
+- `crates/venues/src/kuru2/packed.rs:45-47`: `` `/// A code this decoder does not know. Kept rather than rejected, so a new` `/// outcome cannot stop recording; the book effect never depends on it.` `Unknown(u8),` crates/venues/src/kuru/v2/receipt.rs:57 `BookRecordKind::Live => slots.rested(record.slot_idx, record.order_id),` crates/venues/src/kuru/v2/receipt.rs:69-71 `result.outcome = Some(record.outcome);` `match record.kind {` `BookRecordKind::Live => result.rested = Some(record),` crates/venues/src/kuru/v2/receipt.rs:237-241 `// Matching finished with something left that it would not rest.` `Some(_) => std::iter::once(accepted(tx_hash.clone()))` `.chain(fills)` `.chain(std::iter::once(expired))` `.collect(),` crates/venues/src/kuru/v2/receipt.rs:387-388 `&& let Ok(order_id) = venue_order_id.as_str().parse::<u64>()` `&& own_orders.rested(order_id, internal_order_id.clone())` crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:182 `"KURU2 dropping fill {} of our order {}: no acceptance named it within {}s"` ``
+
+**Recommendation.** List each known outcome in `leg_events`. For `Outcome::Unknown(_)`, send a fatal error so that the strategy stops and the sweep runs. In each arm that reports `Expired`, first check `result.rested`: if a live record of the account exists, report `Accepted` with the numeric order ID and no `Expired`, or stop.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-42"></a>
+### CHN-42 · Low · The blocking RPC client applies its timeout to the response head and to the body separately, so one on-chain send can run longer than MAX_SEND_DURATION
+
+- Severity: Low (as reported). Status: Not verified. Category: network-transport.
+- Components: SyncSender and JsonRpc (crates/venues/src/evm/sync_send.rs, crates/venues/src/evm/rpc.rs), and the code that uses MAX_SEND_DURATION as a limit (await_quiesced, send_and_await_receipt, the Crystal and Perpl fatal sweep)
+- Locations: `crates/venues/src/evm/sync_send.rs:34`, `crates/venues/src/evm/sync_send.rs:43`, `crates/venues/src/evm/sync_send.rs:131`, `crates/venues/src/evm/sync_send.rs:234`, `crates/venues/src/evm/sync_send.rs:267`, `crates/venues/src/evm/sync_send.rs:305`, `crates/venues/src/evm/rpc.rs:77`, `crates/venues/src/evm/rpc.rs:85`
+
+**Impact.** Code that uses 22 s as the longest send time continues while a send is in flight. The sweep after a fatal error can miss an order that lands after the sweep; this order rests with no strategy until the next start. A startup or sweep cancel is reported as failed although it can land. The effect adds to evm-tx-4, crystal-order-entry-3, and evm-tx-7 (a send with no receipt is not covered); it is not a new source of fund loss alone.
+
+**Evidence.**
+
+- `crates/venues/src/evm/sync_send.rs:34`: `` `const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);` crates/venues/src/evm/sync_send.rs:41-45 `/// The longest a send can run: the sync call and one resend, each bounded by` `/// SYNC_SEND_TIMEOUT, plus slack for thread scheduling.` `pub(crate) const MAX_SEND_DURATION: Duration = SYNC_SEND_TIMEOUT.saturating_mul(2).saturating_add(Duration::from_secs(2));` crates/venues/src/evm/sync_send.rs:265 `/// ... a send that outlives QUIESCE_TIMEOUT has already broken the timeout the HTTP client enforces.` crates/venues/src/evm/rpc.rs:77 `let response = request.send().map_err(|e| {` and :85 `let body = response.text().map_err(|e| {` crates/venues/src/evm/rpc.rs:125 `builder = builder.timeout(timeout);` reqwest-0.12.28 src/blocking/client.rs:392 `self.timeout = Timeout(timeout.into());`; :1438 `let timeout = req.timeout().copied().or(self.timeout.0);`; :1456 `wait::timeout(f, timeout)`; src/blocking/response.rs:296 `wait::timeout(self.inner.text(), self.timeout).map_err(|e| match e {`; src/blocking/wait.rs:15-17 makes a new deadline `Instant::now() + d` for each call. crates/venues/src/crystal/mod.rs:63-67 `// Let every request still in flight land first, so the first read sees what it placed: an empty read ends the sweep before it sends anything.` `venue.transport().await_sends();` ``
+
+**Recommendation.** Give each JSON-RPC call a total deadline: set the timeout on the request (`request.timeout(...)` in `post_json_rpc_with_timeout` for all calls), or measure one deadline around `send()` and `text()`. Then calculate `MAX_SEND_DURATION` from that limit. In the fatal sweep, do not use an empty first read as the end condition while a send is in flight or unconfirmed.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-43"></a>
+### CHN-43 · Low · A Perpl change can land on a later order that has the same order number, and the venue then stops
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: Perpl order entry: receipt reconcile for a Change request (crates/venues/src/perpl/venue/reconcile.rs)
+- Locations: `crates/venues/src/perpl/venue/reconcile.rs:308`, `crates/venues/src/perpl/venue/reconcile.rs:310`, `crates/venues/src/perpl/venue.rs:252`, `crates/venues/src/evm/live.rs:277`, `docs/venues/order-entry/perpl.md:174`
+
+**Impact.** The strategy stops and stays down until an operator starts it again. The position stays open with no quotes. The cost for the attacker is the taker fills, which trade at the prices of the strategy. The stop is fail-safe, because the sweep cancels the resting orders. The event `OrderChanged` gives the new price and lot of order N, so the venue has the data to report the result without a stop.
+
+**Evidence.**
+
+- `crates/venues/src/perpl/venue/reconcile.rs:308-311`: `` `if owner(state, order_id)? != Some(replacement.parent.clone()) { return Err(error( "Perpl change landed on an order other than the one replaced", ));` crates/venues/src/perpl/venue.rs:251-252 `Err(e) => { self.health = Some(e);` crates/venues/src/evm/live.rs:277-278 `if let Err(fatal) = self.venue.check_health() { self.stop(fatal);` docs/venues/order-entry/perpl.md:174-175 `- A change that lands that way would move the later order, which the venue cannot report, so it stops the strategy.` docs/venues/order-entry/perpl.md:196-198 says that a fill freed an order ID and the exchange gave it to an order of a different account in the same block. crates/venues/src/perpl/tests.rs:626 `fn a_change_that_lands_on_a_reused_order_number_stops_the_venue() {` Related finding in the index: perpl-order-entry-2 (a different input that stops forwarded venues). ``
+
+**Recommendation.** Do not stop for this case. Report the later order as ended and the replacement as accepted under the order number, with the price and lot from `OrderChanged`. As an alternative, do not send a placement while a change of a different order is in flight, or hold the change until the placement lands.
+
+**Verification.** No verifier examined this report.
+
+<a id="chn-44"></a>
+### CHN-44 · Info · Perpl forwarded order entry uses unchecked narrowing and addition on values from the config and the venue API
 
 - Severity: Info. Status: Verified. Category: memory-numeric-safety.
 - Components: Perpl forwarded order entry (crates/venues/src/perpl/forward); Perpl runtime assembly (crates/runtime/src/perpl.rs); Config validation (crates/config/src/validation.rs)
@@ -1049,8 +1194,8 @@ The config validation gives `venue.leverage` no upper limit, and `ForwardedOrder
 
 **Verification.** One verifier examined the weakness, confirmed each quote and line number, and confirmed severity info with no corrections. The verifier added that the wrap of `last_forwarded + 1` causes refused requests only.
 
-<a id="chn-37"></a>
-### CHN-37 · Info · The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain
+<a id="chn-45"></a>
+### CHN-45 · Info · The Crystal adapter has no funded order on record, and no test verifies its call encodings against the chain
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: Crystal order entry adapter (crates/venues/src/crystal/); Crystal order entry documentation (docs/venues/order-entry/crystal.md); Live config validation (crates/config/src/validation.rs)
@@ -1069,8 +1214,8 @@ The Crystal documentation states two times that no funded order went through the
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info. The verifier corrected four points: the comment at crates/venues/src/crystal/abi.rs:157 is about gas limits and not about argument encoding, the flag word has a partial explanation, the post-only check does not cover an Aggressor that sends IOC orders, and the example of a missing amount limit is a hypothesis because the encoder sends a price limit.
 
-<a id="chn-38"></a>
-### CHN-38 · Info · The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs
+<a id="chn-46"></a>
+### CHN-46 · Info · The on-chain clientOrderId of KURU2 is an unsalted hash of the internal order IDs
 
 - Severity: Info. Status: Verified. Category: information-disclosure.
 - Components: KURU2 order entry call encoding (crates/venues/src/kuru/v2); Order manager internal order ID format (crates/execution); docs/glossary.md
@@ -1089,8 +1234,8 @@ The function `client_order_id_word` sets the on-chain `clientOrderId` to the Kec
 
 **Verification.** One verifier examined the weakness and confirmed it at severity info; a second reviewer reported the same weakness independently. The verifier corrected one point: the venue sees a hash of the internal order ID and not the ID, so the glossary sentence is wrong only for an ID that a reader can guess, and the fixed hashes add only a small increment.
 
-<a id="chn-39"></a>
-### CHN-39 · Info · Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding
+<a id="chn-47"></a>
+### CHN-47 · Info · Perpl direct order entry does not detect forwarded requests for the account, and the docs do not tell the operator to revoke forwarding
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: Perpl order entry, direct mode: log filter and startup checks (crates/venues/src/perpl); EVM transport outside-sender check (crates/venues/src/evm/transport.rs); docs/venues/order-entry/perpl.md

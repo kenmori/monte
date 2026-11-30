@@ -18,8 +18,9 @@ This file has the findings with the prefix `CTL` of the security review of commi
 | [CTL-12](#ctl-12) | Low | Verified | The viewer server state has no bounds for strategy data from NATS |
 | [CTL-13](#ctl-13) | Low | Verified | The Live Viewer page has no frame protection and no Content-Security-Policy, and its control buttons act with no confirmation (clickjacking) |
 | [CTL-14](#ctl-14) | Low | Verified | The viewer server sends control requests to a subject from a status message, and NatsClient does not validate the publish subject |
-| [CTL-15](#ctl-15) | Info | Verified | An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation |
-| [CTL-16](#ctl-16) | Info | Verified | The control listener publishes its response on any reply subject that a request names |
+| [CTL-15](#ctl-15) | Low | Not verified | A number that is not finite in a status snapshot makes the viewer server drop each status of that Strategy |
+| [CTL-16](#ctl-16) | Info | Verified | An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation |
+| [CTL-17](#ctl-17) | Info | Verified | The control listener publishes its response on any reply subject that a request names |
 
 <a id="ctl-01"></a>
 ### CTL-01 · Medium · Control commands can set the drawdown limits to off with no bound, and the change leaves no durable record
@@ -401,7 +402,25 @@ The viewer server sends only `Content-Type`, `Content-Length`, `Cache-Control`, 
 **Verification.** Two verifiers examined one member and confirmed the redirect and the line injection from the code. They did not run a NATS server. One verifier kept severity medium. The other decreased it to low because the precondition gives the same impact through other paths in the generated deployment. Both added the 250 ms replacement condition and the subject binding fix. This entry uses low.
 
 <a id="ctl-15"></a>
-### CTL-15 · Info · An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation
+### CTL-15 · Low · A number that is not finite in a status snapshot makes the viewer server drop each status of that Strategy
+
+- Severity: Low (as reported). Status: Not verified. Category: denial-of-service.
+- Components: strategy status snapshot and LiveViewer server (crates/live_viewer)
+- Locations: `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:59`, `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:169`, `crates/strategy/src/state.rs:186`, `crates/live_viewer/src/state.rs:456`, `crates/live_viewer/src/nats.rs:399`, `crates/live_viewer/src/nats.rs:419`, `crates/market_data/src/live_consume.rs:916`
+
+**Impact.** The operator console shows the Strategy as offline with old PnL, Position, and order data while the Strategy continues to trade. This occurs at the time when the risk state is wrong. A viewer server that starts after the event never shows the Strategy. The error line repeats for each status and fills the journal of the viewer.
+
+**Evidence.**
+
+- `crates/runtime/src/bin/algo_mm_bot/strategy_control/snapshot.rs:59`: `` `pub(crate) high_water_mark: f64,` ``
+- `snapshot.rs:169`: `` `high_water_mark: engine.strategy.state.high_water_mark,` ``
+
+**Recommendation.** Refuse a PnL mark that is not finite before it changes the high-water mark. In the viewer server, read these numbers as Option&lt;f64> and show an explicit error state for the row when a number is null. Show a parse failure of a status in the page, not only in the journal.
+
+**Verification.** No verifier examined this report.
+
+<a id="ctl-16"></a>
+### CTL-16 · Info · An empty drawdown field goes to the strategy process as 0, which disables the limit, and no control asks for confirmation
 
 - Severity: Info. Status: Verified. Category: risk-control-bypass.
 - Components: Live Viewer page controls (crates/live_viewer/src/ui/viewer.js); Strategy control validation (crates/runtime/src/bin/algo_mm_bot/strategy_control.rs); Drawdown threshold check (crates/strategy/src/state.rs)
@@ -420,8 +439,8 @@ The Live Viewer page converts each drawdown field with `Number()`, so an empty f
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and line numbers, with severity info and no corrections. The verifier added that a status with no drawdown field also gives an empty draft; the writer of this entry did not check that added path again.
 
-<a id="ctl-16"></a>
-### CTL-16 · Info · The control listener publishes its response on any reply subject that a request names
+<a id="ctl-17"></a>
+### CTL-17 · Info · The control listener publishes its response on any reply subject that a request names
 
 - Severity: Info. Status: Verified. Category: input-validation.
 - Components: algo_mm_bot control listener; LiveViewer control relay; market_data NatsClient

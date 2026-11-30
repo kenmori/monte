@@ -9,25 +9,28 @@ This file has the findings with the prefix `RSK` of the security review of commi
 | [RSK-03](#rsk-03) | Medium | Verified | The order manager does not compare the price or the fee of a fill with the order, so one forged KURU2 passive fill can make the drawdown check ineffective |
 | [RSK-04](#rsk-04) | Medium | Verified | A batch that fails before the send leaves cancels marked as sent, and the shutdown that follows does not cancel those orders |
 | [RSK-05](#rsk-05) | Medium | Verified | No bound limits the distance of an order price from the book of the traded instrument, and Actors use each valid fair value without a check |
-| [RSK-06](#rsk-06) | Low | Verified | A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks |
-| [RSK-07](#rsk-07) | Low | Verified | A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel |
-| [RSK-08](#rsk-08) | Low | Verified | A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so |
-| [RSK-09](#rsk-09) | Low | Verified | Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset |
-| [RSK-10](#rsk-10) | Low | Verified | Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields |
-| [RSK-11](#rsk-11) | Low | Verified | EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples |
-| [RSK-12](#rsk-12) | Low | Verified | Graceful shutdown returns a success status while orders are still open |
-| [RSK-13](#rsk-13) | Low | Verified | HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names |
-| [RSK-14](#rsk-14) | Low | Verified | One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid |
-| [RSK-15](#rsk-15) | Low | Verified | SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels |
-| [RSK-16](#rsk-16) | Low | Verified | A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control |
-| [RSK-17](#rsk-17) | Low | Verified | OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning |
-| [RSK-18](#rsk-18) | Low | Verified | Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN |
-| [RSK-19](#rsk-19) | Low | Verified | Some config sections accept unknown keys, and all sections accept duplicate keys without an error |
-| [RSK-20](#rsk-20) | Low | Verified | The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid |
-| [RSK-21](#rsk-21) | Low | Verified | The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity |
-| [RSK-22](#rsk-22) | Low | Verified | Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with |
-| [RSK-23](#rsk-23) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning |
-| [RSK-24](#rsk-24) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
+| [RSK-06](#rsk-06) | Medium | Not verified | The auto-ratio relative price recipe has no limit on its ratio, and its tolerance is an absolute price difference |
+| [RSK-07](#rsk-07) | Low | Verified | A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks |
+| [RSK-08](#rsk-08) | Low | Verified | A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel |
+| [RSK-09](#rsk-09) | Low | Verified | A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so |
+| [RSK-10](#rsk-10) | Low | Verified | Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset |
+| [RSK-11](#rsk-11) | Low | Verified | Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields |
+| [RSK-12](#rsk-12) | Low | Verified | EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples |
+| [RSK-13](#rsk-13) | Low | Verified | Graceful shutdown returns a success status while orders are still open |
+| [RSK-14](#rsk-14) | Low | Verified | HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names |
+| [RSK-15](#rsk-15) | Low | Verified | One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid |
+| [RSK-16](#rsk-16) | Low | Verified | SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels |
+| [RSK-17](#rsk-17) | Low | Verified | A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control |
+| [RSK-18](#rsk-18) | Low | Verified | OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning |
+| [RSK-19](#rsk-19) | Low | Verified | Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN |
+| [RSK-20](#rsk-20) | Low | Verified | Some config sections accept unknown keys, and all sections accept duplicate keys without an error |
+| [RSK-21](#rsk-21) | Low | Verified | The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid |
+| [RSK-22](#rsk-22) | Low | Verified | The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity |
+| [RSK-23](#rsk-23) | Low | Verified | Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with |
+| [RSK-24](#rsk-24) | Low | Not verified | An order event cycle uses the venue timestamp as the current time for reject cooldowns, rate-limit waits, and the PnL mark resume delay |
+| [RSK-25](#rsk-25) | Low | Not verified | Feed age, feed silence, hold timers, and trading hours use the wall clock, so a clock step hides stale and silent Feeds |
+| [RSK-26](#rsk-26) | Info | Verified | Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning |
+| [RSK-27](#rsk-27) | Info | Verified | The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does |
 
 <a id="rsk-01"></a>
 ### RSK-01 · Medium · A Feed that becomes unseeded after it was valid holds the Actors but cancels no open order, and a change to `Stopped` mode cancels nothing during that hold
@@ -236,7 +239,39 @@ An Actor computes each order price from its fair value only. No code limits the 
 **Verification.** Three verifiers examined one member and all three confirmed the missing price bound and the missing finite check; the second member has no verdict and the code supports its statements. Two verifiers set medium and one kept high for a compromised reference venue; this entry uses medium because each path needs control of a trusted valuation input and the loss has bounds. The verifiers corrected the fill model (fills occur at the resting prices, best price first), the live stream path (a forged update needs a false bid and a false ask or a full snapshot, and a local process on the host), the reversal claim, and they removed the claim that control of the Feed of the traded instrument alone moves an order price.
 
 <a id="rsk-06"></a>
-### RSK-06 · Low · A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks
+### RSK-06 · Medium · The auto-ratio relative price recipe has no limit on its ratio, and its tolerance is an absolute price difference
+
+- Severity: Medium (as reported). Status: Not verified. Category: input-validation.
+- Components: Python fit signals (src/algo_trading/fit_signals) and the Signal graph that runs them in live trading
+- Locations: `src/algo_trading/fit_signals/relative_price.py:83`, `src/algo_trading/fit_signals/relative_price.py:128`, `src/algo_trading/fit_signals/relative_price.py:129`, `src/algo_trading/fit_signals/relative_price.py:130`, `src/algo_trading/fit_signals/relative_price.py:131`, `src/algo_trading/signal_families/relative_price.py:63`, `crates/signals/src/signals/hold.rs:83`, `crates/signals/src/signals/expression.rs:188`
+
+**Attacker.** A market participant who can move the book of the traded instrument for some seconds (a thin on-chain book makes this cheap) and who has resting orders on that instrument. For high-priced pairs no attacker is necessary: normal noise gives the same effect.
+
+**Preconditions.** 1. The valuation or the PnL mark signal of a live Strategy contains `AutoRatioRelativePriceFitSignal` with a regression weight that is not near zero. The fit workflow makes such a valuation (a `LinearCombination` of the recipe Signals). 2. The reference price is much larger than the default tolerance 0.00001. The tolerance is an absolute price difference, not a relative one. For a reference price of 0.019 the tolerance is 5.3 bps and limits the effect. For a reference price of 3000 it is 3e-9 of the price and has no effect. 3. For a direct loss: the Actor is an Aggressor, or a Quoter with `post_only: false` (the default). This is the same condition as finding strategy-1.
+
+**Attack path.**
+
+1. `AutoRatioRelativePriceFitSignal.get_signal` builds `ratio = trade_delta / ref_delta` (relative_price.py:128). The two deltas are differences of a short EMA and a long EMA of `PriceForNotional`.
+2. `safe_ratio = Hold(ratio, abs(ref_delta) > tol)` (relative_price.py:129-130). `HoldSignal::update_active` takes the input each time the update Signal is finite and not zero (crates/signals/src/signals/hold.rs:83-86). `Expression` divides with no check (crates/signals/src/signals/expression.rs:188). No code limits the ratio or its sign.
+3. The attacker watches the public reference data. When the reference short EMA and long EMA are almost equal (`ref_delta` is small but larger than 0.00001), the attacker pushes the book of the traded instrument by some bps for some seconds. `trade_delta` becomes large in relation to `ref_delta`. The ratio becomes thousands, positive or negative.
+4. The recipe output is `trade_short + safe_ratio * (ref_price - ref_short)` (relative_price.py:131-134). A normal reference move of less than 1 bps multiplied by the ratio moves the output far from the market.
+5. `fitted_delta_signal` puts the recipe Signal into a `LinearCombination` with its fit weight (src/algo_trading/fitting/regression.py:384). docs/core-workflow/fitting-a-model.md:3-10 tells the user to run this Signal graph live.
+6. The Actor prices its orders from this fair value. No code compares the price with the book (finding strategy-1, finding engine-risk-3). The orders cross the book and fill against the resting orders of the attacker. A fair value at or below zero gives an order price that the order manager refuses, and the strategy process stops (finding strategy-3). I confirmed steps 1 to 4 with a standalone model of the EMA, Hold, and Expression rules (/home/ubuntu/algo-trading-security-review-work/tmp/fu-venues-engine-5/auto_ratio_model.py). With a reference and a traded price of 3000, a 25 bps push of the traded book for 10 s gives a recipe output of 788 for a traded price of 3008 (ratio -9402). With a price of 60000 the output is 11173 for a traded price of 59943. With no attacker and 1 bps of independent noise on the traded price, the output is 1942 for a traded price of 3002 (ratio 3484). With a price of 0.019 the Hold never becomes valid in the model, and with a price of 1.0 the error is 0.8 %.
+
+**Impact.** The fair value of the Strategy moves by a large fraction of the price, or becomes negative, after a small and cheap move of the traded book. The Strategy then buys above the market or sells below the market up to `iterations_max * quantity` (see strategy-1), or the strategy process stops on an invalid price (see strategy-3). If the same Signal is the PnL mark signal, one extreme mark sets a false high-water mark or a false drawdown. The effect is larger than in strategy-1 and signals-2, because the price error is not the error that the attacker injects: the recipe multiplies it by a ratio that has no limit.
+
+**Evidence.**
+
+- `src/algo_trading/fit_signals/relative_price.py:83`: `` `tol: int | float = 0.00001` src/algo_trading/fit_signals/relative_price.py:128 `ratio = Expression("s0 / s1", [trade_delta, ref_delta])` src/algo_trading/fit_signals/relative_price.py:129 `safe_ratio_update = Expression("abs(s0) > s1", [ref_delta, Constant(self.tol)])` src/algo_trading/fit_signals/relative_price.py:130 `safe_ratio = Hold(ratio, safe_ratio_update)` src/algo_trading/fit_signals/relative_price.py:131-134 `return Expression("s0 + s1 * (s2 - s3)", [trade_short, safe_ratio, ref_price, ref_short])` src/algo_trading/signal_families/relative_price.py:63 `tol: int | float = 0.00001,` (the family builder uses the same absolute default and only checks that it is positive, line 77-80) crates/signals/src/signals/hold.rs:83-86 `ctx.valid_number(&self.update_signal).is_some_and(|value| value.is_finite() && value != 0.0)` crates/signals/src/signals/expression.rs:188 `BinaryOp::Div => left / right,` src/algo_trading/fitting/regression.py:384 `return LinearCombination(weights=weights, signals=signals)` docs/core-workflow/fitting-a-model.md:3 `Fit on values from the same Signal graph that will run live.` Related findings: strategy-1, engine-risk-3, signals-2 (they give the downstream path; they do not contain this recipe or its ratio). ``
+
+**Existing mitigations.** `max_depth_bps` (default 25) limits each book walk, so one stray order far from the best price does not move `PriceForNotional`. The Hold keeps the last ratio while `abs(ref_delta)` is at or below `tol`; this is effective only for instruments with a price near 0.01 (the checked-in fixture uses such a pair and shows a maximum error of 13 bps). `tol` is a parameter. A regression usually gives a low weight to a feature with large spikes, and docs/core-workflow/fitting-a-model.md tells the user to examine valuation outliers. The mitigations of strategy-1 apply after the fair value: a post-only Quoter, the optional order caps, `iterations_max`, and the optional drawdown limits. The order manager refuses a non-positive price.
+
+**Recommendation.** Make the tolerance relative to the reference price (for example `abs(ref_delta) > tol_bps * ref_long`). Limit the ratio to a configured range (for example 0 to a small maximum) and make the recipe output invalid when the ratio is out of the range. Add a signal sampling test with a high-priced pair and a short push of the traded book. Add a general limit between an order price and the book of the traded instrument (the recommendation of strategy-1).
+
+**Verification.** No verifier examined this report.
+
+<a id="rsk-07"></a>
+### RSK-07 · Low · A change to a cancel-only mode cancels open orders only through Actor callbacks, and some cycles do not run the callbacks
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/strategy (StrategyEngine, runtime); crates/actors (Quoter)
@@ -255,8 +290,8 @@ The `StrategyEngine` cancels open orders for `Stopped`, paused, and outside-trad
 
 **Verification.** One verifier examined the weakness and confirmed the three cases at severity low. The verifier corrected the invalid Feed case, which needs an order that the invalid-feed cancel did not remove, and corrected the impact: the new orders go out immediately before the mode change, not after it.
 
-<a id="rsk-07"></a>
-### RSK-07 · Low · A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel
+<a id="rsk-08"></a>
+### RSK-08 · Low · A very large shutdown_grace_secs passes validation and makes graceful shutdown panic before it sends a cancel
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config venue validation; algo_mm_bot live shutdown path; crates/venues EVM order entry worker
@@ -275,8 +310,8 @@ The `StrategyEngine` cancels open orders for `Stopped`, paused, and outside-trad
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier added two precision points: a value slightly below 2^63 can also cause the panic, and the panic exit is visible to the operator.
 
-<a id="rsk-08"></a>
-### RSK-08 · Low · A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so
+<a id="rsk-09"></a>
+### RSK-09 · Low · A zero drawdown threshold passes validation and disables the PnL monitor, and the reference pages do not say so
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/config validation (pnl_monitor_params); crates/strategy drawdown state; Config reference documentation
@@ -295,8 +330,8 @@ The `StrategyEngine` cancels open orders for `Stopped`, paused, and outside-trad
 
 **Verification.** One verifier examined the weakness and confirmed the zero-threshold path with changes. The verifier removed the crafted-config attack as a new capability, and did not confirm the claim that a number such as 1e999 becomes an infinite threshold; this entry does not use that claim. The severity stays low and is near info.
 
-<a id="rsk-09"></a>
-### RSK-09 · Low · Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset
+<a id="rsk-10"></a>
+### RSK-10 · Low · Clocked and held Signals stay valid when an input is invalid, have no age limit, and start again from one sample after a reset
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/signals: EMA, WeightedEMA, VolumeClockedEMA, BollingerBand, Hold
@@ -315,8 +350,8 @@ EMA, WeightedEMA, VolumeClockedEMA, BollingerBand, and Hold keep their value and
 
 **Verification.** One verifier examined the weakness and confirmed each cited line and the severity low. The verifier added the shipped recipe locations, limited the condition without a time limit to a trade clock and to Hold, and corrected the documentation wording to "required dependency".
 
-<a id="rsk-10"></a>
-### RSK-10 · Low · Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields
+<a id="rsk-11"></a>
+### RSK-11 · Low · Config validation gives no upper limit for the exit skews, `num_levels`, and other numeric fields
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config (validation); crates/strategy (strategy build); crates/actors (Quoter)
@@ -335,8 +370,8 @@ Validation requires only that `prop_skew_exit` and `prop_skew_global_exit` are n
 
 **Verification.** One verifier examined the skew and `num_levels` member and confirmed it at severity low. The verifier added the conditions for the reprice loop, limited the ladder problem to the sell side, and changed the attacker to operator error. The member about the other numeric fields has no verdict; the writer of this entry confirmed the gas, fee cap, and queue capacity lines only.
 
-<a id="rsk-11"></a>
-### RSK-11 · Low · EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples
+<a id="rsk-12"></a>
+### RSK-12 · Low · EMA Signals sample again on each dependency change while the clock or weight is not zero, so a market participant controls the number of samples
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/signals: EMA, WeightedEMA, VolumeClockedEMA, BollingerBand with an impulse clock or weight
@@ -355,8 +390,8 @@ EMA, WeightedEMA, VolumeClockedEMA, and BollingerBand check only that the clock 
 
 **Verification.** One verifier examined the weakness and confirmed each cited line, the arithmetic, and the severity low. The verifier added that batch venues give one Update for each batch, and that the presentation script shows the shape but with different instruments for input and clock, so the multi-sample effect is not confirmed for that script.
 
-<a id="rsk-12"></a>
-### RSK-12 · Low · Graceful shutdown returns a success status while orders are still open
+<a id="rsk-13"></a>
+### RSK-13 · Low · Graceful shutdown returns a success status while orders are still open
 
 - Severity: Low. Status: Verified. Category: other.
 - Components: crates/runtime (algo_mm_bot live loop)
@@ -375,8 +410,8 @@ EMA, WeightedEMA, VolumeClockedEMA, and BollingerBand check only that the clock 
 
 **Verification.** One verifier examined the weakness and confirmed it at severity low. The verifier added the cancel-reject policy path, which also gives a success status, and limited the fatal-error mitigation to `stop_after_error`.
 
-<a id="rsk-13"></a>
-### RSK-13 · Low · HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names
+<a id="rsk-14"></a>
+### RSK-14 · Low · HelloTrade, Crystal, and KURU2 startup does not check that the configured market is the market that the instrument names
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config (venue validation); crates/venues/src/hellotrade; crates/venues/src/crystal; crates/venues/src/kuru/v2; crates/runtime (algo_mm_bot startup)
@@ -395,8 +430,8 @@ Config validation checks only the venue prefix of `venue.instrument` and that `v
 
 **Verification.** One verifier examined the KURU2 member and confirmed it at severity low with no correction; the verifier noted that the fill match weakness has an effect only together with the wrong address. The HelloTrade and Crystal members have no verdict; the writer of this entry confirmed their cited lines in the code. The claim that a third party can create a look-alike Crystal market is not confirmed and is not used.
 
-<a id="rsk-14"></a>
-### RSK-14 · Low · One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid
+<a id="rsk-15"></a>
+### RSK-15 · Low · One level update at an extreme price removes the opposite side of a level venue's book, and the Feed stays valid
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/feed (apply_book_update_uncrossed, apply_multi_level_book_update_uncrossed, remove_stale_orders, Feed::from_levels); crates/market_data live stream consumer
@@ -415,8 +450,8 @@ For a level venue, the Feed applies a level update and then uses that level as e
 
 **Verification.** One verifier examined the weakness and confirmed each code fact at severity low with no correction. The verifier limited the realistic senders to the venue, the recorder, or a publisher on the live stream.
 
-<a id="rsk-15"></a>
-### RSK-15 · Low · SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels
+<a id="rsk-16"></a>
+### RSK-16 · Low · SIGHUP, SIGQUIT, and a panic stop the strategy process and send no cancels
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/runtime (algo_mm_bot); crates/venues (evm live worker, KURU2 client)
@@ -435,8 +470,8 @@ For a level venue, the Feed applies a level update and then uses that level as e
 
 **Verification.** One verifier examined the signal member and confirmed it at severity low with no correction, including the panic path for the on-chain venues. The panic member has no verdict; the writer of this entry confirmed its cited lines.
 
-<a id="rsk-16"></a>
-### RSK-16 · Low · A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control
+<a id="rsk-17"></a>
+### RSK-17 · Low · A single-level Quoter in cancel_and_submit mode examines one order for each side, so an order whose cancel the venue rejects stays without control
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: Quoter::sync_limit_side; preferred_resting_order; OrderManager::cancel_one; Live cancel-reject policy
@@ -455,8 +490,8 @@ In `cancel_and_submit` mode (the default) with one level, a reprice sends a canc
 
 **Verification.** One verifier examined the weakness and confirmed each cited location at severity low with no correction. The verifier added that production venue adapters emit `CancelRejected` for a single cancel request, so a malicious venue is not necessary.
 
-<a id="rsk-17"></a>
-### RSK-17 · Low · OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning
+<a id="rsk-18"></a>
+### RSK-18 · Low · OrderManager ignores a late fill for a pruned order without a log line, and event timestamps from the venue control the pruning
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/execution OrderManager (apply_order_event, prune_ended_unfilled, was_pruned); crates/strategy engine (order event cycle); crates/venues order entry adapters (event timestamps)
@@ -475,8 +510,8 @@ The OrderManager prunes an ended order with the timestamp of the event that the 
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and the severity low. The verifier corrected the attack path: three adapters stop with a fatal error for a fill of an order that they do not track, so the silent drop is narrow. The verifier added manager.rs:159 and a second adapter that uses 0 for an absent timestamp.
 
-<a id="rsk-18"></a>
-### RSK-18 · Low · Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN
+<a id="rsk-19"></a>
+### RSK-19 · Low · Signals report a number that is not finite as valid, and the drawdown limits do not operate while the PnL mark is NaN
 
 - Severity: Low. Status: Verified. Category: risk-control-bypass.
 - Components: crates/signals (MutableSignalState::set_value_and_validity, SignalContext::valid_number, Expression, LinearCombination, Cond, Hold, Accumulator, BookField, book price Signals, trade impulse Signals); crates/strategy (StrategyEngine::pnl_mark_values_from, StrategyRuntime::value_for_positions, StrategyState::mark_to_position_value_at); crates/actors (ActorContext::fair_value_number, Quoter maintained_inner_index)
@@ -495,8 +530,8 @@ The OrderManager prunes an ended order with the timestamp of the event that the 
 
 **Verification.** Two verifiers examined one member and confirmed each code step; the two other members have no verdict, and this entry uses only their statements that the code supports. One verifier gave medium and one gave low; this entry uses low, because the live stream path needs publish access that already gives a larger impact. The verifiers corrected these points: the primary risk is an operator Expression without a guard, the infinite high-water mark is not permanent because `ResetHighWaterMark` exists, a Starting positions entry of quantity zero is sufficient for the NaN first mark, and the multi-level Quoter keeps orders only when an inner order rests on the price grid.
 
-<a id="rsk-19"></a>
-### RSK-19 · Low · Some config sections accept unknown keys, and all sections accept duplicate keys without an error
+<a id="rsk-20"></a>
+### RSK-20 · Low · Some config sections accept unknown keys, and all sections accept duplicate keys without an error
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/config deserialization; crates/signals parameter readers; algo_mm_bot config load
@@ -515,8 +550,8 @@ The OrderManager prunes an ended order with the timestamp of the event that the 
 
 **Verification.** One verifier examined the weakness and confirmed each cited location at severity low with no correction. The verifier gave the last-value behavior of a `serde_json::Value` map from the known behavior of the library, because the library source was not available for inspection.
 
-<a id="rsk-20"></a>
-### RSK-20 · Low · The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid
+<a id="rsk-21"></a>
+### RSK-21 · Low · The Feed accepts a price or quantity that is not finite, and a NaN price corrupts the book while the Feed stays valid
 
 - Severity: Low. Status: Verified. Category: input-validation.
 - Components: crates/feed (level_order, level_search, sorted_levels, set_found_level_quantity, Feed::from_levels, Feed::is_crossed); crates/market_data live_consume (optional_f64, the field-by-field update parser); crates/engine (Feeds::is_valid_at, apply_book_snapshot)
@@ -535,8 +570,8 @@ The field-by-field update parser reads a number that is sent as a string with `s
 
 **Verification.** Two verifiers examined the weakness and confirmed the missing finite check, the wrong-level change, and the Feed that stays valid. One verifier gave medium and one gave low; this entry uses low, because the necessary publish access already permits a forged book with finite prices. The verifiers corrected the panic to probable and not proven (no Rust run), did not trace the replay path from a crafted Segment, and reduced the infinite quantity sum to a note with no shown impact.
 
-<a id="rsk-21"></a>
-### RSK-21 · Low · The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity
+<a id="rsk-22"></a>
+### RSK-22 · Low · The first PnL mark and stateful Signals take values from a Feed that is not valid, because source Signals do not read Feed validity
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/signals (Midpoint, BookField, book price Signals, EMA); crates/strategy (StrategyEngine::collect_cycle_from, StrategyState::mark_to_position_value_at); crates/engine (Feeds::is_valid_at)
@@ -555,8 +590,8 @@ No file in crates/signals reads Feed validity, so source Signals such as Midpoin
 
 **Verification.** Two verifiers examined the weakness, confirmed each code step, and both changed the severity from medium to low. They removed the claim that a too-high high-water mark is a hazard, stated that the mark on invalid Feeds is a documented decision, and stated that the mode effect is recoverable with control commands and gives no realistic attacker a gain.
 
-<a id="rsk-22"></a>
-### RSK-22 · Low · Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with
+<a id="rsk-23"></a>
+### RSK-23 · Low · Thirty level updates of any kind make a Feed valid, so a market participant can select the book that a new consumer starts with
 
 - Severity: Low. Status: Verified. Category: trust-in-external-data.
 - Components: crates/feed (Feed::record_level_update, LEVEL_UPDATES_TO_SEED); crates/engine (SourceExchange::feed_waits_for_a_snapshot)
@@ -575,8 +610,43 @@ A Feed for Bybit, Coinbase, Lighter, or OKX becomes valid after 30 level updates
 
 **Verification.** One verifier examined the weakness and confirmed all quotes and the severity low. The verifier added that a removal for a price that the book does not hold also counts, and that the documentation records the gap as a known limit.
 
-<a id="rsk-23"></a>
-### RSK-23 · Info · Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning
+<a id="rsk-24"></a>
+### RSK-24 · Low · An order event cycle uses the venue timestamp as the current time for reject cooldowns, rate-limit waits, and the PnL mark resume delay
+
+- Severity: Low (as reported). Status: Not verified. Category: trust-in-external-data.
+- Components: Strategy engine (crates/strategy) and the venue adapters for Hyperliquid, Lighter, HelloTrade, Perpl, and Crystal (crates/venues)
+- Locations: `crates/strategy/src/engine.rs:709`, `crates/strategy/src/engine.rs:733`, `crates/strategy/src/engine.rs:755`, `crates/strategy/src/engine.rs:757`, `crates/strategy/src/engine.rs:792`, `crates/strategy/src/engine.rs:806`, `crates/strategy/src/state.rs:332`, `crates/strategy/src/submit_reject_policy.rs:211`
+
+**Impact.** A venue or an RPC node can end the reject cooldowns, the rate-limit waits of all venues of the Strategy, and the PnL mark resume delay before their time, or can hold one side of the Strategy without quotes. In a Strategy with two venues, one venue removes the rate-limit wait for the other venue, and the Strategy sends requests that the second venue then refuses again. The direct effect has a limit: the throttles are not the drawdown limits, cancels are not blocked (each RateLimited event uses the host clock), and the reject count limits and the rate-limit step limit still put the Strategy in `Stopped` mode.
+
+**Evidence.**
+
+- `crates/strategy/src/engine.rs:709`: `` `let timestamp = event.timestamp();` crates/strategy/src/engine.rs:733 `let action = policy.record_rejected_order(&order, reason, timestamp);` crates/strategy/src/engine.rs:755 `.release_after_order_event(timestamp, &self.order_manager);` crates/strategy/src/engine.rs:792 `order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;` crates/strategy/src/engine.rs:806 `let metrics = self.mark_to_fair_value_from(fair_values, timestamp);` crates/strategy/src/state.rs:332-333 `let valid_since = self.pnl_marks_valid_since.get_or_insert(timestamp); timestamp.saturating_sub(*valid_since) >= self.drawdown_params.pnl_mark_resume_delay_ns` crates/strategy/src/rate_limit_backoff.rs:230-231 `if backoff.until.is_some_and(|until| until <= now) { backoff.until = None;` crates/strategy/src/submit_reject_policy.rs:211 `timestamp.saturating_add(self.config.same_intent_cooldown_ns),` crates/venues/src/hyperliquid/orders.rs:659-661 `let timestamp = update["statusTimestamp"].as_u64().map_or(0, |ms| ms * 1_000_000);` crates/venues/src/hyperliquid/orders.rs:832 `timestamp: fill["time"].as_u64().map_or(0, |ms| ms * 1_000_000),` crates/venues/src/lighter/orders/updates.rs:321 `let timestamp = trade["timestamp"].as_u64().map_or(0, |ms| ms * 1_000_000);` crates/venues/src/hellotrade/orders.rs:521 `let timestamp = report["eventTimestamp"].as_u64().unwrap_or_default();` crates/venues/src/evm/transport.rs:632-633 `let timestamp = parse_hex_u64(string(&header, "timestamp")?)? .checked_mul(1_000_000_000)` Related finding: execution-feed-12 (it covers only the pruning of ended orders, engine.rs:792 into manager.rs:334). ``
+
+**Recommendation.** Use the host clock (monotonic where possible) as the current time for each cycle, also for order event cycles. Keep the venue timestamp only as data in the order event and the post-trade records. In the adapters, use the host receive time when the venue field is absent, and refuse or clamp a venue time that differs from the host clock by more than a small limit.
+
+**Verification.** No verifier examined this report.
+
+<a id="rsk-25"></a>
+### RSK-25 · Low · Feed age, feed silence, hold timers, and trading hours use the wall clock, so a clock step hides stale and silent Feeds
+
+- Severity: Low (as reported). Status: Not verified. Category: risk-control-bypass.
+- Components: strategy process live loop (crates/runtime/src/bin/algo_mm_bot)
+- Locations: `crates/runtime/src/bin/algo_mm_bot.rs:832`, `crates/runtime/src/bin/algo_mm_bot/live.rs:105`, `crates/runtime/src/bin/algo_mm_bot/feed_silence.rs:105`, `crates/runtime/src/bin/algo_mm_bot/feed_silence.rs:121`, `crates/runtime/src/bin/algo_mm_bot.rs:1607`, `crates/runtime/src/bin/algo_mm_bot.rs:1789`, `crates/engine/src/market_data_engine.rs:1251`, `crates/strategy/src/state.rs:223`
+
+**Impact.** For the size of the step, the silent-feed control and the on-chain stale-feed control do not operate, clocked Signals do not change, and the trading hours window is wrong. The Strategy can quote against old prices during this time. A forward step only causes holds and cancels, which is safe, but it releases a gap hold early.
+
+**Evidence.**
+
+- `crates/runtime/src/bin/algo_mm_bot.rs:832-833`: `` `fn now_timestamp_ns() -> u64 { SystemTime::now()` ``
+- `crates/runtime/src/bin/algo_mm_bot/live.rs:105-106`: `` `let now = now_timestamp_ns(); let event_runs = live_event_due(runtime.next_timed_event_ns(), now)` ``
+
+**Recommendation.** Measure feed silence, gap holds, and timed-event due times with a monotonic clock (Instant or CLOCK_MONOTONIC). Use the wall clock only for trading hours and for the comparison with venue or block time. Detect a difference between the wall clock change and the monotonic clock change above a small limit, then hold all Feeds and write an error. State in the deployment docs that the prod host must use an authenticated time source.
+
+**Verification.** No verifier examined this report.
+
+<a id="rsk-26"></a>
+### RSK-26 · Info · Live trading starts with optional order caps and an optional short limit, and an explicit drawdown limit of 0 turns the drawdown stop off, with no warning
 
 - Severity: Info. Status: Verified. Category: configuration-default.
 - Components: crates/config venue and strategy validation; crates/execution ExecutionLimits; crates/strategy StrategyRuntime short limit and drawdown limits; docs/operations/live-strategies.md example config
@@ -595,8 +665,8 @@ The venue order caps `max_order_quantity` and `max_order_quote_notional` and the
 
 **Verification.** One verifier examined the drawdown and short-limit member and confirmed it with changes; four members with the same root cause have no verdict. The verifier corrected the claim that an omitted drawdown limit starts live trading: validation refuses it, and only an explicit 0 turns the limit off. The verifier decreased the severity to info. The writer of this entry confirmed the optional order caps in the code.
 
-<a id="rsk-24"></a>
-### RSK-24 · Info · The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does
+<a id="rsk-27"></a>
+### RSK-27 · Info · The Aggressor does not decrease an IOC to the remaining position limit, but the documentation says that it does
 
 - Severity: Info. Status: Verified. Category: other.
 - Components: crates/actors Aggressor order quantity (helpers.rs); docs/concepts/actors/aggressor.md
