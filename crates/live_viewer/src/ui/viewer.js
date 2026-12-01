@@ -112,6 +112,7 @@ window.setInterval(() => {
   if (strategies.size > 0 && els.strategiesPanel.open) {
     renderStrategyPanel();
   }
+  if ([...strategies.values()].some(strategy => strategy.recently_filled_orders?.length) || hasFadingTrades()) renderLadders();
 }, 1000);
 
 els.strategiesPanel.open = new URLSearchParams(window.location.search).get(URL_PARAM_STRATEGIES) !== "collapsed";
@@ -1434,7 +1435,11 @@ function renderAvailable() {
   marketFilters.update(instruments);
 }
 
+const ladderMotion = new window.LadderMotion();
+let ladderMotionTimer;
+
 function renderLadders() {
+  window.clearTimeout(ladderMotionTimer);
   // Update in place so adding/removing a ladder does not replace focused controls.
   syncStrategyLadderButtons();
   // Keep the pressed handle and ladder nodes stable during live updates.
@@ -1444,11 +1449,16 @@ function renderLadders() {
     if (!emptyLaddersRendered) {
       els.ladders.innerHTML = `<div class="empty">0 ladders</div>`;
       emptyLaddersRendered = true;
+      ladderMotion.states.clear();
+      ladderMotion.tradeStates.clear();
     }
     return;
   }
   emptyLaddersRendered = false;
   els.ladders.innerHTML = instruments.map(renderLadder).join("");
+  ladderMotion.apply(els.ladders, books, formatPrice, performance.now(), currentViewerUnixMs());
+  const delay = ladderMotion.nextDelay();
+  if (delay !== null) ladderMotionTimer = window.setTimeout(renderLadders, delay);
 }
 
 function removeLadderFromEvent(event) {
@@ -1476,24 +1486,17 @@ function renderLadder(instrument) {
   const unseeded = book != null && book.valid === false;
   const orderLevels = orderLevelsForInstrument(instrument);
   const fairValue = renderLadderFairValue(instrument);
-  const body = book ? renderBookRows(book, orderLevels) : `<div class="waiting">waiting for data</div>`;
+  const body = book ? renderBookRows(book, orderLevels, instrument) : `<div class="waiting">waiting for data</div>`;
   return `<section class="ladder${unseeded ? " unseeded" : ""}" data-instrument="${escapeHtml(instrument)}">
     <div class="ladder-header">
       <div class="instrument ladder-drag-handle" title="Drag to reorder ladders">${escapeHtml(instrument)}</div>
       <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
-      ${hasRunningStrategyOnExchange(instrument) || fairValue ? renderOrderTotals(orderLevels, fairValue) : ""}
+      ${renderOrderTotals(orderLevels, fairValue)}
     </div>
     ${unseeded ? `<div class="unseeded-note">not seeded &middot; waiting for a snapshot</div>` : ""}
     ${body}
   </section>`;
-}
-
-function hasRunningStrategyOnExchange(instrument) {
-  const exchange = canonicalInstrument(instrument).split(".")[0];
-  return Array.from(strategies.values()).some(strategy =>
-    strategyTelemetryStatus(strategy).label === "Online"
-    && strategyInstruments(strategy).some(value => value.split(".")[0] === exchange));
 }
 
 function renderLadderFairValue(instrument) {
@@ -1530,35 +1533,170 @@ function renderOrderTotals(orderLevels, fairValue = "") {
   </div>`;
 }
 
-function renderBookRows(book, orderLevels) {
+function renderBookRows(book, orderLevels, instrument = null) {
   const depth = maxLevels || serverBookDepth;
-  const asks = (book.asks || []).slice(0, depth).reverse();
-  const bids = (book.bids || []).slice(0, depth);
-  const levels = [...asks, ...bids];
+  const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
+  const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
+  const tradeLevels = tradeLevelsForBook(book);
+  const insideSpread = insideSpreadTest(asks, bids);
+  const fills = Array.from(orderLevels.values()).filter(level => level.fills.length);
+  const normalRows = ladderRows(asks, bids, depth, [
+    ...fills.map(level => level.price),
+    ...Array.from(tradeLevels.values(), level => level.price),
+  ].filter(price => !insideSpread(Number(price))));
+  const traded = new Set(Array.from(tradeLevels.values(), level => Number(level.price)));
+  const layout = instrument
+    ? ladderMotion.layout(instrument, book, normalRows, depth, performance.now(), traded)
+    : normalRows;
+  const {upper, lower} = layout;
+  const rangeNote = layout.outsideAsk != null
+    ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`
+    : layout.outsideBid != null ? ` · bid ${formatPrice(layout.outsideBid)} ↓` : "";
+  const shownPrices = new Set([...upper, ...lower].map(level => formatPrice(level.price)));
+  const spreadTrades = spreadTradesForBook(book);
+  const spreadFills = fills.filter(level => insideSpread(Number(level.price)) && !shownPrices.has(formatPrice(level.price)));
+  const levels = [...upper, ...lower];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
+  const priceCharacters = Math.max(1, ...levels.map(level => formatPrice(level.price).split(".")[0].length))
+    + (priceFractionDigits ? priceFractionDigits + 1 : 0);
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
-  const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
-  return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
+  const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
+  const bestAsk = Number(book.asks?.[0]?.price);
+  const bestBid = Number(book.bids?.[0]?.price);
+  const row = level => {
+    const priceSide = level.cls !== "emptied-row" ? ""
+      : Number(level.price) > bestAsk ? "ghost-ask"
+      : Number(level.price) < bestBid ? "ghost-bid" : "";
+    return renderLevel({...level, priceSide}, maxQty, qtyFractionDigits, priceFractionDigits,
+      orderFractionDigits, orderLevels, hasOrders, tradeLevels);
+  };
+  // Share one center row so trades in the spread do not increase ladder height.
+  const spreadRow = `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
+    <td colspan="2" class="mid-label" title="${escapeHtml(midLabel(book) + rangeNote)}"><span class="mid-label-text">${midLabel(book)}${escapeHtml(rangeNote)}</span></td>
+    <td class="trades">${spreadTrades ? renderTradeLevel(spreadTrades) : ""}</td>
+    ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
+    <td class="depth"></td>
+  </tr>`;
+  return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}" style="--price-stack-width:${priceCharacters}ch">
+    <thead><tr><th class="price">Price</th><th class="qty">Qty</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its side's total and restarts its fade, and a trade on the other side replaces it. Trades inside the spread share the midpoint row.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
-      ${asks.map(level => renderLevel(level, maxQty, "ask-row", "sell", qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders)).join("")}
-      <tr class="mid-row"><td colspan="${hasOrders ? 4 : 3}">${midLabel(book)}</td></tr>
-      ${bids.map(level => renderLevel(level, maxQty, "bid-row", "buy", qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders)).join("")}
+      ${upper.map(row).join("")}
+      ${spreadRow}
+      ${lower.map(row).join("")}
     </tbody>
   </table></div>`;
 }
 
-function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders) {
-  const width = Math.max(2, Math.min(100, (Number(level.quantity || 0) / maxQty) * 100));
-  const order = orderLevels.get(orderKey(side, level.price));
-  return `<tr class="${cls}">
-    <td class="qty">${renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
-    <td class="price">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</td>
-    ${hasOrders ? `<td class="orders">${order ? renderOrderLevel(order, orderFractionDigits) : ""}</td>` : ""}
+/// Whether a price is strictly between the best bid and ask, where the
+/// server totals trades on one row. Needs both sides.
+function insideSpreadTest(asks, bids) {
+  if (!asks.length || !bids.length) return () => false;
+  const bestAsk = Math.min(...asks.map(level => Number(level.price)));
+  const bestBid = Math.max(...bids.map(level => Number(level.price)));
+  return price => price > bestBid && price < bestAsk;
+}
+
+/// The shown asks and bids, split at the mid row, plus an empty row for each
+/// fading price (a trade or one of our full fills) whose level has left the
+/// book, from among the shown levels; prices inside the spread go to the
+/// spread row instead. An empty row is on neither side. A price past the
+/// worst level shown gets no row, so its trade does not display. Empty rows
+/// count toward the `depth` rows each half shows, so they push the worst
+/// levels out rather than growing the ladder.
+function ladderRows(asks, bids, depth, fadingPrices) {
+  const shown = [...asks, ...bids];
+  const prices = shown.map(level => Number(level.price));
+  const low = Math.min(...prices);
+  const high = Math.max(...prices);
+  // With no asks, everything shown is a bid.
+  const bestAsk = Math.min(...asks.map(level => Number(level.price)));
+  const upper = [...asks];
+  const lower = [...bids];
+  const onLadder = new Set(shown.map(level => formatPrice(level.price)));
+  for (const value of fadingPrices) {
+    const price = Number(value);
+    const key = formatPrice(price);
+    if (onLadder.has(key) || !(price >= low && price <= high)) continue;
+    onLadder.add(key);
+    (price >= bestAsk ? upper : lower).push({price, quantity: 0, cls: "emptied-row"});
+  }
+  upper.sort((a, b) => b.price - a.price);
+  lower.sort((a, b) => b.price - a.price);
+  return {upper: upper.slice(-depth), lower: lower.slice(0, depth)};
+}
+
+function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels) {
+  const width = level.quantity > 0 ? Math.max(2, Math.min(100, (Number(level.quantity) / maxQty) * 100)) : 0;
+  // Trades and orders show at their price whichever side holds it now.
+  const orders = ["buy", "sell"].map(side => orderLevels.get(orderKey(side, level.price))).filter(Boolean);
+  const trade = tradeLevels.get(formatPrice(level.price));
+  return `<tr class="${level.cls}" data-price="${escapeHtml(String(level.price))}">
+    <td class="price${level.priceSide ? ` ${level.priceSide}` : ""}"><span class="price-stack"><span class="price-stack-value">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</span></span></td>
+    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls === "emptied-row" ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
+    <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
+    ${hasOrders ? `<td class="orders">${orders.map(order => renderOrderLevel(order, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>
   </tr>`;
+}
+
+// Matches the server's TRADE_FADE: a level shows this long after its last
+// trade, and its total starts again from zero after that.
+const TRADE_FADE_MS = 3000;
+
+/// The book's trades still fading, keyed by price, with the buys and sells at
+/// each. A trade's side is its aggressor's. The server keeps the totals, so
+/// every tab shows the same ones; the age is measured on the server's clock.
+function tradeLevelsForBook(book) {
+  const levels = new Map();
+  const now = currentViewerUnixMs();
+  for (const trade of book.trades || []) {
+    const age = Math.max(0, now - Number(trade.last_trade_unix_ms));
+    const quantity = Number(trade.quantity);
+    const price = Number(trade.price);
+    const side = String(trade.side || "").toLowerCase();
+    if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) continue;
+    if (!Number.isFinite(price) || (side !== "buy" && side !== "sell")) continue;
+    const key = formatPrice(price);
+    const current = levels.get(key);
+    const count = Number(trade.count) || 0;
+    if (!current || (current.side !== side && age < current.age)) {
+      // The server keeps one side per price; should two arrive, the latest
+      // wins, as it would there.
+      levels.set(key, {price, side, quantity, count, age});
+    } else if (current.side === side) {
+      levels.set(key, {...current, quantity: current.quantity + quantity, count: current.count + count, age: Math.min(current.age, age)});
+    }
+  }
+  return levels;
+}
+
+/// The server's total of the trades inside the spread, while it fades.
+function spreadTradesForBook(book) {
+  const trade = book.spread_trades;
+  if (!trade) return null;
+  const age = Math.max(0, currentViewerUnixMs() - Number(trade.last_trade_unix_ms));
+  const quantity = Number(trade.quantity);
+  const side = String(trade.side || "").toLowerCase();
+  if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) return null;
+  if (side !== "buy" && side !== "sell") return null;
+  return {side, quantity, count: Number(trade.count) || 0, age};
+}
+
+function hasFadingTrades() {
+  for (const book of books.values()) {
+    if (tradeLevelsForBook(book).size > 0 || spreadTradesForBook(book)) return true;
+  }
+  return false;
+}
+
+function renderTradeLevel(trade) {
+  // A negative delay starts the fade where it is, so re-rendering a snapshot
+  // does not restart it. Totals sit flush right rather than aligned on the
+  // decimal point: a few at a time, they read better without the gaps.
+  const count = `${trade.count} ${trade.side}${trade.count === 1 ? "" : "s"}`;
+  return `<span class="trade-qty trade-${trade.side}" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${escapeHtml(formatQuantity(trade.quantity))}</span>`;
 }
 
 const ORDER_STATE_ORDER = ["submitted", "resting", "pending_cancel"];
@@ -1577,7 +1715,23 @@ function orderLevelsForInstrument(instrument) {
       current.quantity += remaining;
       current.count += 1;
       current.states[state].quantity += remaining;
+      const filled = Number(order.filled_quantity ?? 0);
+      if (Number.isFinite(filled) && filled > 0) current.states[state].filledQuantity += filled;
       current.states[state].count += 1;
+      levels.set(key, current);
+    }
+    for (const order of strategy.recently_filled_orders || []) {
+      if (canonicalInstrument(order.instrument) !== canonicalInstrument(instrument)) continue;
+      const age = Math.max(0, (Number(strategy.timestamp_ns) - Number(order.updated_timestamp)) / 1e6
+        + currentViewerUnixMs() - Number(strategy.received_unix_ms));
+      const filled = Number(order.filled_quantity);
+      if (!Number.isFinite(age) || age >= 3000 || !Number.isFinite(filled) || filled <= 0) continue;
+      const side = String(order.side || "").toLowerCase();
+      const key = orderKey(side, order.price);
+      const current = levels.get(key) || emptyOrderLevel();
+      current.side = side;
+      current.price = order.price;
+      current.fills.push({quantity: filled, age});
       levels.set(key, current);
     }
   }
@@ -1586,12 +1740,13 @@ function orderLevelsForInstrument(instrument) {
 
 function emptyOrderLevel() {
   return {
+    fills: [],
     quantity: 0,
     count: 0,
     states: {
-      submitted: { quantity: 0, count: 0 },
-      resting: { quantity: 0, count: 0 },
-      pending_cancel: { quantity: 0, count: 0 },
+      submitted: { quantity: 0, filledQuantity: 0, count: 0 },
+      resting: { quantity: 0, filledQuantity: 0, count: 0 },
+      pending_cancel: { quantity: 0, filledQuantity: 0, count: 0 },
     },
   };
 }
@@ -1611,9 +1766,12 @@ function orderDisplayState(status) {
 function orderLevelQuantities(orderLevels) {
   const quantities = [];
   for (const level of orderLevels.values()) {
+    quantities.push(...level.fills.map(fill => fill.quantity));
     for (const state of ORDER_STATE_ORDER) {
       const quantity = level.states[state].quantity;
       if (quantity > 0) quantities.push(quantity);
+      const filled = level.states[state].filledQuantity;
+      if (filled > 0) quantities.push(filled);
     }
   }
   return quantities;
@@ -1624,20 +1782,25 @@ function renderOrderLevel(order, fractionDigits) {
     .map(state => renderOrderState(state, order.states[state], fractionDigits))
     .filter(Boolean)
     .join("");
-  return entries ? `<span class="order-stack">${entries}</span>` : "";
+  const fills = order.fills.map(fill => `<span class="order-full-fill" style="animation-delay:-${fill.age}ms">${renderOrderState("filled", {quantity: 0, filledQuantity: fill.quantity}, fractionDigits)}</span>`).join("");
+  return entries || fills ? `<span class="order-stack">${entries}${fills}</span>` : "";
 }
 
 function renderOrderState(state, bucket, fractionDigits) {
-  if (!bucket || bucket.quantity <= 0) return "";
+  if (!bucket || (bucket.quantity <= 0 && !(bucket.filledQuantity > 0))) return "";
   const quantity = renderAlignedNumber(formatQuantity(bucket.quantity), fractionDigits);
   const label = orderStateLabel(state);
+  const filled = bucket.filledQuantity > 0
+    ? `<span class="order-fill-separator" aria-hidden="true">/</span><span class="order-filled-qty" title="Filled quantity">${renderAlignedNumber(formatQuantity(bucket.filledQuantity), fractionDigits)}</span>`
+    : "";
   const cancelMark = state === "pending_cancel"
     ? `<span class="order-cancel-box" aria-label="Pending cancel">C</span>`
     : "";
-  return `<span class="order-entry order-${state.replace("_", "-")}" title="${escapeHtml(label)}">${cancelMark}<span class="order-qty">${quantity}</span></span>`;
+  return `<span class="order-entry order-${state.replace("_", "-")}" title="${escapeHtml(label)}">${cancelMark}<span class="order-qty" title="Remaining quantity">${quantity}</span>${filled}</span>`;
 }
 
 function orderStateLabel(state) {
+  if (state === "filled") return "Fully filled";
   if (state === "submitted") return "Submitted, waiting for acknowledgement";
   if (state === "pending_cancel") return "Pending cancel acknowledgement";
   return "Submit acknowledged";

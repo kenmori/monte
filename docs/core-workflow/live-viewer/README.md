@@ -17,7 +17,9 @@
   The viewer subscribes only to instruments with open ladders.
 - **It keeps only what it saw live,** the last 2000 log lines per strategy.
   The strategy log file is the complete record of a run.
-- **A strategy that stops publishing stays listed,** as Stale, then Offline.
+- **A strategy that stops publishing stays listed,** as Stale, then Offline,
+  under the strategy table's **All** view; the default **Online** view hides
+  it.
 
 Changing the viewer or its UI: [LiveViewer Development](development.md). The
 live stream itself (transport, subjects, envelope):
@@ -49,12 +51,19 @@ live stream itself (transport, subjects, envelope):
   before its book is valid.
 - The instrument picker lists the instruments live on the market-data
   subjects, and those strategy status reports. To find them, a separate
-  discovery connection reads every message on the configured `--subject`s
-  for 5 seconds each minute and notes the instrument each envelope names; an
-  instrument drops off the list 15 minutes after it was last seen. Each pass
-  brings the whole live stream across the link for those 5 seconds; narrow
-  `--subject` to bound it. A new page gets the list in its first snapshot,
-  and an open page an `instruments` event when it changes.
+  discovery connection stays subscribed to the publishers' instrument lists:
+  every recorder sends, every 2 seconds, one small message per venue on
+  `md.<venue>.instruments` naming each market it has published
+  (see [Live Transport](../../architecture/live-deployment-design.md#live-transport)),
+  a few hundred bytes a second in all. Discovery keeps the markets the
+  configured `--subject`s match, so a new market appears within a couple of
+  seconds; an instrument drops off the list 15 minutes after it was last
+  seen. A new page gets the list in its first snapshot, and an open page an
+  `instruments` event when it changes.
+- A recorder that predates the lists is missing from the picker until it is
+  restarted on a build that sends them. Discovery never reads the stream
+  itself to find instruments: that brings megabytes a second across the
+  link, which an SSH tunnel cannot carry.
 - Strategy status and log subscriptions are separate from book subscriptions.
 
 ## Run Locally
@@ -125,6 +134,12 @@ beside the ladders.
   toggles.
 - A strategy publishing fresh telemetry shows as Online; one that stops stays
   listed as Stale, then Offline.
+- A view toggle picks the rows: **All**, **Online** (the default: online
+  telemetry only), or **Running** (online and not in `Stopped` mode). A
+  searchable **Instrument** menu narrows them further, with Select All,
+  Deselect All, and Only as in the market picker; **Reset** restores both.
+  Both are kept in the URL, as `strats` (left out for **Online**) and
+  repeated `instrument` parameters.
 
 ### Δ Mid bps
 
@@ -296,3 +311,60 @@ These are account balances, not funds allocated only to this strategy.
 
 For example, `--clear-subjects --subject 'md.kuru.*.*'` allows only Kuru
 ladders.
+
+## Order Fills On The Ladder
+
+An order with a partial fill shows `remaining / filled` at its price. For
+example, an order for 4000 with a fill of 1000 shows `3000 / 1000`. The
+remaining quantity uses the normal text color (white in dark mode); the
+filled quantity is amber. The filled quantity stays visible until cancel
+acknowledgement removes the order. A replacement starts with its own fill
+quantity.
+
+A fully filled order shows `0 / filled` and fades over three seconds from
+the fill time. Its price row stays visible during the fade, even if that
+level has left the market book, unless it is past the worst bid or ask the
+ladder shows. It does not count toward open-order totals.
+This requires a strategy build that publishes `recently_filled_orders`;
+older strategy builds still show partial fills from `active_orders`.
+
+## Market Trades On The Ladder
+
+Every ladder has a **Trades** column showing the market's trades at each
+price: buys (the aggressor bought, lifting an offer) in a blue apart from
+the bid side's, and sells in orange. A trade shows at its price on
+whichever side holds that price now, so a buy at an offer that has since
+become a bid shows on the bid. Each trade at a price adds to its side's
+total and restarts its three-second fade; a total that goes three seconds
+without a trade disappears, and its next trade starts a new one. A price
+shows one side: the first sell at a price with a buy total replaces that
+total at once, and the reverse. Hover a total for its trade count.
+
+- A trade at a level the book no longer has, between two levels the ladder
+  shows, keeps a row at its price during the fade. That row is on neither
+  side: its price is gray, not blue or red. Our own full fills keep a row
+  the same way. These rows count toward the levels the ladder shows,
+  pushing out its worst levels, so the ladder never grows past the levels
+  you set.
+- When the best bid or ask moves, the ladder holds its rows in place for up
+  to a second before recentering. A level that leaves the book during the
+  hold keeps an empty row only if it traded, so the **Trades** column
+  explains every gap. A cancelled level drops out at once and the next
+  deeper level takes its row: a venue that requotes several times a second
+  would otherwise fill the ladder with unexplained gaps.
+- Trades inside the spread share one row, just above the mid row, with no
+  price: the total of every trade there on the side that traded there
+  last. A trade there on the other side ends that total at once and starts
+  its own. Our own full fills inside the spread show on the same row. The
+  row is always there, empty when nothing has traded inside the spread, so
+  the ladder does not shift.
+- A trade past the worst bid or ask the ladder shows does not display.
+- Fills that carry their maker's book change (on-chain venues, Perpl) show at
+  the maker's resting price, the row they traded against, rather than the
+  print.
+- The viewer server keeps the totals, so every tab shows the same ones and a
+  trade between two snapshots is not lost. The fade is timed from when the
+  viewer server received the trade.
+- Our own fills are market trades too, so a fill shows in both columns: in
+  **Trades** as part of the market's total, and in **Orders** against our
+  order.

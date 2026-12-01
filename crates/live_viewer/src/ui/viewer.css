@@ -35,6 +35,10 @@
   --accent-soft: #f0eeff;
   --good: #15803d;
   --warn: #a16207;
+  /* Market trades on the ladder by aggressor: buys a blue apart from --bid,
+     sells an orange apart from --warn, which marks our fills. */
+  --trade-buy: #0369a1;
+  --trade-sell: #c2410c;
   /* Log errors. Chosen for >= 4.5:1 on --panel, so the 12px log text clears
      WCAG AA; sides reuse --bid and --ask. */
   --log-error: #b91c1c;
@@ -85,6 +89,8 @@
   --accent-soft: #1c1449;
   --good: #86efac;
   --warn: #facc15;
+  --trade-buy: #38bdf8;
+  --trade-sell: #fb923c;
   --log-error: #f87171;
   --chart-1: #3987e5;
   --chart-2: #d95926;
@@ -697,13 +703,38 @@ button.active {
   min-width: 28px;
   padding: 0;
 }
-.book-scroll { overflow-x: auto; }
+.book-scroll { position: relative; overflow-x: auto; overflow-y: hidden; }
+.ladder-motion-arrow {
+  position: absolute;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+  animation: ladder-trade-fade 2s linear forwards;
+}
+.ladder-motion-up { color: var(--trade-buy); }
+.ladder-motion-down { color: var(--trade-sell); }
+@keyframes ladder-trade-fade {
+  0%, 65% { opacity: 1; }
+  100% { opacity: 0; }
+}
 .book-table {
   border-collapse: separate;
   border-spacing: 0;
   table-layout: auto;
   width: 100%;
 }
+.book-table thead { position: relative; z-index: 1; }
 .book-table th {
   background: var(--nav-bg);
   color: var(--muted);
@@ -723,13 +754,21 @@ button.active {
   font-family: var(--font-mono);
   height: var(--level-height);
 }
-.qty { width: 27.2%; }
-.price { width: 27.2%; }
-.depth { position: relative; width: 45.6%; }
-.orders { color: var(--text); width: 20%; }
-.book-table.has-orders .qty { width: 24%; }
-.book-table.has-orders .price { width: 24%; }
-.book-table.has-orders .depth { width: 32%; }
+.qty { width: 23%; }
+.price { width: 23%; }
+.trades { width: 16%; }
+.depth { position: relative; width: 38%; }
+.orders { color: var(--text); width: 18%; }
+.book-table.has-orders .qty { width: 20%; }
+.book-table.has-orders .price { width: 20%; }
+.book-table.has-orders .trades { width: 15%; }
+.book-table.has-orders .depth { width: 27%; }
+.trade-qty {
+  animation: order-fill-fade 3s linear forwards;
+  display: inline-block;
+}
+.trade-buy { color: var(--trade-buy); }
+.trade-sell { color: var(--trade-sell); }
 .order-stack {
   align-items: flex-end;
   display: inline-grid;
@@ -748,6 +787,9 @@ button.active {
   color: var(--text);
   font-weight: 500;
 }
+.order-filled-qty { color: var(--warn); }
+.order-full-fill { animation: order-fill-fade 3s linear forwards; }
+@keyframes order-fill-fade { from { opacity: 1; } to { opacity: 0; } }
 .order-submitted,
 .order-pending-cancel {
   color: var(--text);
@@ -793,8 +835,19 @@ button.active {
 }
 .ask-row .bar { background: var(--ask-soft); }
 .bid-row .bar { background: var(--bid-soft); }
-.ask-row .price { color: var(--ask); }
-.bid-row .price { color: var(--bid); }
+.price-stack {
+  display: inline-block;
+  width: var(--price-stack-width);
+  text-align: left;
+}
+.price-stack-value {
+  display: inline-block;
+  width: var(--price-stack-width);
+  text-align: right;
+}
+.book-table td.price { color: var(--text); }
+.ask-row .qty { color: var(--ask); }
+.bid-row .qty { color: var(--bid); }
 .mid-row td {
   background: var(--nav-bg);
   color: var(--muted);
@@ -802,6 +855,18 @@ button.active {
   font-size: 11px;
   height: 28px;
   text-align: center;
+}
+/* Keep the center label out of intrinsic table column sizing. */
+.mid-label { position: relative; }
+.mid-label-text {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .waiting {
   color: var(--muted);
@@ -1081,3 +1146,5 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 .strategy-view-switch label:hover span { background: var(--hover); }
 .strategy-view-switch input:checked + span { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
 .strategy-view-switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.remembered-qty { opacity: 0.65; }

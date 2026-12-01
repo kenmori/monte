@@ -114,6 +114,37 @@ impl OrderManager {
             .collect()
     }
 
+    /// This strategy's orders on `instrument` that the venue's book shows:
+    /// accepted good-til-cancelled orders not yet filled, cancelled, or
+    /// expired, including one whose cancel or modify the venue has not
+    /// answered. A submit the venue has not acknowledged is not on it yet.
+    pub fn orders_on_venue_book<'a>(
+        &'a self,
+        instrument: &'a InstrumentId,
+    ) -> impl Iterator<Item = &'a LiveOrder> + 'a {
+        self.resting_order_ids_by_actor_instrument
+            .iter()
+            .filter(move |(key, _)| &key.instrument == instrument)
+            .flat_map(|(_, ids)| ids)
+            .filter_map(|internal_order_id| self.orders.get(internal_order_id))
+            .filter(|order| {
+                order.time_in_force == TimeInForce::Gtc
+                    && matches!(
+                        order.status,
+                        OrderStatus::Resting | OrderStatus::PendingCancel
+                    )
+            })
+    }
+
+    /// Whether any order can still fill: a resting order, including one
+    /// whose submit or cancel the venue has not answered, or an open IOC.
+    pub fn has_open_orders(&self) -> bool {
+        self.resting_order_ids_by_actor_instrument
+            .values()
+            .chain(self.open_ioc_ids_by_actor_instrument.values())
+            .any(|ids| !ids.is_empty())
+    }
+
     /// The actor's open IOC orders on `instrument`, per side: their unfilled
     /// quantity and their most aggressive limit.
     pub fn in_flight_ioc_for(&self, actor_id: &ActorId, instrument: &InstrumentId) -> InFlightIoc {

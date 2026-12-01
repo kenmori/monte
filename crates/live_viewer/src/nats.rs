@@ -4,13 +4,12 @@ use crate::state::{SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
+use algo_mm_market_data::instrument_list::{instrument_list_subjects, instruments_in_list};
 use algo_mm_market_data::live_consume::{
-    NatsClient, PermissionDenials, PermissionsViolation, envelope_instrument,
-    parse_market_data_envelope,
+    NatsClient, PermissionDenials, PermissionsViolation, parse_market_data_envelope,
 };
 use algo_mm_signals::{SignalGraph, SignalRegistry};
 use anyhow::Result;
-use std::collections::BTreeSet;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -40,55 +39,45 @@ pub(crate) fn nats_worker(config: ViewerConfig, shared: SharedState) {
     }
 }
 
-/// How long each discovery pass reads the live stream. Every message on the
-/// configured subjects crosses the link while it does, so it is brief.
-pub(crate) const DISCOVERY_WINDOW: Duration = Duration::from_secs(5);
-
-/// How often discovery looks again.
-const DISCOVERY_INTERVAL: Duration = Duration::from_secs(60);
-
-/// List the instruments live on the configured subjects: every
-/// [`DISCOVERY_INTERVAL`], read them for [`DISCOVERY_WINDOW`] on a connection
-/// of its own and note every instrument an envelope names. The ladder
-/// connection subscribes only to open ladders, so it cannot see the rest.
+/// List the instruments live on the configured subjects from the
+/// publishers' instrument lists, on a connection of its own that stays
+/// subscribed: every recorder sends its lists every couple of seconds, a few
+/// hundred bytes a second in all, so each one updates the picker as it
+/// arrives. The ladder connection subscribes only to open ladders, so it
+/// cannot see the rest. A publisher that sends no list, one that predates
+/// them, is not listed; reading the stream itself to find its instruments
+/// would bring megabytes a second across a tunnelled link.
 pub(crate) fn discovery_nats_worker(config: ViewerConfig, shared: SharedState) {
-    if config.subjects.is_empty() {
+    let list_subjects = instrument_list_subjects(&config.subjects);
+    if list_subjects.is_empty() {
         return;
     }
     loop {
-        match discover_live_instruments(&config, DISCOVERY_WINDOW) {
-            Ok(seen) => shared.note_live_instruments(seen),
+        match run_discovery_once(&config, &list_subjects, &shared) {
+            Ok(()) => eprintln!("LiveViewer instrument discovery connection closed"),
             Err(error) => eprintln!("LiveViewer instrument discovery failed: {error:#}"),
         }
-        thread::sleep(DISCOVERY_INTERVAL);
+        thread::sleep(Duration::from_secs(2));
     }
 }
 
-/// The instruments the envelopes on the configured subjects name within
-/// `window`.
-pub(crate) fn discover_live_instruments(
+/// Read the instrument lists on `list_subjects` until the connection ends,
+/// noting the instruments each names that the configured subjects match.
+pub(crate) fn run_discovery_once(
     config: &ViewerConfig,
-    window: Duration,
-) -> Result<BTreeSet<String>> {
+    list_subjects: &[String],
+    shared: &SharedState,
+) -> Result<()> {
     let mut client = NatsClient::connect(
         &config.nats_addr,
         "algo-mm-live-viewer-discovery",
-        &config.subjects,
+        list_subjects,
     )?;
     client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
-    let deadline = Instant::now() + window;
-    let mut seen = BTreeSet::new();
     let mut denials = PermissionDenials::default();
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(seen);
-        }
-        // A subject this identity may not read is logged; the others are
-        // still read.
-        let message = match client.next_message_timeout(remaining) {
-            Ok(Some(message)) => message,
-            Ok(None) => return Ok(seen),
+        let message = match client.next_message() {
+            Ok(message) => message,
             Err(error) => match PermissionsViolation::find(&error) {
                 Some(violation) => {
                     denials.log("LiveViewer instrument discovery", violation);
@@ -97,10 +86,18 @@ pub(crate) fn discover_live_instruments(
                 None => return Err(error),
             },
         };
-        // A heartbeat names nothing, and an envelope without an instrument is
-        // reported by the ladder that opens it.
-        if let Ok(Some(instrument)) = envelope_instrument(&message.payload) {
-            seen.insert(instrument.to_string());
+        match instruments_in_list(&message.payload, &config.subjects) {
+            Ok(Some(instruments)) => shared.note_live_instruments(
+                instruments
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+                    .collect(),
+            ),
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "LiveViewer instrument discovery: bad instrument list on {}: {error:#}",
+                message.subject
+            ),
         }
     }
 }

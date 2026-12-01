@@ -6,6 +6,7 @@ mod nats;
 mod state;
 mod strategy_history;
 mod strategy_log;
+mod trades;
 mod ui;
 
 use anyhow::Result;
@@ -39,3 +40,5 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod message_cost;

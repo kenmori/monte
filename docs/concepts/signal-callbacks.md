@@ -67,6 +67,7 @@ Step by step:
 | Reacts to cleanup-driven changes from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
 | Reacts to synthetic wall-clock events | `time_clock_interval_ns()` | `on_time_clock` (only on ticks of a clock with that interval) and `on_time_clock_cleanup` | `TimeClock` |
 | Reads the time of the event being applied | `now_subscribed()` | `on_now_changed`, reading `ctx.now_ns()` | `Now` |
+| Reads this strategy's own resting orders, which only a live strategy hands the graph | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice` with `exclude_own_orders` |
 
 ## Market-Data Callbacks
 
@@ -102,8 +103,8 @@ For each normalized book or trade update:
   `resolve_dependencies()`. The graph calls that once, after building the
   context and before any callback.
 - **Reads are direct.** A resolved `Dependency` carries the input's index in
-  `SignalContext`, so reads index the snapshot `Vec` instead of searching the
-  `BTreeMap<SignalId, usize>` each time.
+  `SignalContext`, so reads index the snapshot `Vec` instead of looking the
+  ID up in the signal index map each time.
 - **A scheduled Signal can get two callbacks in one visit:**
   1. `on_signal_update` if any dependency's value is dirty.
   2. `on_signal_valid_update` if any dependency's validity changed.

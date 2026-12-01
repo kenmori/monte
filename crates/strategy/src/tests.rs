@@ -284,6 +284,260 @@ fn runtime_allows_only_cancels_when_stopped_or_paused() {
     }
 }
 
+/// A runtime in `ReducePosition` with an Aggressor on `KURU1.MONUSDC`, whose
+/// venue sizes orders in 0.001s with a minimum order value of 10.
+fn reduce_position_runtime() -> StrategyRuntime {
+    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    state.mode = StrategyMode::ReducePosition;
+    let mut runtime = StrategyRuntime::new(state);
+    runtime.add_actor(
+        ActorSlot::new(
+            Box::new(sample_aggressor()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        )
+        .with_order_rules(OrderSizeRules {
+            size_units: Some(1_000.0),
+            min_notional: 10.0,
+            min_quantity: 0.0,
+        }),
+    );
+    runtime
+}
+
+fn marks_at(price: f64) -> BTreeMap<InstrumentId, f64> {
+    BTreeMap::from([
+        (InstrumentId::from("KURU1.MONUSDC"), price),
+        (InstrumentId::from("REF.MONUSDC"), price),
+    ])
+}
+
+#[test]
+fn reduce_position_stops_once_flat() {
+    let mut runtime = reduce_position_runtime();
+    runtime.set_position_for_instrument("KURU1.MONUSDC", 0.0);
+
+    runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+    assert_eq!(runtime.state.mode, StrategyMode::Stopped);
+    assert_eq!(
+        runtime
+            .state
+            .take_mode_changes()
+            .iter()
+            .map(ModeChange::message)
+            .collect::<Vec<_>>(),
+        vec!["strategy mode ReducePosition -> Stopped: flat in ReducePosition"],
+    );
+}
+
+/// A leftover no reducing order can trade counts as flat: under one step of
+/// the size grid, or worth less than the venue's minimum at the PnL mark.
+#[test]
+fn reduce_position_counts_an_untradable_leftover_as_flat() {
+    for (position, mark) in [(0.0004, 5.0), (-0.0004, 5.0), (1.999, 5.0), (-1.999, 5.0)] {
+        let mut runtime = reduce_position_runtime();
+        runtime.set_position_for_instrument("KURU1.MONUSDC", position);
+
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(mark)));
+
+        assert_eq!(
+            runtime.state.mode,
+            StrategyMode::Stopped,
+            "position {position} at {mark}"
+        );
+    }
+}
+
+#[test]
+fn reduce_position_keeps_reducing_a_tradable_position() {
+    for position in [2.0, -2.0, 1_000.0] {
+        let mut runtime = reduce_position_runtime();
+        runtime.set_position_for_instrument("KURU1.MONUSDC", position);
+
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+        assert_eq!(
+            runtime.state.mode,
+            StrategyMode::ReducePosition,
+            "position {position}"
+        );
+    }
+}
+
+/// Every instrument must be flat: a flat leg does not stop a strategy still
+/// holding another, which no Actor here can reduce.
+#[test]
+fn reduce_position_waits_for_every_instrument_to_be_flat() {
+    let mut runtime = reduce_position_runtime();
+    runtime.set_position_for_instrument("KURU1.MONUSDC", 0.0);
+    runtime.set_position_for_instrument("REF.MONUSDC", 1e-9);
+
+    runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+    assert_eq!(runtime.state.mode, StrategyMode::ReducePosition);
+}
+
+/// An order that can still fill could move the position off flat, which a
+/// strategy in `Stopped` mode would not reduce.
+#[test]
+fn reduce_position_waits_for_open_orders_before_stopping() {
+    let mut runtime = reduce_position_runtime();
+
+    runtime.stop_reduce_position_when_flat(true, Some(&marks_at(5.0)));
+    assert_eq!(runtime.state.mode, StrategyMode::ReducePosition);
+
+    runtime.stop_reduce_position_when_flat(false, None);
+    assert_eq!(runtime.state.mode, StrategyMode::ReducePosition);
+}
+
+#[test]
+fn only_reduce_position_stops_when_flat() {
+    for mode in [
+        StrategyMode::Normal,
+        StrategyMode::NormalPaused,
+        StrategyMode::ReducePositionPaused,
+        StrategyMode::NormalOutsideTradingHours,
+        StrategyMode::ReducePositionOutsideTradingHours,
+    ] {
+        let mut runtime = reduce_position_runtime();
+        runtime.state.mode = mode;
+
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+        assert_eq!(runtime.state.mode, mode);
+    }
+}
+
+/// A strategy in `ReducePosition` sells its long down to flat, then moves to
+/// `Stopped` at the next cycle, once its sell has filled.
+#[test]
+fn engine_stops_reduce_position_after_its_reducing_fill() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:engine",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "KURU1.MONUSDC",
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            { "id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC" }
+          ],
+          "feeds": [
+            { "instrument": "KURU1.MONUSDC" },
+            { "instrument": "REF.MONUSDC" }
+          ],
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01)
+            .with_strategy_id("Strategy:engine")
+            .with_starting_position("KURU1.MONUSDC", 400.0),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    engine
+        .strategy
+        .state
+        .set_mode(StrategyMode::ReducePosition, "operator");
+    seed_feeds(&mut engine);
+    for (timestamp, instrument, side, price) in [
+        (1, "REF.MONUSDC", Side::Buy, 99.0),
+        (2, "REF.MONUSDC", Side::Sell, 101.0),
+        (3, "KURU1.MONUSDC", Side::Buy, 99.0),
+        (4, "KURU1.MONUSDC", Side::Sell, 101.0),
+    ] {
+        engine
+            .on_book_update(
+                instrument,
+                BookUpdate::new(timestamp, side, price, 0.0, 10_000.0),
+            )
+            .unwrap();
+    }
+    let quote_cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(5, Side::Buy, 100.0, 99.0, 10_000.0),
+        )
+        .unwrap();
+
+    let [OrderRequest::Submit(sell)] = quote_cycle.order_requests.as_slice() else {
+        panic!("expected one submit, got {:?}", quote_cycle.order_requests);
+    };
+    assert_eq!((sell.side, sell.quantity), (Side::Sell, 400.0));
+    assert_eq!(engine.strategy.state.mode, StrategyMode::ReducePosition);
+    // The marks pausing it until the reference book was whole.
+    engine.take_mode_changes();
+
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 6,
+            internal_order_id: sell.internal_order_id.clone(),
+            venue_order_id: VenueOrderId::from("venue-sell-1"),
+            transaction_hash: None,
+        })
+        .unwrap();
+    engine
+        .on_order_event(OrderEvent::Filled {
+            timestamp: 7,
+            internal_order_id: sell.internal_order_id.clone(),
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Sell,
+            price: sell.price,
+            quantity: 400.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        })
+        .unwrap();
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
+        0.0
+    );
+
+    let cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(8, Side::Sell, 100.5, 101.0, 10_000.0),
+        )
+        .unwrap();
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert_eq!(cycle.metrics.unwrap().mode, StrategyMode::Stopped);
+    assert!(cycle.order_requests.is_empty());
+    assert_eq!(
+        engine
+            .take_mode_changes()
+            .iter()
+            .map(ModeChange::message)
+            .collect::<Vec<_>>(),
+        vec!["strategy mode ReducePosition -> Stopped: flat in ReducePosition"],
+    );
+}
+
 #[test]
 fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
@@ -779,7 +1033,12 @@ fn runtime_routes_order_events_to_owner_actor() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event),
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books(),
+            std::slice::from_ref(&event),
+            false
+        ),
         vec![OrderIntent::SubmitIoc {
             actor_id: ActorId::from("Actor:probe"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -793,7 +1052,12 @@ fn runtime_routes_order_events_to_owner_actor() {
     other_actor_event.actor_id = ActorId::from("Actor:other");
     assert!(
         runtime
-            .collect_actor_intents_from_order_event(&fair_values, &books(), &other_actor_event)
+            .collect_actor_intents_from_order_events(
+                &fair_values,
+                &books(),
+                std::slice::from_ref(&other_actor_event),
+                false
+            )
             .is_empty()
     );
 }
@@ -864,7 +1128,12 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books, &event),
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books,
+            std::slice::from_ref(&event),
+            false
+        ),
         vec![
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:kuru"),
@@ -922,7 +1191,12 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event),
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books(),
+            std::slice::from_ref(&event),
+            false
+        ),
         vec![OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q1"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -2851,6 +3125,43 @@ fn requote_after_buy_reject_with(
     reason: RejectReason,
     options: RuntimeBuildOptions,
 ) -> (StrategyEngine, StrategyEngineCycle, f64) {
+    let (mut engine, reject_cycle, buy_price) = reject_buy_quote(reason, options);
+    if engine.strategy.state.mode != StrategyMode::Stopped {
+        assert!(reject_cycle.order_intents.is_empty());
+        assert!(reject_cycle.order_requests.is_empty());
+    }
+
+    let same_price_cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Buy, 100.0001, 0.0, 10_000.0),
+        )
+        .unwrap();
+    (engine, same_price_cycle, buy_price)
+}
+
+/// Quote both sides, then reject the bid with `reason`. Returns the reject's
+/// cycle and the bid's price.
+fn reject_buy_quote(
+    reason: RejectReason,
+    options: RuntimeBuildOptions,
+) -> (StrategyEngine, StrategyEngineOrderEventCycle, f64) {
+    let (mut engine, buy_order_id, buy_price) = quote_with_ask_resting(options);
+    let reject_cycle = engine
+        .on_order_event(OrderEvent::Rejected {
+            timestamp: 6,
+            internal_order_id: buy_order_id,
+            reason,
+            transaction_hash: None,
+        })
+        .unwrap();
+    (engine, reject_cycle, buy_price)
+}
+
+/// A Quoter of 1000 with `drawdown_reduce` 500 and `drawdown_shutdown` 1500
+/// quotes both sides around 100, and the venue accepts its ask (venue order
+/// ID `ask`). Returns the pending bid's ID and price.
+fn quote_with_ask_resting(options: RuntimeBuildOptions) -> (StrategyEngine, InternalOrderId, f64) {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -2937,25 +3248,93 @@ fn requote_after_buy_reject_with(
         .unwrap();
     let buy_order_id = buy_request.internal_order_id.clone();
     let buy_price = buy_request.price;
-
-    let reject_cycle = engine
-        .on_order_event(OrderEvent::Rejected {
+    let sell_order_id = quote_cycle
+        .order_requests
+        .iter()
+        .find_map(|request| match request {
+            OrderRequest::Submit(request) if request.side == Side::Sell => {
+                Some(request.internal_order_id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    engine
+        .on_order_event(OrderEvent::Accepted {
             timestamp: 6,
-            internal_order_id: buy_order_id,
-            reason,
+            internal_order_id: sell_order_id,
+            venue_order_id: VenueOrderId::from("ask"),
             transaction_hash: None,
         })
         .unwrap();
-    assert!(reject_cycle.order_intents.is_empty());
-    assert!(reject_cycle.order_requests.is_empty());
+    (engine, buy_order_id, buy_price)
+}
 
-    let same_price_cycle = engine
-        .on_book_update(
-            "REF.MONUSDC",
-            BookUpdate::new(7, Side::Buy, 100.0001, 0.0, 10_000.0),
-        )
+/// A fill that takes drawdown past `drawdown_shutdown` stops the strategy and
+/// cancels the rest of its orders in the fill's own cycle, rather than leaving
+/// them resting until a valuation next moves.
+#[test]
+fn a_fill_past_drawdown_shutdown_cancels_the_rest_at_once() {
+    let (mut engine, buy_order_id, _) =
+        quote_with_ask_resting(RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine"));
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
+
+    // 1000 bought 2 above a fair value of about 100: drawdown about 2000.
+    let fill_cycle = engine
+        .on_order_event(OrderEvent::Filled {
+            timestamp: 7,
+            internal_order_id: buy_order_id,
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Buy,
+            price: 102.0,
+            quantity: 1000.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        })
         .unwrap();
-    (engine, same_price_cycle, buy_price)
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert_eq!(
+        fill_cycle.metrics.as_ref().map(|metrics| metrics.mode),
+        Some(StrategyMode::Stopped)
+    );
+    assert!(matches!(
+        fill_cycle.order_requests.as_slice(),
+        [OrderRequest::Cancel(cancel)] if cancel.venue_order_id == Some(VenueOrderId::from("ask"))
+    ));
+    assert_eq!(
+        fill_cycle.action_records[0].trigger_type,
+        ActionTriggerType::Fill
+    );
+}
+
+/// A reject that stops the strategy cancels the other Actors' orders in its
+/// own cycle. Only the rejected order's Actor handles the reject, and the
+/// next cycle sees no change of mode to evaluate the rest for, so without
+/// this the ask rested until the reference feed next moved.
+#[test]
+fn submit_reject_policy_stop_cancels_the_other_side_at_once() {
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_submit_reject_policy(SubmitRejectPolicyConfig {
+            actor_reject_threshold: 1,
+            ..SubmitRejectPolicyConfig::minimal_live()
+        });
+    let (engine, reject_cycle, _) = reject_buy_quote(
+        RejectReason::Reverted("transaction reverted".to_owned()),
+        options,
+    );
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert!(matches!(
+        reject_cycle.order_requests.as_slice(),
+        [OrderRequest::Cancel(cancel)] if cancel.venue_order_id == Some(VenueOrderId::from("ask"))
+    ));
+    assert_eq!(
+        reject_cycle.action_records[0].trigger_type,
+        ActionTriggerType::Rejected
+    );
 }
 
 #[test]
@@ -3144,6 +3523,8 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
             fair_signal.clone(),
         )]),
         resting_orders_dirty: true,
+        own_resting_order_instruments: Vec::new(),
+        own_resting_orders_dirty: true,
         held_for_unseeded_feeds: false,
         feed_indices,
         feeds_crossed,
@@ -4741,5 +5122,121 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
         Side::Sell,
         100.02,
         1000.0,
+    );
+}
+
+/// A Quoter whose venue cancels by venue order ID, so a submit it has not
+/// acknowledged cannot be cancelled. Its bid, at about 100.47, waits for
+/// its acknowledgement when the fair value falls to 100; the venue then
+/// reports the bid accepted and filled, as one transaction does that places
+/// an order crossing the book. Returns the two events.
+fn bid_accepted_and_filled_after_the_fair_value_fell() -> (StrategyEngine, [OrderEvent; 2]) {
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_cancel_identifier(CancelOrderIdentifier::VenueOrderId);
+    let (mut engine, bid_id, bid_price) = quote_with_ask_resting(options);
+    let fell = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Buy, 100.0, 10_000.0, 0.0),
+        )
+        .unwrap();
+    assert!(
+        fell.order_requests
+            .iter()
+            .all(|request| request.internal_order_id() != &bid_id),
+        "an unacknowledged bid cannot be cancelled"
+    );
+    let events = [
+        OrderEvent::Accepted {
+            timestamp: 8,
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid"),
+            transaction_hash: None,
+        },
+        OrderEvent::Filled {
+            timestamp: 8,
+            internal_order_id: bid_id,
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Buy,
+            price: bid_price,
+            quantity: 1000.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        },
+    ];
+    (engine, events)
+}
+
+fn buy_submit_prices(requests: &[OrderRequest]) -> Vec<f64> {
+    requests
+        .iter()
+        .filter_map(|request| match request {
+            OrderRequest::Submit(submit) if submit.side == Side::Buy => Some(submit.price),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Handled one at a time, the acknowledgement alone runs the Quoter, which
+/// cancels the bid the fill that follows has already ended, and bids again
+/// as if it had bought nothing.
+#[test]
+fn an_accept_handled_alone_acts_on_an_order_its_fill_already_ended() {
+    let (mut engine, [accepted, filled]) = bid_accepted_and_filled_after_the_fair_value_fell();
+    let bid_id = accepted.internal_order_id().clone();
+
+    let accepted_cycle = engine.on_order_event(accepted).unwrap();
+    engine.on_order_event(filled).unwrap();
+
+    assert!(accepted_cycle.order_requests.iter().any(|request| matches!(
+        request,
+        OrderRequest::Cancel(cancel) if cancel.internal_order_id == bid_id
+    )));
+    assert_eq!(
+        buy_submit_prices(&accepted_cycle.order_requests),
+        vec![99.98]
+    );
+}
+
+/// Polled together, the acknowledgement and the fill are both applied before
+/// the Quoter runs, once: it leaves the filled bid alone and bids again
+/// skewed for the 1000 it bought, below the 99.98 it bids flat.
+#[test]
+fn an_accept_and_fill_polled_together_run_the_actors_once_after_both() {
+    let (mut engine, events) = bid_accepted_and_filled_after_the_fair_value_fell();
+    let bid_id = events[0].internal_order_id().clone();
+
+    let cycles = engine.on_order_events(events.to_vec()).unwrap();
+
+    assert_eq!(cycles.len(), 2);
+    assert_eq!(
+        cycles[0].applied_order_event.as_ref(),
+        Some(&events[0]),
+        "each event keeps its own cycle for its response"
+    );
+    assert!(cycles[0].order_requests.is_empty());
+    assert!(cycles[0].action_records.is_empty());
+    let requests = &cycles[1].order_requests;
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.internal_order_id() != &bid_id),
+        "{requests:?}"
+    );
+    assert_eq!(buy_submit_prices(requests), vec![99.97]);
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
+        1000.0
+    );
+    assert!(
+        cycles[1]
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::Fill)
     );
 }

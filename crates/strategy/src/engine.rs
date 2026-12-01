@@ -18,7 +18,8 @@ use algo_mm_post_trade::{
     ActionRecord, ActionTriggerType, BboRecord, DecisionContextRecord, FillRecord, SignalRecord,
 };
 use algo_mm_signals::{
-    BuildError as SignalGraphBuildError, SignalNotification, SignalRegistry, SignalSnapshot,
+    BuildError as SignalGraphBuildError, OwnRestingOrders, SignalNotification, SignalRegistry,
+    SignalSnapshot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,6 +61,13 @@ pub struct StrategyEngine {
     /// `take_order_minimum_notices`, which wants the last market data cycle's
     /// values and runs only after one (they are as old as that cycle).
     pub(crate) fair_values_scratch: BTreeMap<SignalId, SignalSnapshot>,
+    /// The instruments a signal reads our own resting orders on, handed to
+    /// the graph before each market data packet and clock tick. Empty unless
+    /// the books show our orders (`RuntimeBuildOptions::feeds_show_own_orders`).
+    pub(crate) own_resting_order_instruments: Vec<InstrumentId>,
+    /// Set when our orders may have changed since they were last handed to
+    /// the graph, so a packet that follows none skips the handoff.
+    pub(crate) own_resting_orders_dirty: bool,
     #[cfg(feature = "profiling")]
     pub(crate) profile: StrategyEngineProfile,
 }
@@ -197,6 +205,11 @@ impl StrategyEngine {
 
         let feed_indices = FeedIndices::new(&market_data);
         let feeds_crossed = vec![false; market_data.feeds.len()];
+        let own_resting_order_instruments = if options.feeds_show_own_orders {
+            market_data.own_resting_order_instruments()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             market_data,
             strategy,
@@ -214,6 +227,8 @@ impl StrategyEngine {
             rate_limit_backoff: RateLimitBackoff::default(),
             last_deadline_ns: None,
             fair_values_scratch: BTreeMap::new(),
+            own_resting_order_instruments,
+            own_resting_orders_dirty: true,
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
                     config,
@@ -298,7 +313,11 @@ impl StrategyEngine {
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
-        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
+        let own_order_notifications = self.sync_own_resting_orders();
+        let signal_notifications = with_own_order_notifications(
+            own_order_notifications,
+            self.market_data.on_packet_signal_notifications(packet),
+        );
         let mut strategy_cycle = self.collect_cycle(
             signal_notifications,
             timestamp,
@@ -332,7 +351,11 @@ impl StrategyEngine {
         intervals_ns: &[Timestamp],
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-        let signal_notifications = self.market_data.on_time_clock(timestamp, intervals_ns);
+        let own_order_notifications = self.sync_own_resting_orders();
+        let signal_notifications = with_own_order_notifications(
+            own_order_notifications,
+            self.market_data.on_time_clock(timestamp, intervals_ns),
+        );
         // Live, the tick is stamped with when this process fired it, which
         // `on_time_clock` has just made `now_ns`.
         let timestamp = self.market_data.cycle_timestamp(timestamp);
@@ -401,7 +424,11 @@ impl StrategyEngine {
         } else {
             let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
+            let own_order_notifications = self.sync_own_resting_orders();
+            let signal_notifications = with_own_order_notifications(
+                own_order_notifications,
+                self.market_data.on_packet_signal_notifications(packet),
+            );
             let mut strategy_cycle = self.collect_cycle(
                 signal_notifications,
                 timestamp,
@@ -704,15 +731,119 @@ impl StrategyEngine {
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineOrderEventCycle, OrderManagerError> {
+        let mut cycles = self.on_order_events_with_context(vec![event], fair_values, books)?;
+        Ok(cycles.pop().expect("one cycle per order event"))
+    }
+
+    pub fn on_order_events(
+        &mut self,
+        events: Vec<OrderEvent>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, OrderManagerError> {
+        let fair_values = self.signal_snapshots();
+        let books = self.aggregate_books();
+        self.on_order_events_with_context(events, &fair_values, &books)
+    }
+
+    /// Applies every event, in order, then runs the Actors once on the state
+    /// after all of them. The events are all known by now, as a venue that
+    /// fills an order in the transaction that places it reports both at
+    /// once: running the Actors after each would act on an order the next
+    /// event already filled or ended.
+    ///
+    /// Returns a cycle per event. The Actors' intents, requests, and action
+    /// records are on the last one, timed at the last applied event and
+    /// triggered by the last fill, or else by the last applied event.
+    pub fn on_order_events_with_context(
+        &mut self,
+        events: Vec<OrderEvent>,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, OrderManagerError> {
         #[cfg(feature = "profiling")]
         let order_event_start = profile_start(self.profile.enabled());
+        let prior_mode = self.strategy.state.mode;
+        let mut cycles = Vec::with_capacity(events.len());
+        let mut actor_order_events = Vec::new();
+        let mut last_applied: Option<OrderEvent> = None;
+        let mut last_fill: Option<OrderEvent> = None;
+        for event in events {
+            let (cycle, actor_order_event) = self.apply_order_event(event, fair_values, books)?;
+            if let Some(applied_order_event) = &cycle.applied_order_event {
+                if matches!(applied_order_event, OrderEvent::Filled { .. }) {
+                    last_fill = Some(applied_order_event.clone());
+                }
+                last_applied = Some(applied_order_event.clone());
+            }
+            actor_order_events.extend(actor_order_event);
+            cycles.push(cycle);
+        }
+        if let Some(last_applied) = last_applied {
+            let timestamp = last_applied.timestamp();
+            // A fill is what makes every Actor re-evaluate, so it is the
+            // trigger of a group that has one.
+            let trigger_event = last_fill.unwrap_or(last_applied);
+            // Only the orders' Actors would otherwise run (every Actor on a
+            // fill), and no later cycle forces the others to evaluate: it
+            // would see no change of mode. So every Actor sees one now.
+            let mode_changed = self.strategy.state.mode != prior_mode;
+            self.sync_resting_orders_if_dirty();
+            #[cfg(feature = "profiling")]
+            let actor_start = profile_start(self.profile.enabled());
+            // While a feed that was valid is invalid, no Actor runs. An order
+            // that has just become cancelable, such as a submit acknowledged
+            // after the feed went invalid, is cancelled instead.
+            let order_intents = if self.feed_invalid_since_seen_valid {
+                self.cancel_all_intents()
+            } else {
+                self.strategy.collect_actor_intents_from_order_events(
+                    fair_values,
+                    books,
+                    &actor_order_events,
+                    mode_changed,
+                )
+            };
+            #[cfg(feature = "profiling")]
+            record_profile_counter(&mut self.profile.actor_intents, actor_start);
+            #[cfg(feature = "profiling")]
+            let order_manager_start = profile_start(self.profile.enabled());
+            let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+            #[cfg(feature = "profiling")]
+            record_profile_counter(
+                &mut self.profile.order_manager_apply_intents,
+                order_manager_start,
+            );
+            let action_records = self.action_records_for_requests_from(
+                &order_requests,
+                fair_values,
+                books,
+                ActionTriggerType::from_order_event(&trigger_event),
+            );
+            self.sync_resting_orders_if_dirty();
+            let last = cycles.last_mut().expect("an applied event has a cycle");
+            last.order_intents = order_intents;
+            last.order_requests = order_requests;
+            last.action_records = action_records;
+        }
+        #[cfg(feature = "profiling")]
+        record_profile_counter(&mut self.profile.order_event_cycle, order_event_start);
+        Ok(cycles)
+    }
+
+    /// Applies `event` to the order manager, position, and stop rules, and
+    /// returns its cycle, with no Actor output yet, and the event the order's
+    /// Actor is to see.
+    fn apply_order_event(
+        &mut self,
+        event: OrderEvent,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Result<(StrategyEngineOrderEventCycle, Option<ActorOrderEvent>), OrderManagerError> {
         let timestamp = event.timestamp();
         let response_order_event = event.clone();
         let applied_order_event = self.order_manager.apply_order_event(event)?;
-        let mut order_intents = Vec::new();
-        let mut order_requests = Vec::new();
-        let mut action_records = Vec::new();
+        let mut metrics = None;
         let mut fill_record = None;
+        let mut actor_order_event = None;
         let response_bbo = self
             .order_manager
             .live_order(response_order_event.internal_order_id())
@@ -769,54 +900,27 @@ impl StrategyEngine {
                 );
             }
             fill_record = self.fill_record_for(applied_order_event, &order, fair_values, books);
-            let actor_order_event = actor_order_event_from_execution(applied_order_event, &order);
-            self.sync_resting_orders_if_dirty();
-            #[cfg(feature = "profiling")]
-            let actor_start = profile_start(self.profile.enabled());
-            // While a feed that was valid is invalid, no Actor runs. An order
-            // that has just become cancelable, such as a submit acknowledged
-            // after the feed went invalid, is cancelled instead.
-            order_intents = if self.feed_invalid_since_seen_valid {
-                self.cancel_all_intents()
-            } else {
-                self.strategy.collect_actor_intents_from_order_event(
-                    fair_values,
-                    books,
-                    &actor_order_event,
-                )
-            };
-            #[cfg(feature = "profiling")]
-            record_profile_counter(&mut self.profile.actor_intents, actor_start);
-            #[cfg(feature = "profiling")]
-            let order_manager_start = profile_start(self.profile.enabled());
-            order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
-            #[cfg(feature = "profiling")]
-            record_profile_counter(
-                &mut self.profile.order_manager_apply_intents,
-                order_manager_start,
-            );
-            action_records = self.action_records_for_requests_from(
-                &order_requests,
-                fair_values,
-                books,
-                ActionTriggerType::from_order_event(applied_order_event),
-            );
-            self.sync_resting_orders_if_dirty();
+            // Marked before the Actors run, so a fill that takes drawdown past
+            // a limit changes the mode they see.
+            metrics = Some(self.mark_to_fair_value_from(fair_values, timestamp));
+            actor_order_event = Some(actor_order_event_from_execution(
+                applied_order_event,
+                &order,
+            ));
         }
-        let metrics = self.mark_to_fair_value_from(fair_values, timestamp);
+        let metrics =
+            metrics.unwrap_or_else(|| self.mark_to_fair_value_from(fair_values, timestamp));
         let cycle = StrategyEngineOrderEventCycle {
             response_order_event: Some(response_order_event),
             applied_order_event,
             metrics,
             response_bbo,
-            order_intents,
-            order_requests,
-            action_records,
+            order_intents: Vec::new(),
+            order_requests: Vec::new(),
+            action_records: Vec::new(),
             fill_record,
         };
-        #[cfg(feature = "profiling")]
-        record_profile_counter(&mut self.profile.order_event_cycle, order_event_start);
-        Ok(cycle)
+        Ok((cycle, actor_order_event))
     }
 
     fn collect_cycle(
@@ -857,9 +961,14 @@ impl StrategyEngine {
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
         let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);
         // After the marks, whose pause and resume it overrides, and before the
-        // Actors, so they see the mode it sets. Only here: a change of mode
-        // must evaluate every Actor, which an order event's cycle does not.
+        // Actors, so they see the mode it sets. Only here: an order event's
+        // cycle is for that order, and a boundary is not one of its events.
         self.strategy.state.apply_trading_hours(timestamp);
+        // After the marks too, which may have just entered `ReducePosition`.
+        self.strategy.stop_reduce_position_when_flat(
+            self.order_manager.has_open_orders(),
+            pnl_mark_values.as_ref(),
+        );
         let metrics = metrics.map(|metrics| StrategyMetrics {
             mode: self.strategy.state.mode,
             ..metrics
@@ -1284,8 +1393,36 @@ impl StrategyEngine {
         books
     }
 
+    /// Hands the graph this strategy's orders the venue's book shows on each
+    /// instrument a signal reads them on, before a market data packet or
+    /// clock tick, when they may have changed since the last handoff. They
+    /// change only when an order event or a request is applied, so most
+    /// packets skip it. A signal that excludes them sees each change at the
+    /// next packet or tick, together with the book that by then usually
+    /// shows it. Handing them over within the order event's own cycle would
+    /// not help: that cycle reads the fair values from before the event.
+    fn sync_own_resting_orders(&mut self) -> Vec<SignalNotification> {
+        // No signal excludes our orders: nothing to hand over, ever.
+        if self.own_resting_order_instruments.is_empty()
+            || !std::mem::take(&mut self.own_resting_orders_dirty)
+        {
+            return Vec::new();
+        }
+        let mut notifications = Vec::new();
+        for instrument in &self.own_resting_order_instruments {
+            let orders = OwnRestingOrders::from_orders(
+                self.order_manager
+                    .orders_on_venue_book(instrument)
+                    .map(|order| (order.side, order.price, order.remaining_quantity)),
+            );
+            notifications.extend(self.market_data.set_own_resting_orders(instrument, orders));
+        }
+        notifications
+    }
+
     fn mark_resting_orders_dirty(&mut self) {
         self.resting_orders_dirty = true;
+        self.own_resting_orders_dirty = true;
     }
 
     fn sync_resting_orders_if_dirty(&mut self) {
@@ -1443,6 +1580,18 @@ impl StrategyEngine {
     }
 }
 
+/// The event's notifications, led by those our orders' handoff made. Almost
+/// always there are none, and the event's are returned as they are.
+fn with_own_order_notifications(
+    own_order_notifications: Vec<SignalNotification>,
+    mut event_notifications: Vec<SignalNotification>,
+) -> Vec<SignalNotification> {
+    if !own_order_notifications.is_empty() {
+        event_notifications.splice(0..0, own_order_notifications);
+    }
+    event_notifications
+}
+
 fn pnl_mark_signals_for_config(
     config: &StrategyConfig,
     options: &RuntimeBuildOptions,
@@ -1580,3 +1729,7 @@ mod rate_limit_tests;
 
 #[path = "engine_deadline.rs"]
 mod deadline;
+
+#[cfg(test)]
+#[path = "engine_own_orders_tests.rs"]
+mod own_orders_tests;

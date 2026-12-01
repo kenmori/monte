@@ -7,8 +7,9 @@ use crate::http::{
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy, ViewerStrategyMarkout};
 use crate::strategy_history::{HISTORY_CAPACITY, HISTORY_SAMPLE_INTERVAL_NS};
 use crate::strategy_log::StrategyLogBatch;
+use crate::trades::{LadderTrade, RecentTrades, TRADE_FADE};
 use crate::ui::{INDEX_HTML, index_html_from_source};
-use algo_mm_core::InstrumentId;
+use algo_mm_core::{InstrumentId, Side};
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::parse_market_data_envelope;
 use algo_mm_signals::{SignalGraph, SignalRegistry};
@@ -674,47 +675,114 @@ fn live_instruments_are_listed_until_unseen_for_the_ttl() {
     assert!(shared.snapshot().available_instruments.is_empty());
 }
 
-/// Discovery reads every configured subject for its window and lists the
-/// instrument each envelope names, a heartbeat or a bad payload aside.
-#[test]
-fn discovery_lists_the_instruments_envelopes_name() {
+/// Accept a discovery connection and read its handshake: the subjects it
+/// subscribes to, in order.
+fn accept_discovery(
+    listener: &TcpListener,
+) -> (
+    std::net::TcpStream,
+    std::io::BufReader<std::net::TcpStream>,
+    Vec<String>,
+) {
     use std::io::{BufRead, BufReader};
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut config = test_config();
-    config.nats_addr = listener.local_addr().unwrap().to_string();
-    let worker = std::thread::spawn(move || {
-        crate::nats::discover_live_instruments(&config, Duration::from_millis(500))
-    });
     let (mut socket, _) = listener.accept().unwrap();
     socket.write_all(b"INFO {}\r\n").unwrap();
     let mut reader = BufReader::new(socket.try_clone().unwrap());
-    let mut read_line = || {
+    let mut subscribed = Vec::new();
+    loop {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
-        line.trim().to_owned()
-    };
-    assert!(read_line().starts_with("CONNECT "));
-    assert_eq!(read_line(), "SUB md.*.*.* 1");
-    assert_eq!(read_line(), "PING");
-    let payloads = [
-        json!({"exchange": "KURU", "instrument": "MONUSDC", "updates": []}),
-        json!({"exchange": "PERPL", "instrument": "PERPL.SOLAUSDP", "updates": [{"type": "Unknown"}]}),
-        json!({"packet_type": "Heartbeat", "exchange": "OKX", "instrument": "OKX.BTCUSDTP"}),
-        json!({"exchange": "OKX"}),
-        json!({"exchange": "KURU", "instrument": "MONUSDC", "updates": []}),
-    ];
-    for payload in payloads {
-        let payload = payload.to_string();
-        write!(
-            socket,
-            "MSG md.x.y.default 1 {}\r\n{payload}\r\n",
-            payload.len()
-        )
-        .unwrap();
+        match line.trim() {
+            "PING" => return (socket, reader, subscribed),
+            line if line.starts_with("CONNECT ") => {}
+            line => subscribed.push(line.to_owned()),
+        }
     }
-    assert_eq!(
-        worker.join().unwrap().unwrap(),
-        ["KURU1.MONUSDC".to_owned(), "PERPL.SOLAUSDP".to_owned()].into()
+}
+
+fn send_msg(socket: &mut std::net::TcpStream, subject: &str, payload: serde_json::Value) {
+    let payload = payload.to_string();
+    write!(socket, "MSG {subject} 1 {}\r\n{payload}\r\n", payload.len()).unwrap();
+}
+
+/// Discovery stays subscribed to the publishers' instrument lists, notes
+/// each as it arrives, keeps the markets the configured subjects match, and
+/// never subscribes to the stream itself.
+#[test]
+fn discovery_stays_subscribed_to_the_publishers_instrument_lists() {
+    use algo_mm_market_data::instrument_list::instrument_list_subjects;
+    use std::io::BufRead;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = test_config();
+    config.nats_addr = listener.local_addr().unwrap().to_string();
+    config.subjects = vec!["md.*.*.default".into()];
+    let shared = SharedState::new(config.clone());
+    let worker = {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let lists = instrument_list_subjects(&config.subjects);
+            crate::nats::run_discovery_once(&config, &lists, &shared)
+        })
+    };
+    let (mut socket, mut reader, subscribed) = accept_discovery(&listener);
+    assert_eq!(subscribed, ["SUB md.*.instruments 1"]);
+    let market = |subject: &str, exchange: &str, instrument: &str| json!({"subject": subject, "exchange": exchange, "instrument": instrument});
+    let listed = || shared.snapshot().available_instruments;
+    let wait_for = |expected: &[&str]| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while listed() != expected {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "listed {:?}",
+                listed()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    send_msg(
+        &mut socket,
+        "md.kuru.instruments",
+        json!({"packet_type": "Heartbeat", "instruments": [
+            market("md.kuru.monusdc.default", "KURU", "MONUSDC"),
+            market("md.kuru.ethusdc.proposed", "KURU", "ETHUSDC"),
+        ]}),
+    );
+    // A proposed-only market is not on the configured subjects.
+    wait_for(&["KURU1.MONUSDC"]);
+    send_msg(
+        &mut socket,
+        "md.okx.instruments",
+        json!({"packet_type": "Heartbeat"}),
+    );
+    send_msg(&mut socket, "md.okx.instruments", json!("not a list"));
+    send_msg(
+        &mut socket,
+        "md.perpl.instruments",
+        json!({"packet_type": "Heartbeat", "instruments": [
+            market("md.perpl.solausdp.default", "PERPL", "PERPL.SOLAUSDP"),
+        ]}),
+    );
+    wait_for(&["KURU1.MONUSDC", "PERPL.SOLAUSDP"]);
+    // Still subscribed: a list long after the first is noted too.
+    std::thread::sleep(Duration::from_millis(300));
+    send_msg(
+        &mut socket,
+        "md.okx.instruments",
+        json!({"packet_type": "Heartbeat", "instruments": [
+            market("md.okx.btcusdtp.default", "OKX", "BTCUSDTP"),
+        ]}),
+    );
+    wait_for(&["KURU1.MONUSDC", "OKX.BTCUSDTP", "PERPL.SOLAUSDP"]);
+
+    // The server goes away; discovery reports it, having subscribed to
+    // nothing but the lists.
+    socket.shutdown(std::net::Shutdown::Both).unwrap();
+    assert!(worker.join().unwrap().is_err());
+    let rest: Vec<String> = reader.by_ref().lines().map_while(Result::ok).collect();
+    assert!(
+        rest.iter().all(|line| !line.starts_with("SUB ")),
+        "{rest:?}"
     );
 }
 
@@ -1219,4 +1287,274 @@ fn a_payload_that_never_lands_fails_at_the_payload_read_timeout() {
     assert!(error.contains("failed to read NATS payload"), "{error}");
     tx.send(()).unwrap();
     server.join().unwrap();
+}
+
+#[test]
+fn recent_full_fills_reach_the_viewer_snapshot_separately_from_open_orders() {
+    let shared = SharedState::new(test_config());
+    let mut status = strategy_status("session-1", 10, "Normal");
+    assert!(status.recently_filled_orders.is_empty());
+    let order = json!({
+        "internal_order_id": "order-1", "venue_order_id": null,
+        "actor_id": "quoter", "instrument": "TEST.USD", "side": "buy",
+        "order_type": "limit", "time_in_force": "gtc", "price": 10.0,
+        "quantity": 4000.0, "remaining_quantity": 0.0, "filled_quantity": 4000.0,
+        "fee_quote": 0.0, "status": "filled",
+        "created_timestamp": 1, "updated_timestamp": status.timestamp_ns
+    });
+    status
+        .recently_filled_orders
+        .push(serde_json::from_value(order.clone()).unwrap());
+    shared.apply_strategy(status);
+    let snapshot = serde_json::to_value(shared.snapshot()).unwrap();
+    assert_eq!(
+        snapshot["strategies"][0]["recently_filled_orders"][0],
+        order
+    );
+    assert_eq!(snapshot["strategies"][0]["active_orders"], json!([]));
+    shared.apply_strategy(strategy_status("session-2", 1, "Normal"));
+    assert!(
+        shared.snapshot().strategies[0]
+            .recently_filled_orders
+            .is_empty()
+    );
+}
+
+fn trade_envelope(trades: serde_json::Value) -> serde_json::Value {
+    let mut updates = vec![json!({
+        "type": "BookSnapshot",
+        "bids": [{"price": 1.25, "quantity": 3.0}],
+        "asks": [{"price": 1.26, "quantity": 4.0}]
+    })];
+    updates.extend(trades.as_array().unwrap().iter().cloned());
+    json!({
+        "schema_version": 1,
+        "feed_id": "COINBASE.MONUSD.default",
+        "exchange": "COINBASE",
+        "instrument": "MONUSD",
+        "channel": "default",
+        "event_ts_ns": 1780000000000000000_u64,
+        "updates": updates
+    })
+}
+
+#[test]
+fn trades_reach_the_snapshot_by_their_aggressor_side() {
+    let registry = SignalRegistry::with_builtins();
+    let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
+    let shared = SharedState::new(test_config());
+    let payload = trade_envelope(json!([
+        {"type": "Trade", "side": "sell", "price": 1.25, "quantity": 1.0, "trade_id": "1"},
+        {"type": "Trade", "side": "sell", "price": 1.25, "quantity": 0.5, "trade_id": "2"},
+        {"type": "Trade", "side": "buy", "price": 1.26, "quantity": 2.0, "trade_id": "3"}
+    ]));
+    let envelope = parse_market_data_envelope(payload.to_string().as_bytes())
+        .unwrap()
+        .unwrap();
+    shared.apply_books(apply_envelope(envelope, &mut engine, 10).unwrap().unwrap());
+
+    let snapshot = serde_json::to_value(shared.snapshot()).unwrap();
+    let trades = snapshot["books"][0]["trades"].as_array().unwrap();
+    let levels: Vec<_> = trades
+        .iter()
+        .map(|level| {
+            (
+                level["side"].as_str().unwrap(),
+                level["price"].as_f64().unwrap(),
+                level["quantity"].as_f64().unwrap(),
+                level["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // Totals keep the aggressor's side: a sell hit the bid at 1.25 and a buy
+    // lifted the offer at 1.26.
+    assert_eq!(levels, [("buy", 1.26, 2.0, 1), ("sell", 1.25, 1.5, 2)]);
+    assert!(trades[0]["last_trade_unix_ms"].as_u64().unwrap() > 0);
+
+    shared.clear_books_except(&Default::default());
+    assert!(shared.snapshot().books.is_empty());
+}
+
+#[test]
+fn a_trade_level_adds_up_until_it_goes_a_fade_without_trading() {
+    let trade = |price: f64, quantity: f64| LadderTrade {
+        instrument: "COINBASE.MONUSD".to_owned(),
+        side: Side::Buy,
+        price,
+        quantity,
+    };
+    let fade = TRADE_FADE.as_millis();
+    let mut trades = RecentTrades::default();
+    let quantities = |trades: &RecentTrades, now: u128| -> Vec<(f64, f64, u64)> {
+        trades
+            .levels("COINBASE.MONUSD", now)
+            .iter()
+            .map(|level| (level.price, level.quantity, level.count))
+            .collect()
+    };
+
+    trades.record(&[trade(1.0, 2.0)], 1_000);
+    trades.record(&[trade(2.0, 5.0)], 1_500);
+    // Each trade restarts its level's fade, so the total keeps growing.
+    trades.record(&[trade(1.0, 3.0)], 1_000 + fade - 1);
+    assert_eq!(
+        quantities(&trades, 1_000 + fade - 1),
+        [(1.0, 5.0, 2), (2.0, 5.0, 1)]
+    );
+    // The level at 2.0 has gone a whole fade without a trade.
+    assert_eq!(quantities(&trades, 1_500 + fade), [(1.0, 5.0, 2)]);
+    // Once faded, a level starts again from zero, even before anything
+    // prunes it.
+    trades.record(&[trade(1.0, 1.0)], 1_000 + 2 * fade);
+    assert_eq!(quantities(&trades, 1_000 + 2 * fade), [(1.0, 1.0, 1)]);
+    assert!(
+        trades
+            .levels("COINBASE.MONUSD", 1_000 + 3 * fade)
+            .is_empty()
+    );
+    assert!(trades.levels("OTHER.MONUSD", 1_000 + 2 * fade).is_empty());
+}
+
+#[test]
+fn trades_inside_the_spread_total_the_side_that_traded_there_last() {
+    let trade = |side: Side, price: f64, quantity: f64| LadderTrade {
+        instrument: "COINBASE.MONUSD".to_owned(),
+        side,
+        price,
+        quantity,
+    };
+    let fade = TRADE_FADE.as_millis();
+    let mut trades = RecentTrades::default();
+    let inside = |trades: &mut RecentTrades, now: u128| {
+        trades
+            .inside_spread("COINBASE.MONUSD", 1.0, 2.0, now)
+            .map(|total| {
+                (
+                    total.side,
+                    total.quantity,
+                    total.count,
+                    total.last_trade_unix_ms,
+                )
+            })
+    };
+
+    assert_eq!(inside(&mut trades, 1_000), None);
+    // The touch and beyond are not inside the spread.
+    trades.record(
+        &[trade(Side::Buy, 2.0, 9.0), trade(Side::Sell, 1.0, 9.0)],
+        1_000,
+    );
+    assert_eq!(inside(&mut trades, 1_000), None);
+    trades.record(&[trade(Side::Buy, 1.5, 2.0)], 1_100);
+    trades.record(&[trade(Side::Buy, 1.6, 3.0)], 1_200);
+    assert_eq!(inside(&mut trades, 1_200), Some(("buy", 5.0, 2, 1_200)));
+    // A sell there ends the buys' total at once.
+    trades.record(&[trade(Side::Sell, 1.4, 1.0)], 1_300);
+    assert_eq!(inside(&mut trades, 1_300), Some(("sell", 1.0, 1, 1_300)));
+    // A buy after it counts alone, though its level's own total still holds
+    // the buy before the sell.
+    trades.record(&[trade(Side::Buy, 1.5, 4.0)], 1_400);
+    assert_eq!(inside(&mut trades, 1_400), Some(("buy", 4.0, 1, 1_400)));
+    let level = trades
+        .levels("COINBASE.MONUSD", 1_400)
+        .into_iter()
+        .find(|level| level.price == 1.5)
+        .unwrap();
+    assert_eq!((level.quantity, level.count), (6.0, 2));
+    // Trades in one packet keep their order.
+    trades.record(
+        &[trade(Side::Buy, 1.6, 1.0), trade(Side::Sell, 1.4, 2.0)],
+        1_500,
+    );
+    assert_eq!(inside(&mut trades, 1_500), Some(("sell", 2.0, 1, 1_500)));
+    assert_eq!(
+        inside(&mut trades, 1_400 + fade),
+        Some(("sell", 2.0, 1, 1_500))
+    );
+    assert_eq!(inside(&mut trades, 1_500 + fade), None);
+
+    // A total a sell ended stays ended after the sell fades, even while its
+    // level's own total goes on.
+    trades.record(&[trade(Side::Buy, 1.5, 2.0)], 10_000);
+    trades.record(&[trade(Side::Sell, 1.4, 1.0)], 10_100);
+    assert_eq!(inside(&mut trades, 10_100), Some(("sell", 1.0, 1, 10_100)));
+    trades.record(&[trade(Side::Buy, 1.5, 3.0)], 12_000);
+    assert_eq!(
+        inside(&mut trades, 10_100 + fade),
+        Some(("buy", 3.0, 1, 12_000))
+    );
+    // Prices outside the spread given are left out.
+    assert_eq!(
+        trades.inside_spread("COINBASE.MONUSD", 1.5, 2.0, 12_000),
+        None
+    );
+}
+
+#[test]
+fn the_snapshot_totals_trades_inside_the_spread() {
+    let registry = SignalRegistry::with_builtins();
+    let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
+    let shared = SharedState::new(test_config());
+    let payload = trade_envelope(json!([
+        {"type": "Trade", "side": "buy", "price": 1.255, "quantity": 1.0, "trade_id": "1"},
+        {"type": "Trade", "side": "buy", "price": 1.256, "quantity": 0.5, "trade_id": "2"},
+        {"type": "Trade", "side": "buy", "price": 1.26, "quantity": 2.0, "trade_id": "3"}
+    ]));
+    let envelope = parse_market_data_envelope(payload.to_string().as_bytes())
+        .unwrap()
+        .unwrap();
+    shared.apply_books(apply_envelope(envelope, &mut engine, 10).unwrap().unwrap());
+
+    let snapshot = serde_json::to_value(shared.snapshot()).unwrap();
+    let total = &snapshot["books"][0]["spread_trades"];
+    assert_eq!(total["side"], "buy");
+    assert_eq!(total["quantity"], 1.5);
+    assert_eq!(total["count"], 2);
+    // Each level still reaches the page too.
+    assert_eq!(snapshot["books"][0]["trades"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn a_trade_on_the_other_side_replaces_a_prices_total_at_once() {
+    let trade = |side: Side, price: f64, quantity: f64| LadderTrade {
+        instrument: "COINBASE.MONUSD".to_owned(),
+        side,
+        price,
+        quantity,
+    };
+    let mut trades = RecentTrades::default();
+    let levels = |trades: &RecentTrades, now: u128| -> Vec<(&'static str, f64, f64, u64)> {
+        trades
+            .levels("COINBASE.MONUSD", now)
+            .iter()
+            .map(|level| (level.side, level.price, level.quantity, level.count))
+            .collect()
+    };
+
+    trades.record(
+        &[trade(Side::Buy, 1.0, 2.0), trade(Side::Buy, 1.0, 3.0)],
+        1_000,
+    );
+    trades.record(&[trade(Side::Buy, 2.0, 1.0)], 1_000);
+    assert_eq!(
+        levels(&trades, 1_000),
+        [("buy", 1.0, 5.0, 2), ("buy", 2.0, 1.0, 1)]
+    );
+    // The first sell at 1.0 ends the buys there; 2.0 keeps its buy.
+    trades.record(&[trade(Side::Sell, 1.0, 0.5)], 1_100);
+    assert_eq!(
+        levels(&trades, 1_100),
+        [("buy", 2.0, 1.0, 1), ("sell", 1.0, 0.5, 1)]
+    );
+    // And a buy there starts again from zero.
+    trades.record(
+        &[trade(Side::Sell, 1.0, 0.5), trade(Side::Buy, 1.0, 4.0)],
+        1_200,
+    );
+    assert_eq!(
+        levels(&trades, 1_200),
+        [("buy", 1.0, 4.0, 1), ("buy", 2.0, 1.0, 1)]
+    );
 }

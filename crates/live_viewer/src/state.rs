@@ -1,6 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::strategy_history::{StrategyHistories, StrategyHistory};
 use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
+use crate::trades::{LadderTrade, RecentTrades, ViewerSpreadTrades, ViewerTradeLevel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -94,6 +95,7 @@ impl SharedState {
         state
             .feeds
             .retain(|instrument, _| instruments.contains(instrument));
+        state.trades.retain_instruments(instruments);
         state.changed("books");
     }
 
@@ -107,7 +109,7 @@ impl SharedState {
     /// Only this one lists `available_instruments`; streamed snapshots leave
     /// it out, and a change to it is sent as its own `instruments` event.
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
-        let state = self.inner.lock().expect("viewer state poisoned");
+        let mut state = self.inner.lock().expect("viewer state poisoned");
         let mut snapshot = state.snapshot();
         snapshot.available_instruments = state.live_instruments.keys().cloned().collect();
         snapshot
@@ -198,6 +200,8 @@ impl SharedState {
         for feed in update.feeds {
             state.feeds.insert(feed.instrument.clone(), feed);
         }
+        let now = state.status.updated_unix_ms;
+        state.trades.record(&update.trades, now);
         state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
         state.changed("books");
     }
@@ -295,6 +299,7 @@ struct ViewerState {
     pub(crate) status: ViewerStatus,
     pub(crate) books: BTreeMap<String, ViewerBook>,
     pub(crate) feeds: BTreeMap<String, ViewerFeed>,
+    trades: RecentTrades,
     pub(crate) strategies: BTreeMap<String, ViewerStrategy>,
     logs: StrategyLogs,
     histories: StrategyHistories,
@@ -323,6 +328,7 @@ impl ViewerState {
             config,
             books: BTreeMap::new(),
             feeds: BTreeMap::new(),
+            trades: RecentTrades::default(),
             strategies: BTreeMap::new(),
             logs: StrategyLogs::default(),
             histories: StrategyHistories::default(),
@@ -353,15 +359,31 @@ impl ViewerState {
         self.last_change = event;
     }
 
-    pub(crate) fn snapshot(&self) -> ViewerSnapshot {
+    /// Takes `&mut self` because totalling the trades inside the spread
+    /// remembers which side traded there last; see
+    /// [`RecentTrades::inside_spread`].
+    pub(crate) fn snapshot(&mut self) -> ViewerSnapshot {
+        let now_unix_ms = unix_time_ms();
+        let mut books = Vec::with_capacity(self.books.len());
+        for book in self.books.values() {
+            let spread_trades = best_prices(book).and_then(|(bid, ask)| {
+                self.trades
+                    .inside_spread(&book.instrument, bid, ask, now_unix_ms)
+            });
+            books.push(ViewerBook {
+                trades: self.trades.levels(&book.instrument, now_unix_ms),
+                spread_trades,
+                ..book.clone()
+            });
+        }
         ViewerSnapshot {
             available_instruments: Vec::new(),
             sequence: self.snapshot_sequence,
-            now_unix_ms: unix_time_ms(),
+            now_unix_ms,
             book_depth: self.config.book_depth,
             status: self.status.clone(),
             feeds: self.feeds.values().cloned().collect(),
-            books: self.books.values().cloned().collect(),
+            books,
             strategies: self.strategies.values().cloned().collect(),
         }
     }
@@ -422,6 +444,18 @@ pub(crate) struct ViewerBook {
     pub(crate) spread_bps: Option<f64>,
     pub(crate) last_update_ns: Option<u64>,
     pub(crate) publisher_sequence: Option<u64>,
+    /// Trade totals per level, still fading; filled in for each snapshot.
+    pub(crate) trades: Vec<ViewerTradeLevel>,
+    /// The trades inside the spread, as one total; filled in for each
+    /// snapshot.
+    pub(crate) spread_trades: Option<ViewerSpreadTrades>,
+}
+
+/// The best bid and ask, when the book has both.
+fn best_prices(book: &ViewerBook) -> Option<(f64, f64)> {
+    let bid = book.bids.iter().map(|level| level.price).reduce(f64::max)?;
+    let ask = book.asks.iter().map(|level| level.price).reduce(f64::min)?;
+    Some((bid, ask))
 }
 
 #[derive(Clone, Serialize)]
@@ -489,6 +523,8 @@ pub(crate) struct ViewerStrategy {
     pub(crate) actors: Vec<ViewerStrategyActor>,
     #[serde(default)]
     pub(crate) active_orders: Vec<ViewerStrategyOrder>,
+    #[serde(default)]
+    pub(crate) recently_filled_orders: Vec<ViewerStrategyOrder>,
 }
 
 fn feeds_valid_default() -> bool {
@@ -571,6 +607,7 @@ pub(crate) struct StrategyLogUpdate {
 pub(crate) struct AppliedEnvelope {
     pub(crate) feeds: Vec<ViewerFeed>,
     pub(crate) books: Vec<ViewerBook>,
+    pub(crate) trades: Vec<LadderTrade>,
 }
 
 pub(crate) fn sse_event(event: &str, snapshot: &ViewerSnapshot) -> String {

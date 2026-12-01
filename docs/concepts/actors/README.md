@@ -176,12 +176,12 @@ types:
 | Mode | Actors may |
 | --- | --- |
 | `Normal` | Trade either side, subject to edge and the limits above. |
-| `ReducePosition` | Trade only the side that reduces absolute `instrument_position`, sized `min(quantity, abs(position))` so it does not overshoot flat. Flat means no new orders. |
+| `ReducePosition` | Trade only the side that reduces absolute `instrument_position`, sized `min(quantity, abs(position))` so it does not overshoot flat. Once flat, the Strategy moves to `Stopped`. |
 | `NormalPaused`, `ReducePositionPaused`, `NormalOutsideTradingHours`, `ReducePositionOutsideTradingHours`, `Stopped` | Send no new orders; resting orders are canceled. |
 
 A reducing order is sized by the venue's size rules for the instrument
-(`OrderSizeRules`), which live trading reads from the venue at startup (KURU2
-and Perpl; Hyperliquid only its minimum value; Crystal and HelloTrade set none
+(`OrderSizeRules`), which live trading reads from the venue at startup (KURU2,
+Lighter, and Perpl; Hyperliquid only its minimum value; Crystal and HelloTrade set none
 yet) and a simulation from the recording, the simulation spec's overrides,
 and, for a Hyperliquid main-dex perp, the 10 USDC minimum live order entry
 applies. `min(quantity, abs(position))` goes

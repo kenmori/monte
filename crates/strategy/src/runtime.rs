@@ -211,6 +211,11 @@ pub struct RuntimeBuildOptions {
     /// live, the venue reads it from the account; a simulation takes it from
     /// its spec. Unlisted instruments start flat.
     pub starting_positions: BTreeMap<InstrumentId, f64>,
+    /// Whether the books this strategy reads show its own resting orders.
+    /// Live they do, since a venue's book shows every order; the recorded
+    /// books a simulation replays never show its orders. When set, signals
+    /// that exclude our orders are handed them before each cycle.
+    pub feeds_show_own_orders: bool,
 }
 
 impl RuntimeBuildOptions {
@@ -225,7 +230,13 @@ impl RuntimeBuildOptions {
             cancel_identifiers: BTreeMap::new(),
             submit_reject_policy: Some(SubmitRejectPolicyConfig::minimal_live()),
             starting_positions: BTreeMap::new(),
+            feeds_show_own_orders: false,
         }
+    }
+
+    pub fn with_feeds_show_own_orders(mut self, feeds_show_own_orders: bool) -> Self {
+        self.feeds_show_own_orders = feeds_show_own_orders;
+        self
     }
 
     pub fn with_strategy_id(mut self, strategy_id: impl Into<StrategyId>) -> Self {
@@ -564,15 +575,29 @@ impl StrategyRuntime {
         intents
     }
 
-    pub fn collect_actor_intents_from_order_event(
+    /// Each order's Actor handles its `events`, which have all been
+    /// applied. Every Actor then re-evaluates on a fill, which moves the
+    /// position they share, or when `mode_changed`, as a fill or a reject
+    /// that stops the strategy does, so each sees the new mode now rather
+    /// than when its valuation next moves.
+    ///
+    /// An Actor's handlers each return what the state calls for, and every
+    /// one sees the same state, so the re-evaluation can repeat an intent
+    /// the order events already returned: it is kept once, or the same
+    /// order would be submitted twice.
+    pub fn collect_actor_intents_from_order_events(
         &self,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        event: &ActorOrderEvent,
+        events: &[ActorOrderEvent],
+        mode_changed: bool,
     ) -> Vec<OrderIntent> {
         let mut projected_sell_quantities = self.working_sell_quantities();
         let mut intents = Vec::new();
-        let is_fill = matches!(event.event, ActorOrderEventKind::Filled { .. });
+        let evaluate_all = mode_changed
+            || events
+                .iter()
+                .any(|event| matches!(event.event, ActorOrderEventKind::Filled { .. }));
 
         self.collect_actor_intents_phase(
             books,
@@ -580,14 +605,23 @@ impl StrategyRuntime {
             &mut intents,
             |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| {
+                let owned: Vec<&ActorOrderEvent> = events
+                    .iter()
+                    .filter(|event| {
+                        slot.actor.id() == &event.actor_id && slot.instrument == event.instrument
+                    })
+                    .collect();
                 let mut intents = Vec::new();
-                let is_owner =
-                    slot.actor.id() == &event.actor_id && slot.instrument == event.instrument;
-                if is_owner {
-                    intents.extend(slot.actor.on_order_event(ctx, event));
+                if !owned.is_empty() {
+                    intents = slot.actor.on_order_events(ctx, &owned);
                 }
-                if is_fill {
-                    intents.extend(slot.actor.on_signal_update(ctx));
+                if evaluate_all {
+                    let earlier = intents.len();
+                    for intent in slot.actor.on_signal_update(ctx) {
+                        if !intents[..earlier].contains(&intent) {
+                            intents.push(intent);
+                        }
+                    }
                 }
                 intents
             },

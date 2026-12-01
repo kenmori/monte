@@ -71,11 +71,10 @@ where
         packet,
         runner.engine.order_manager.orders().values().collect(),
     );
-    let mut cycles = Vec::with_capacity(events.len());
-    for event in events {
-        cycles.push(runner.on_order_event(event)?);
+    if events.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(cycles)
+    runner.on_order_events(events)
 }
 
 /// Whether `packet` carries a KURU2 trade against a resting order, the only
@@ -295,9 +294,11 @@ pub fn build_runtime_options_with_prod_strategy_id(
         .first()
         .and_then(VenueConfig::tick_size)
         .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
+    // A live venue's book shows our own orders along with everyone else's.
     let mut options = RuntimeBuildOptions::new(default_tick_size)
         .with_strategy_id(strategy_id)
-        .with_prod_strategy_id(prod_strategy_id);
+        .with_prod_strategy_id(prod_strategy_id)
+        .with_feeds_show_own_orders(true);
     for venue in &config.venues {
         let instrument = venue
             .instrument()
