@@ -111,11 +111,11 @@ The results make these groups:
 
 ## Recommended order of work
 
-1. Update the TLS crates that [SUP-01](11-supply-chain.md#sup-01) names, and add an advisory check to CI. Pull request #523 makes this change.
+1. Rebuild and restart each recorder and each Strategy process on pull request #523, which updates the TLS crates that [SUP-01](11-supply-chain.md#sup-01) names and adds an advisory check to CI, and rotate the credentials that pass over TLS.
 2. Set fee caps for each on-chain Strategy, and make the Strategy process refuse to start without them ([CHN-07](04-chain.md#chn-07)).
 3. Give NATS authentication and subject permissions for each identity in the deployment tools ([BUS-02](01-bus.md#bus-02)). Bind each envelope to its subject and its publisher ([BUS-03](01-bus.md#bus-03)). Make control commands authenticated and bounded by the config ([CTL-01](02-control.md#ctl-01)).
 4. Give the viewer server a Host allowlist, a read-only default, and an access token ([CTL-05](02-control.md#ctl-05), [CTL-02](02-control.md#ctl-02), [CTL-04](02-control.md#ctl-04)).
-5. Bind each Relay receipt to the signed intent ([CHN-04](04-chain.md#chn-04)).
+5. Bind each Relay receipt to the signed intent ([CHN-04](04-chain.md#chn-04)). Pull request #525 makes this change.
 6. Give each Strategy its own service user, its own env file, and a systemd sandbox ([DEP-01](09-deploy.md#dep-01)), and run research jobs without root ([DEP-02](09-deploy.md#dep-02)). Then move the signing key into a separate signer process with a signing policy, so that the process that parses network data does not hold the key ([DEP-01](09-deploy.md#dep-01)).
 7. Keep each path from a manifest, a segment index row, or a spec inside its root directory ([DAT-01](08-data-files.md#dat-01), [DAT-05](08-data-files.md#dat-05), [DAT-04](08-data-files.md#dat-04), [DAT-03](08-data-files.md#dat-03)), and keep fetched files out of the tree that a recorder reads ([REC-07](07-recorders.md#rec-07)).
 8. Protect `main` with a ruleset ([SUP-02](11-supply-chain.md#sup-02)). For a public release, push only a reviewed `main` with a new history to a new repository, and do not change the visibility of this repository ([DIS-01](12-disclosure.md#dis-01), [DIS-02](12-disclosure.md#dis-02), [DIS-05](12-disclosure.md#dis-05)).
@@ -151,9 +151,9 @@ Each theme file starts with a table of its entries. An entry ID has the prefix o
 | [CHN-01](04-chain.md#chn-01) | High | Verified; Risk accepted | Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source |
 | [CHN-02](04-chain.md#chn-02) | High | Verified; Risk accepted | KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them |
 | [CHN-03](04-chain.md#chn-03) | High | Verified; Risk accepted | KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source |
-| [CHN-04](04-chain.md#chn-04) | High | Verified | The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent |
+| [CHN-04](04-chain.md#chn-04) | High | Verified; Fix in review | The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent |
 | [REC-01](07-recorders.md#rec-01) | High | Verified; Risk accepted | On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data |
-| [SUP-01](11-supply-chain.md#sup-01) | High | Verified; Fix in review | The locked TLS root list and certificate verifier accept certificates from compromised emSign intermediates |
+| [SUP-01](11-supply-chain.md#sup-01) | High | Verified; Fixed | The locked TLS root list and certificate verifier accept certificates from compromised emSign intermediates |
 | [BUS-01](01-bus.md#bus-01) | Medium | Verified | One crafted envelope causes a panic in the strategy process, and the process exits without the shutdown cancels |
 | [BUS-02](01-bus.md#bus-02) | Medium | Verified | The NATS server of the default deployment has no authentication: each local process can send strategy control commands, publish on the live stream, and read strategy telemetry |
 | [BUS-03](01-bus.md#bus-03) | Medium | Verified | The strategy process applies live stream envelopes without an origin check, so a forged envelope sets books, KURU2 fills, and KURU2 order state |

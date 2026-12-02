@@ -7,7 +7,7 @@ This file has the findings with the prefix `CHN` of the security review of commi
 | [CHN-01](#chn-01) | High | Verified; Risk accepted | Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source |
 | [CHN-02](#chn-02) | High | Verified; Risk accepted | KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them |
 | [CHN-03](#chn-03) | High | Verified; Risk accepted | KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source |
-| [CHN-04](#chn-04) | High | Verified | The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent |
+| [CHN-04](#chn-04) | High | Verified; Fix in review | The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent |
 | [CHN-05](#chn-05) | Medium | Verified | A Kuru Relay error code equal to the internal SIGNING_CLOSED marker makes the send worker drop a sent call with no event |
 | [CHN-06](#chn-06) | Medium | Verified | A stored transport fault blocks the sweep of resting orders that follows a fatal error on Crystal and on Perpl direct order entry |
 | [CHN-07](#chn-07) | Medium | Verified | On-chain order entry signs the gas price that the RPC node reports as the maximum fee and the priority fee, and no default fee cap exists |
@@ -189,6 +189,7 @@ At startup, `fetch_kuru2_params` reads the price scale, the size scale, the tick
 ### CHN-04 · High · The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
+- Decision: Fix in review. Pull request #525 answers a Relay call only from a receipt that carries the trading wallet's log of the intent. The key's worker settles any other receipt from the chain once the intent has expired. A failed intent leaves no wallet log, so its rejects arrive about 12 s after the send.
 - Components: KURU2 Relay order entry (crates/venues/src/kuru/v2/relay.rs, relay_send.rs, receipt.rs); Kuru receipt poller (crates/venues/src/kuru/mod.rs); KURU2 maker fill matching (crates/runtime/src/lib.rs)
 - Locations: `crates/venues/src/kuru/v2/relay.rs:270`, `crates/venues/src/kuru/v2/relay_send.rs:353`, `crates/venues/src/kuru/mod.rs:1603`, `crates/venues/src/kuru/v2/receipt.rs:43`, `crates/venues/src/kuru/v2/receipt.rs:68`, `crates/venues/src/kuru/v2/receipt.rs:234`, `crates/venues/src/kuru/v2/relay.rs:326`, `crates/runtime/src/lib.rs:157`
 
