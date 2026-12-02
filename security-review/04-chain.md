@@ -189,7 +189,7 @@ At startup, `fetch_kuru2_params` reads the price scale, the size scale, the tick
 ### CHN-04 · High · The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
-- Decision: Fix in review. Pull request #525 answers a Relay call only from a receipt that carries the trading wallet's log of the intent. The key's worker settles any other receipt from the chain once the intent has expired. A failed intent leaves no wallet log, so its rejects arrive about 12 s after the send.
+- Decision: Fix in review. Pull request #525 answers a Relay call only from a receipt that carries the trading wallet's log of the intent, or from a failure. A failure is answered at once, and a check after the intent's deadline stops the strategy if the intent ran after all. A successful receipt without the log is settled from the chain once the intent has expired.
 - Components: KURU2 Relay order entry (crates/venues/src/kuru/v2/relay.rs, relay_send.rs, receipt.rs); Kuru receipt poller (crates/venues/src/kuru/mod.rs); KURU2 maker fill matching (crates/runtime/src/lib.rs)
 - Locations: `crates/venues/src/kuru/v2/relay.rs:270`, `crates/venues/src/kuru/v2/relay_send.rs:353`, `crates/venues/src/kuru/mod.rs:1603`, `crates/venues/src/kuru/v2/receipt.rs:43`, `crates/venues/src/kuru/v2/receipt.rs:68`, `crates/venues/src/kuru/v2/receipt.rs:234`, `crates/venues/src/kuru/v2/relay.rs:326`, `crates/runtime/src/lib.rs:157`
 
