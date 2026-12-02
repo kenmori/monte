@@ -4,9 +4,9 @@ This file has the findings with the prefix `CHN` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [CHN-01](#chn-01) | High | Verified | Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source |
-| [CHN-02](#chn-02) | High | Verified | KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them |
-| [CHN-03](#chn-03) | High | Verified | KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source |
+| [CHN-01](#chn-01) | High | Verified; Risk accepted | Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source |
+| [CHN-02](#chn-02) | High | Verified; Risk accepted | KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them |
+| [CHN-03](#chn-03) | High | Verified; Risk accepted | KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source |
 | [CHN-04](#chn-04) | High | Verified | The KURU2 adapter reads the receipt of any transaction hash that Kuru Relay returns as the result of its intent |
 | [CHN-05](#chn-05) | Medium | Verified | A Kuru Relay error code equal to the internal SIGNING_CLOSED marker makes the send worker drop a sent call with no event |
 | [CHN-06](#chn-06) | Medium | Verified | A stored transport fault blocks the sweep of resting orders that follows a fatal error on Crystal and on Perpl direct order entry |
@@ -54,6 +54,7 @@ This file has the findings with the prefix `CHN` of the security review of commi
 ### CHN-01 · High · Crystal and Perpl order entry accept fills, market units, resting orders, and the starting position from one RPC endpoint with no second source
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
+- Decision: Risk accepted. The owners accept this risk. Each Strategy process and each recorder uses an RPC endpoint that the operator runs or trusts, and the system does not defend against a malicious or compromised endpoint. The weakness stays in the code.
 - Components: Shared on-chain transport (crates/venues/src/evm/transport.rs); Crystal order entry (crates/venues/src/crystal); Perpl order entry (crates/venues/src/perpl); Starting position read (crates/runtime/src/venue_position.rs, crates/venues/src/wallet_balances.rs); Per-order caps (crates/execution/src/limits.rs)
 - Locations: `crates/venues/src/evm/transport.rs:635`, `crates/venues/src/evm/transport.rs:656`, `crates/venues/src/crystal/venue/reconcile.rs:202`, `crates/venues/src/crystal/rpc.rs:133`, `crates/venues/src/crystal/abi.rs:76`, `crates/venues/src/crystal/rpc.rs:171`, `crates/runtime/src/venue_position.rs:47`, `crates/venues/src/perpl/rpc.rs:242`
 
@@ -99,6 +100,7 @@ The on-chain order entry adapters read market units, resting orders, the startin
 ### CHN-02 · High · KURU2 order entry builds fills, order state, and startup cancels from receipts and reads of one RPC endpoint, and no later step reconciles them
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
+- Decision: Risk accepted. The owners accept this risk. Each Strategy process and each recorder uses an RPC endpoint that the operator runs or trusts, and the system does not defend against a malicious or compromised endpoint. The weakness stays in the code.
 - Components: KURU2 receipt conversion and receipt poller (crates/venues/src/kuru/mod.rs, crates/venues/src/kuru/sync_send.rs); KURU2 receipt reader (crates/venues/src/kuru/v2/receipt.rs); KURU2 startup slot read (crates/venues/src/kuru/v2/startup.rs); Held fills of the account (crates/runtime/src/bin/algo_mm_bot/kuru_live.rs); Starting position (crates/runtime/src/venue_position.rs)
 - Locations: `crates/venues/src/kuru/mod.rs:1596`, `crates/venues/src/kuru/mod.rs:1518`, `crates/venues/src/kuru/sync_send.rs:112`, `crates/venues/src/kuru/v2/receipt.rs:83`, `crates/venues/src/kuru/v2/receipt.rs:330`, `crates/venues/src/kuru/v2/startup.rs:285`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:177`, `crates/runtime/src/venue_position.rs:47`
 
@@ -143,6 +145,7 @@ The KURU2 adapter makes order events from each receipt that the endpoint in `RPC
 ### CHN-03 · High · KURU2 order entry takes the price and size scales from one RPC endpoint with no pinned value and no second source
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
+- Decision: Risk accepted. The owners accept this risk. Each Strategy process and each recorder uses an RPC endpoint that the operator runs or trusts, and the system does not defend against a malicious or compromised endpoint. The weakness stays in the code.
 - Components: KURU2 startup reads (`fetch_kuru2_params`, crates/venues/src/kuru/v2/startup.rs); KURU2 tick check (`check_kuru2_tick_size`, crates/runtime/src/bin/algo_mm_bot/kuru_live.rs); Order caps (`GuardedKuruExecutionClient`, crates/venues/src/kuru/mod.rs); KURU2 price and size encoders and receipt reader (crates/venues/src/kuru/v2)
 - Locations: `crates/venues/src/kuru/v2/startup.rs:29`, `crates/venues/src/kuru/v2/startup.rs:33`, `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs:135`, `crates/venues/src/kuru/mod.rs:485`, `crates/venues/src/kuru/v2/mod.rs:302`, `crates/venues/src/kuru/v2/mod.rs:326`, `crates/venues/src/kuru/mod.rs:1693`, `crates/venues/src/kuru/v2/receipt.rs:140`
 

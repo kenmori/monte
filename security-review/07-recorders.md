@@ -4,7 +4,7 @@ This file has the findings with the prefix `REC` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [REC-01](#rec-01) | High | Verified | On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data |
+| [REC-01](#rec-01) | High | Verified; Risk accepted | On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data |
 | [REC-02](#rec-02) | Medium | Verified | A backfill from the ClickHouse mirror records mirror rows as chain data with no cross-check |
 | [REC-03](#rec-03) | Medium | Verified | Binance and Bybit minute book images stamp a frozen book with the current time and release the stale-feed hold |
 | [REC-04](#rec-04) | Medium | Verified | The Databento live session has no encryption and no integrity protection, and the Databento recorder does not authenticate the gateway |
@@ -56,6 +56,7 @@ This file has the findings with the prefix `REC` of the security review of commi
 ### REC-01 · High · On-chain recorders accept finality, headers, and logs from one RPC endpoint and publish them as valid, and KURU2 maker fills come from this data
 
 - Severity: High. Status: Verified. Category: trust-in-external-data.
+- Decision: Risk accepted. The owners accept this risk. Each Strategy process and each recorder uses an RPC endpoint that the operator runs or trusts, and the system does not defend against a malicious or compromised endpoint. The weakness stays in the code.
 - Components: Shared on-chain recorder core (crates/market_data/src/onchain); KURU2, Crystal, Perpl, UNIV3, and UNIV4 recorders; KURU2 maker fill path of the strategy process (crates/runtime/src/lib.rs, crates/execution/src/transitions.rs)
 - Locations: `crates/market_data/src/onchain/source.rs:143`, `crates/market_data/src/onchain/engine.rs:643`, `crates/market_data/src/kuru2/book.rs:327`, `crates/runtime/src/lib.rs:156`, `crates/execution/src/transitions.rs:163`, `crates/market_data/src/kuru2/archive.rs:115`, `crates/market_data/src/kuru2/venue.rs:269`, `crates/market_data/src/clmm/venue.rs:378`
 

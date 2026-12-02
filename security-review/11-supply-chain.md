@@ -4,7 +4,7 @@ This file has the findings with the prefix `SUP` of the security review of commi
 
 | ID | Severity | Status | Finding |
 | --- | --- | --- | --- |
-| [SUP-01](#sup-01) | High | Verified | The locked TLS root list and certificate verifier accept certificates from compromised emSign intermediates |
+| [SUP-01](#sup-01) | High | Verified; Fix in review | The locked TLS root list and certificate verifier accept certificates from compromised emSign intermediates |
 | [SUP-02](#sup-02) | Medium | Verified | The default branch has no protection: code owner review, the Tests check, and the CLA status do not block a change that prod hosts then pull and build |
 | [SUP-03](#sup-03) | Low | Verified | Host builds, release builds, the Python wrappers, and the Vercel install do not enforce the lockfile |
 | [SUP-04](#sup-04) | Low | Verified | One repository-wide concurrency group lets comment events cancel pending CLA runs, so statuses and signature records are lost |
@@ -32,6 +32,7 @@ This file has the findings with the prefix `SUP` of the security review of commi
 ### SUP-01 · High · The locked TLS root list and certificate verifier accept certificates from compromised emSign intermediates
 
 - Severity: High. Status: Verified. Category: network-transport.
+- Decision: Fix in review. Pull request #523 updates rustls-webpki to 0.103.17 and webpki-roots to 1.0.12, and adds a RustSec advisory check to CI. After the merge, rebuild and restart each recorder and each Strategy process, and rotate the credentials that the entry names.
 - Components: Cargo.lock (webpki-roots 1.0.7, rustls-webpki 0.103.13); Rust TLS stack (reqwest, tokio-tungstenite, rustls) in all recorders and the strategy process; Release build (scripts/deployment/build-release.sh); CI (.github/workflows/tests.yml)
 - Locations: `Cargo.lock:2627`, `Cargo.lock:1855`, `Cargo.lock:2622`, `Cargo.toml:68`, `Cargo.toml:77`, `crates/market_data/src/recorder_websocket.rs:183`, `crates/venues/src/live_session.rs:206`, `crates/venues/src/evm/rpc.rs:123`
 
