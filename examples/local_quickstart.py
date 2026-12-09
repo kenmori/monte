@@ -28,6 +28,28 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import os
+import shutil
+
+if sys.version_info < (3, 10):
+    sys.exit(
+        "monte requires Python 3.10 or newer; this is Python "
+        f"{sys.version.split()[0]}. Re-run with a newer interpreter, such as "
+        "`python3.12 examples/local_quickstart.py`."
+    )
+
+_PREBUILT_BINARIES_SET = all(
+    os.environ.get(name, "").strip()
+    for name in ("MONTE_SIGNAL_SAMPLING_BINARY", "MONTE_STRATEGY_SIMULATION_BINARY")
+)
+if not _PREBUILT_BINARIES_SET and shutil.which("cargo") is None:
+    sys.exit(
+        "`cargo` was not found on PATH. The quickstart builds the Rust "
+        "`signal_sampling` and `strategy_simulation` binaries, so install Rust "
+        "with rustup (https://rustup.rs), open a new shell, and re-run. "
+        "Alternatively, set MONTE_SIGNAL_SAMPLING_BINARY and "
+        "MONTE_STRATEGY_SIMULATION_BINARY to prebuilt binaries."
+    )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / "src"
